@@ -1,2 +1,2 @@
 # CopyNest
-*C*opy *O*nce - *P*ast_e_ *Y*our *N*eeds - **Secure and *T*rust
+*C*opy *O*nce - *P*ast**e** *Y*our *N*eeds - *S*ecure and *T*rust
