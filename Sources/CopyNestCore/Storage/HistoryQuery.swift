@@ -1,0 +1,66 @@
+import Foundation
+import GRDB
+
+public struct HistoryRow: Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public let primaryType: PrimaryType
+    public let sourceBundleID: String?
+    public let sourceAppName: String?
+    public let capturedAt: Date
+    public let expiresAt: Date?
+    public let pinned: Bool
+    public let redacted: Bool
+    public let byteSize: Int
+    public let preview: String
+    public let labels: Set<ClassifierLabel>
+}
+
+public actor HistoryQuery {
+    private let dbQueue: DatabaseQueue
+    private let crypto: CryptoBox
+
+    public init(dbQueue: DatabaseQueue, crypto: CryptoBox) {
+        self.dbQueue = dbQueue
+        self.crypto = crypto
+    }
+
+    public func recent(limit: Int = 200, filter: PrimaryType? = nil, search: String? = nil) async throws -> [HistoryRow] {
+        try await dbQueue.read { db in
+            var sql = """
+                SELECT items.id, primary_type, source_bundle_id, source_app_name,
+                       captured_at, expires_at, pinned, redacted, byte_size, labels_json
+                  FROM items
+            """
+            var args: [DatabaseValueConvertible] = []
+            var conditions: [String] = []
+            if let filter {
+                conditions.append("primary_type = ?")
+                args.append(filter.rawValue)
+            }
+            if !conditions.isEmpty {
+                sql += " WHERE " + conditions.joined(separator: " AND ")
+            }
+            sql += " ORDER BY pinned DESC, captured_at DESC LIMIT ?"
+            args.append(limit)
+
+            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args) ?? StatementArguments())
+            return rows.map { row in
+                let labelsJSON: String = row["labels_json"] ?? "[]"
+                let labels = (try? JSONDecoder().decode([String].self, from: Data(labelsJSON.utf8))) ?? []
+                return HistoryRow(
+                    id: UUID(uuidString: row["id"]) ?? UUID(),
+                    primaryType: PrimaryType(rawValue: row["primary_type"]) ?? .other,
+                    sourceBundleID: row["source_bundle_id"],
+                    sourceAppName: row["source_app_name"],
+                    capturedAt: Date(timeIntervalSince1970: row["captured_at"]),
+                    expiresAt: (row["expires_at"] as Double?).map { Date(timeIntervalSince1970: $0) },
+                    pinned: row["pinned"],
+                    redacted: row["redacted"],
+                    byteSize: row["byte_size"],
+                    preview: "",
+                    labels: Set(labels.compactMap(ClassifierLabel.init(rawValue:)))
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,179 @@
+import Foundation
+import GRDB
+
+public final class ClipStore: ClipStoring {
+    private let dbQueue: DatabaseQueue
+    private let crypto: CryptoBox
+
+    public init(databasePath: String, crypto: CryptoBox) throws {
+        var config = Configuration()
+        config.prepareDatabase { db in
+            // SQLCipher PRAGMA `key` is set here when linked against SQLCipher.
+            // try db.execute(sql: "PRAGMA key = '<base64 master key>'")
+        }
+        self.dbQueue = try DatabaseQueue(path: databasePath, configuration: config)
+        self.crypto = crypto
+        try migrate()
+    }
+
+    private func migrate() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1") { db in
+            try db.create(table: "items") { t in
+                t.column("id", .text).primaryKey()
+                t.column("captured_at", .double).notNull()
+                t.column("last_seen_at", .double).notNull()
+                t.column("expires_at", .double)
+                t.column("primary_type", .text).notNull()
+                t.column("source_bundle_id", .text)
+                t.column("source_app_name", .text)
+                t.column("source_device", .text).notNull()
+                t.column("pinned", .boolean).notNull().defaults(to: false)
+                t.column("redacted", .boolean).notNull().defaults(to: false)
+                t.column("byte_size", .integer).notNull()
+                t.column("content_hash", .blob).notNull().unique()
+                t.column("labels_json", .text).notNull()
+                t.column("key_id", .text).notNull()
+                t.column("cloud_state", .text).notNull()
+            }
+            try db.create(table: "payloads") { t in
+                t.column("item_id", .text).notNull().references("items", onDelete: .cascade)
+                t.column("uti", .text).notNull()
+                t.column("byte_size", .integer).notNull()
+                t.column("ciphertext", .blob)
+                t.column("blob_path", .text)
+                t.column("nonce", .blob).notNull()
+                t.column("tag", .blob).notNull()
+                t.primaryKey(["item_id", "uti"])
+            }
+            try db.create(index: "items_captured_at_idx", on: "items", columns: ["captured_at"])
+            try db.create(index: "items_pinned_idx", on: "items", columns: ["pinned"])
+        }
+        try migrator.migrate(dbQueue)
+    }
+
+    public func insert(_ item: ClipItem) async throws {
+        try await dbQueue.write { db in
+            let labelsJSON = String(
+                data: try JSONEncoder().encode(item.classifierLabels.map(\.rawValue).sorted()),
+                encoding: .utf8
+            ) ?? "[]"
+
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO items
+                (id, captured_at, last_seen_at, expires_at, primary_type, source_bundle_id, source_app_name,
+                 source_device, pinned, redacted, byte_size, content_hash, labels_json, key_id, cloud_state)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [
+                    item.id.uuidString,
+                    item.capturedAt.timeIntervalSince1970,
+                    item.capturedAt.timeIntervalSince1970,
+                    item.expiresAt?.timeIntervalSince1970,
+                    item.primaryType.rawValue,
+                    item.sourceBundleID,
+                    item.sourceAppName,
+                    item.sourceDevice.rawValue,
+                    item.pinned,
+                    item.redacted,
+                    item.byteSize,
+                    item.contentHash,
+                    labelsJSON,
+                    item.encryption.keyID.uuidString,
+                    item.cloudSyncState.rawValue
+                ])
+
+            for ref in item.contentRefs {
+                switch ref.storage {
+                case .inline(let plaintext):
+                    let aad = Data(item.id.uuidString.utf8) + Data(ref.uti.utf8)
+                    let sealed = try self.crypto.seal(plaintext, aad: aad)
+                    try db.execute(sql: """
+                        INSERT INTO payloads (item_id, uti, byte_size, ciphertext, blob_path, nonce, tag)
+                        VALUES (?, ?, ?, ?, NULL, ?, ?)
+                        """, arguments: [
+                            item.id.uuidString,
+                            ref.uti,
+                            ref.byteSize,
+                            sealed.ciphertext,
+                            sealed.nonce,
+                            sealed.tag
+                        ])
+                case .blob(let url):
+                    try db.execute(sql: """
+                        INSERT INTO payloads (item_id, uti, byte_size, ciphertext, blob_path, nonce, tag)
+                        VALUES (?, ?, ?, NULL, ?, ?, ?)
+                        """, arguments: [
+                            item.id.uuidString,
+                            ref.uti,
+                            ref.byteSize,
+                            url.path,
+                            Data(),
+                            Data()
+                        ])
+                }
+            }
+        }
+    }
+
+    public func recentHash() async -> Data? {
+        try? await dbQueue.read { db in
+            try Data.fetchOne(db, sql: "SELECT content_hash FROM items ORDER BY captured_at DESC LIMIT 1")
+        }
+    }
+
+    public func touchLastSeen(hash: Data) async throws {
+        try await dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE items SET last_seen_at = ? WHERE content_hash = ?",
+                arguments: [Date().timeIntervalSince1970, hash]
+            )
+        }
+    }
+
+    public func enforceCapacity(maxItems: Int) async throws {
+        try await dbQueue.write { db in
+            let unpinnedCount = try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM items WHERE pinned = 0"
+            ) ?? 0
+            guard unpinnedCount > maxItems else { return }
+            let toEvict = unpinnedCount - maxItems
+            try db.execute(sql: """
+                DELETE FROM items WHERE id IN (
+                  SELECT id FROM items WHERE pinned = 0
+                  ORDER BY captured_at ASC LIMIT ?
+                )
+                """, arguments: [toEvict])
+        }
+    }
+
+    public func purgeExpired(now: Date = Date()) async throws {
+        try await dbQueue.write { db in
+            try db.execute(
+                sql: "DELETE FROM items WHERE pinned = 0 AND expires_at IS NOT NULL AND expires_at < ?",
+                arguments: [now.timeIntervalSince1970]
+            )
+        }
+    }
+
+    public func deleteAll(preservePinned: Bool) async throws {
+        try await dbQueue.write { db in
+            if preservePinned {
+                try db.execute(sql: "DELETE FROM items WHERE pinned = 0")
+            } else {
+                try db.execute(sql: "DELETE FROM items")
+            }
+        }
+    }
+
+    public func delete(id: UUID) async throws {
+        try await dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM items WHERE id = ?", arguments: [id.uuidString])
+        }
+    }
+
+    public func setPinned(_ pinned: Bool, id: UUID) async throws {
+        try await dbQueue.write { db in
+            try db.execute(sql: "UPDATE items SET pinned = ? WHERE id = ?", arguments: [pinned, id.uuidString])
+        }
+    }
+}
