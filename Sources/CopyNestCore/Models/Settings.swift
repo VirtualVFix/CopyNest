@@ -16,6 +16,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var pollingIdleHz: Double
     public var pollingBoostHz: Double
     public var pollingBoostSeconds: TimeInterval
+    public var screenshotAutoCaptureEnabled: Bool
+    public var watchedFolders: [WatchedFolder]
 
     public static let defaultDeniedBundleIDs: Set<String> = [
         "com.agilebits.onepassword7",
@@ -50,7 +52,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
         syncedCategories: [.text, .link, .image, .code, .color],
         pollingIdleHz: 1.0,
         pollingBoostHz: 4.0,
-        pollingBoostSeconds: 5.0
+        pollingBoostSeconds: 5.0,
+        screenshotAutoCaptureEnabled: false,
+        watchedFolders: []
     )
 }
 

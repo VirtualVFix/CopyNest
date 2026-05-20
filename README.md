@@ -87,6 +87,7 @@ docs/
 | 4-step onboarding (Welcome / Pasteboard / Accessibility / Sync) | ✅ |
 | Settings: General / Capture / Security / Sync / Keyboard | ✅ |
 | Screen-recording heuristic | ✅ |
+| Screenshot auto-capture (watched folders, FSEvent-driven) | ✅ |
 | CloudKit sync | 🔲 Phase 8 |
 | iOS companion | 🔲 Phase 9 |
 | Localization | 🔲 Phase 10 |

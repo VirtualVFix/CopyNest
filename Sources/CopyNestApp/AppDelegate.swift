@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var panelVM: HistoryPanelViewModel?
     private var pasteCoordinator: PasteCoordinator?
     private var recordingDetector: ScreenRecordingDetector?
+    private var screenshotWatcher: ScreenshotWatcher?
     private var paused: Bool = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -38,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.settings = settings
         Task { await poller?.updateSettings(settings) }
         Task { await coordinator?.updateSettings(settings) }
+        Task { await screenshotWatcher?.updateSettings(settings) }
     }
 
     private func bootstrap() throws {
@@ -53,8 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.store = store
 
         // Reuse the same DatabaseQueue for read-side queries (panel) — keeps a single SQLCipher session.
-        var config = Configuration()
-        let queue = try DatabaseQueue(path: dbPath, configuration: config)
+        let queue = try DatabaseQueue(path: dbPath)
         self.dbQueue = queue
 
         let classifier = Classifier()
@@ -92,6 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let recordingDetector = ScreenRecordingDetector()
         recordingDetector.start()
         self.recordingDetector = recordingDetector
+
+        let screenshotWatcher = ScreenshotWatcher(coordinator: coordinator, settings: settings)
+        self.screenshotWatcher = screenshotWatcher
+        Task { await screenshotWatcher.start() }
 
         configureMenuBar()
     }

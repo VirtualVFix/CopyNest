@@ -62,6 +62,32 @@ private struct GeneralTab: View {
 
 private struct CaptureTab: View {
     @Binding var settings: AppSettings
+
+    @MainActor
+    private func ensureDefaultFolder() async {
+        guard !settings.watchedFolders.contains(where: { $0.isSystemDefault }) else { return }
+        let suggested = ScreenCaptureLocation.resolve()
+        guard let url = await FolderAccess.presentPicker(
+            suggested: suggested,
+            message: "Grant CopyNest read access to your screenshot folder so it can auto-capture screenshots saved to disk."
+        ) else {
+            settings.screenshotAutoCaptureEnabled = false
+            return
+        }
+        guard let bookmark = try? FolderAccess.makeBookmark(for: url) else {
+            settings.screenshotAutoCaptureEnabled = false
+            return
+        }
+        settings.watchedFolders.insert(
+            WatchedFolder(
+                displayName: url.lastPathComponent,
+                bookmarkData: bookmark,
+                isSystemDefault: true
+            ),
+            at: 0
+        )
+    }
+
     var body: some View {
         Form {
             Section("History size") {
@@ -81,6 +107,17 @@ private struct CaptureTab: View {
                 Text("Larger images will be skipped with a brief notice.")
                     .foregroundStyle(.secondary).font(.callout)
             }
+            Section("Screenshots") {
+                Toggle("Auto-capture screenshots saved to disk", isOn: $settings.screenshotAutoCaptureEnabled)
+                Text("Clipboard screenshots (⌘⇧⌃3 / ⌘⇧⌃4) are already captured automatically.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if settings.screenshotAutoCaptureEnabled {
+                    WatchedFoldersList(folders: $settings.watchedFolders)
+                        .onAppear { Task { await ensureDefaultFolder() } }
+                }
+            }
+
             Section("Never capture from these apps") {
                 ForEach(Array(settings.deniedBundleIDs).sorted(), id: \.self) { bundle in
                     HStack {
