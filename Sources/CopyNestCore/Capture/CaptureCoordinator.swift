@@ -2,6 +2,7 @@
 import AppKit
 import Foundation
 import CryptoKit
+import UniformTypeIdentifiers
 
 public protocol ClipStoring: Sendable {
     func insert(_ item: ClipItem) async throws
@@ -133,7 +134,7 @@ public actor CaptureCoordinator {
 
         let item = ClipItem(
             contentRefs: refs,
-            primaryType: outcome.labels.contains(.creditCard) || outcome.labels.contains(.apiKey) ? .credential : primary,
+            primaryType: outcome.labels.contains(where: { $0.isCredentialShape }) ? .credential : primary,
             sourceBundleID: sourceBundleID,
             sourceAppName: sourceAppName,
             sourceDevice: .thisMac,
@@ -167,7 +168,14 @@ public actor CaptureCoordinator {
     }
 
     private func isImageUTI(_ uti: String) -> Bool {
-        uti == PasteboardUTI.png || uti == PasteboardUTI.tiff || uti.hasPrefix("public.image")
+        if let type = UTType(uti), type.conforms(to: .image) { return true }
+        // Fallback for any synthesized or legacy UTI the system doesn't resolve.
+        return uti == PasteboardUTI.png
+            || uti == PasteboardUTI.tiff
+            || uti.hasPrefix("public.image")
+            || uti == "public.jpeg"
+            || uti == "public.heic"
+            || uti == "com.compuserve.gif"
     }
 
     private func derivePrimaryType(current: PrimaryType, uti: String, hasText: Bool) -> PrimaryType {

@@ -106,7 +106,7 @@ public actor ScreenshotWatcher {
                 guard Self.imageExtensions.contains(fileURL.pathExtension.lowercased()) else { continue }
                 group.addTask { [weak self] in
                     guard let self else { return }
-                    if await !Self.awaitStableSize(at: fileURL) { return }
+                    guard await Self.awaitStableSize(at: fileURL) else { return }
                     await self.ingest(fileURL: fileURL, folder: folderSnapshot)
                 }
             }

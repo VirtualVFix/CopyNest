@@ -18,6 +18,19 @@ public enum ClassifierLabel: String, Codable, Hashable, Sendable, CaseIterable {
     case postalAddress = "PostalAddress"
     case phoneNumber = "PhoneNumber"
     case email = "Email"
+
+    /// True for labels that indicate the clip is a secret/credential and should
+    /// be filed under PrimaryType.credential (drives the Credentials filter + short TTL).
+    public var isCredentialShape: Bool {
+        switch self {
+        case .apiKey, .jwt, .awsKey, .gcpServiceAccount, .sshPrivateBlock,
+             .creditCard, .githubPAT, .slackToken, .dotenvLine, .bearerToken,
+             .highEntropySecret:
+            return true
+        case .iban, .ssn, .personName, .postalAddress, .phoneNumber, .email:
+            return false
+        }
+    }
 }
 
 public enum RedactionRule: String, Codable, Hashable, Sendable {

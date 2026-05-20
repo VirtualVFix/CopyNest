@@ -53,10 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         let store = try ClipStore(databasePath: dbPath, crypto: crypto)
         self.store = store
-
-        // Reuse the same DatabaseQueue for read-side queries (panel) — keeps a single SQLCipher session.
-        let queue = try DatabaseQueue(path: dbPath)
-        self.dbQueue = queue
+        // Share the store's configured queue so HistoryQuery sees the same prepareDatabase
+        // (and, once enabled, the SQLCipher key) as writers.
+        self.dbQueue = store.dbQueue
 
         let classifier = Classifier()
         let coordinator = CaptureCoordinator(

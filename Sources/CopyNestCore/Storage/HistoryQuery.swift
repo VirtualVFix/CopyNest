@@ -37,13 +37,21 @@ public actor HistoryQuery {
                 conditions.append("primary_type = ?")
                 args.append(filter.rawValue)
             }
+            if let needle = search?.trimmingCharacters(in: .whitespacesAndNewlines), !needle.isEmpty {
+                // v0.1 search scope: metadata only. Full-text search against decrypted previews
+                // is tracked in HistoryRow.preview TODO below.
+                conditions.append("(source_app_name LIKE ? OR source_bundle_id LIKE ?)")
+                let like = "%\(needle)%"
+                args.append(like)
+                args.append(like)
+            }
             if !conditions.isEmpty {
                 sql += " WHERE " + conditions.joined(separator: " AND ")
             }
             sql += " ORDER BY pinned DESC, captured_at DESC LIMIT ?"
             args.append(limit)
 
-            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args) ?? StatementArguments())
+            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
             return rows.map { row in
                 let labelsJSON: String = row["labels_json"] ?? "[]"
                 let labels = (try? JSONDecoder().decode([String].self, from: Data(labelsJSON.utf8))) ?? []
@@ -57,6 +65,8 @@ public actor HistoryQuery {
                     pinned: row["pinned"],
                     redacted: row["redacted"],
                     byteSize: row["byte_size"],
+                    // TODO(v0.2): populate by decrypting a short text preview from `payloads`.
+                    // Until then row.preview stays empty and panel renders metadata only.
                     preview: "",
                     labels: Set(labels.compactMap(ClassifierLabel.init(rawValue:)))
                 )

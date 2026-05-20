@@ -2,7 +2,9 @@ import Foundation
 import GRDB
 
 public final class ClipStore: ClipStoring {
-    private let dbQueue: DatabaseQueue
+    /// Exposed so read-only consumers (HistoryQuery / panel) share the same configured queue —
+    /// once SQLCipher is wired via `prepareDatabase`, a separate `DatabaseQueue(path:)` would lack the cipher key.
+    public let dbQueue: DatabaseQueue
     private let crypto: CryptoBox
 
     public init(databasePath: String, crypto: CryptoBox) throws {
@@ -42,8 +44,10 @@ public final class ClipStore: ClipStoring {
                 t.column("byte_size", .integer).notNull()
                 t.column("ciphertext", .blob)
                 t.column("blob_path", .text)
-                t.column("nonce", .blob).notNull()
-                t.column("tag", .blob).notNull()
+                // nonce/tag are NULL for external `.blob` refs; required for inline ciphertext.
+                t.column("nonce", .blob)
+                t.column("tag", .blob)
+                t.check(sql: "(ciphertext IS NOT NULL AND nonce IS NOT NULL AND tag IS NOT NULL) OR (blob_path IS NOT NULL)")
                 t.primaryKey(["item_id", "uti"])
             }
             try db.create(index: "items_captured_at_idx", on: "items", columns: ["captured_at"])
@@ -99,16 +103,17 @@ public final class ClipStore: ClipStoring {
                             sealed.tag
                         ])
                 case .blob(let url):
+                    // v0.1: external blob path is stored unencrypted. CaptureCoordinator
+                    // currently only emits .inline refs, so this path is unused; left wired
+                    // for future large-file storage that will get its own encryption scheme.
                     try db.execute(sql: """
                         INSERT INTO payloads (item_id, uti, byte_size, ciphertext, blob_path, nonce, tag)
-                        VALUES (?, ?, ?, NULL, ?, ?, ?)
+                        VALUES (?, ?, ?, NULL, ?, NULL, NULL)
                         """, arguments: [
                             item.id.uuidString,
                             ref.uti,
                             ref.byteSize,
-                            url.path,
-                            Data(),
-                            Data()
+                            url.path
                         ])
                 }
             }
