@@ -18,6 +18,16 @@ public actor ScreenshotWatcher {
         self.settings = settings
     }
 
+    /// Testability hook: bypass security-scoped bookmarks and watch a single URL directly.
+    /// Production code path always uses `init(coordinator:settings:)` + `start()`.
+    internal init(coordinator: CaptureCoordinator, settings: AppSettings, directURL: URL, folder: WatchedFolder) {
+        self.coordinator = coordinator
+        self.settings = settings
+        let baseline = Self.listImages(at: directURL)
+        let state = FolderState(folder: folder, url: directURL, securityScoped: false, lastSeen: baseline, stream: nil)
+        self.folderStates = [folder.id: state]
+    }
+
     public func updateSettings(_ settings: AppSettings) async {
         let wasEnabled = self.settings.screenshotAutoCaptureEnabled
         self.settings = settings
@@ -39,7 +49,7 @@ public actor ScreenshotWatcher {
     public func stop() {
         isStarted = false
         for state in folderStates.values {
-            state.stream?.invalidate()
+            release(state)
         }
         folderStates.removeAll()
     }
@@ -48,8 +58,9 @@ public actor ScreenshotWatcher {
         let desired = Set(settings.watchedFolders.map(\.id))
 
         for id in folderStates.keys where !desired.contains(id) {
-            folderStates[id]?.stream?.invalidate()
-            folderStates.removeValue(forKey: id)
+            if let state = folderStates.removeValue(forKey: id) {
+                release(state)
+            }
         }
 
         for folder in settings.watchedFolders {
@@ -58,40 +69,56 @@ public actor ScreenshotWatcher {
         }
     }
 
+    private func release(_ state: FolderState) {
+        state.stream?.invalidate()
+        if state.securityScoped {
+            state.url.stopAccessingSecurityScopedResource()
+        }
+    }
+
     private func startWatching(_ folder: WatchedFolder) async {
         do {
             let (url, _) = try FolderAccess.resolve(bookmark: folder.bookmarkData)
             let started = url.startAccessingSecurityScopedResource()
-            let baseline = listImages(in: url)
-            let state = FolderState(folder: folder, url: url, securityScoped: started, lastSeen: baseline, stream: nil)
-            folderStates[folder.id] = state
-
+            let baseline = Self.listImages(at: url)
             let stream = DirectoryStream(url: url) { [weak self] changed in
                 Task { await self?.handleEvent(folderID: folder.id, urls: changed) }
             }
+            let state = FolderState(folder: folder, url: url, securityScoped: started, lastSeen: baseline, stream: stream)
+            folderStates[folder.id] = state
             stream.start()
-            folderStates[folder.id]?.stream = stream
         } catch {
             // Bookmark stale or denied — leave the entry out; UI surfaces the failure.
         }
     }
 
-    private func handleEvent(folderID: UUID, urls: [URL]) async {
+    internal func handleEvent(folderID: UUID, urls: [URL]) async {
         guard var state = folderStates[folderID] else { return }
-        let current = listImages(in: state.url)
+        let current = Self.listImages(at: state.url)
         let newly = current.subtracting(state.lastSeen)
         state.lastSeen = current
         folderStates[folderID] = state
 
         _ = urls // FSEvent payload is advisory; truth is rederived from listImages above.
-        for fileURL in newly.map({ URL(fileURLWithPath: $0) }) {
-            guard Self.imageExtensions.contains(fileURL.pathExtension.lowercased()) else { continue }
-            if await !awaitStableSize(at: fileURL) { continue }
-            await ingest(fileURL: fileURL, folder: state.folder)
+        let folderSnapshot = state.folder
+        await withTaskGroup(of: Void.self) { group in
+            for fileURL in newly.map({ URL(fileURLWithPath: $0) }) {
+                guard Self.imageExtensions.contains(fileURL.pathExtension.lowercased()) else { continue }
+                group.addTask { [weak self] in
+                    guard let self else { return }
+                    if await !Self.awaitStableSize(at: fileURL) { return }
+                    await self.ingest(fileURL: fileURL, folder: folderSnapshot)
+                }
+            }
         }
     }
 
-    private func awaitStableSize(at url: URL) async -> Bool {
+    /// Public entry for tests — drains a single event cycle on demand.
+    internal func pumpForTesting(folderID: UUID) async {
+        await handleEvent(folderID: folderID, urls: [])
+    }
+
+    static func awaitStableSize(at url: URL) async -> Bool {
         guard let first = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else { return false }
         try? await Task.sleep(nanoseconds: 250_000_000)
         guard let second = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else { return false }
@@ -131,12 +158,12 @@ public actor ScreenshotWatcher {
         return monotonicChangeCount
     }
 
-    private func listImages(in url: URL) -> Set<String> {
+    static func listImages(at url: URL) -> Set<String> {
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(atPath: url.path) else { return [] }
         return Set(entries.compactMap { name -> String? in
             let lower = (name as NSString).pathExtension.lowercased()
-            guard Self.imageExtensions.contains(lower) else { return nil }
+            guard imageExtensions.contains(lower) else { return nil }
             return url.appendingPathComponent(name).path
         })
     }

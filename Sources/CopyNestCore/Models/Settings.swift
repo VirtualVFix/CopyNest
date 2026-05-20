@@ -28,6 +28,66 @@ public struct AppSettings: Codable, Hashable, Sendable {
         "com.apple.Passwords"
     ]
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = AppSettings.default
+        self.maxItems = try c.decodeIfPresent(Int.self, forKey: .maxItems) ?? fallback.maxItems
+        self.maxImageBytes = try c.decodeIfPresent(Int.self, forKey: .maxImageBytes) ?? fallback.maxImageBytes
+        self.maxInlineTextBytes = try c.decodeIfPresent(Int.self, forKey: .maxInlineTextBytes) ?? fallback.maxInlineTextBytes
+        self.autoPasteEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoPasteEnabled) ?? fallback.autoPasteEnabled
+        self.requireTouchIDOnOpen = try c.decodeIfPresent(Bool.self, forKey: .requireTouchIDOnOpen) ?? fallback.requireTouchIDOnOpen
+        self.requireTouchIDForCredentials = try c.decodeIfPresent(Bool.self, forKey: .requireTouchIDForCredentials) ?? fallback.requireTouchIDForCredentials
+        self.maskWhileRecording = try c.decodeIfPresent(Bool.self, forKey: .maskWhileRecording) ?? fallback.maskWhileRecording
+        self.idleLockSeconds = try c.decodeIfPresent(Int.self, forKey: .idleLockSeconds) ?? fallback.idleLockSeconds
+        self.categoryTTLs = try c.decodeIfPresent([PrimaryType: TTLOption].self, forKey: .categoryTTLs) ?? fallback.categoryTTLs
+        self.deniedBundleIDs = try c.decodeIfPresent(Set<String>.self, forKey: .deniedBundleIDs) ?? fallback.deniedBundleIDs
+        self.syncEnabled = try c.decodeIfPresent(Bool.self, forKey: .syncEnabled) ?? fallback.syncEnabled
+        self.syncedCategories = try c.decodeIfPresent(Set<PrimaryType>.self, forKey: .syncedCategories) ?? fallback.syncedCategories
+        self.pollingIdleHz = try c.decodeIfPresent(Double.self, forKey: .pollingIdleHz) ?? fallback.pollingIdleHz
+        self.pollingBoostHz = try c.decodeIfPresent(Double.self, forKey: .pollingBoostHz) ?? fallback.pollingBoostHz
+        self.pollingBoostSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .pollingBoostSeconds) ?? fallback.pollingBoostSeconds
+        self.screenshotAutoCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotAutoCaptureEnabled) ?? fallback.screenshotAutoCaptureEnabled
+        self.watchedFolders = try c.decodeIfPresent([WatchedFolder].self, forKey: .watchedFolders) ?? fallback.watchedFolders
+    }
+
+    public init(
+        maxItems: Int,
+        maxImageBytes: Int,
+        maxInlineTextBytes: Int,
+        autoPasteEnabled: Bool,
+        requireTouchIDOnOpen: Bool,
+        requireTouchIDForCredentials: Bool,
+        maskWhileRecording: Bool,
+        idleLockSeconds: Int,
+        categoryTTLs: [PrimaryType: TTLOption],
+        deniedBundleIDs: Set<String>,
+        syncEnabled: Bool,
+        syncedCategories: Set<PrimaryType>,
+        pollingIdleHz: Double,
+        pollingBoostHz: Double,
+        pollingBoostSeconds: TimeInterval,
+        screenshotAutoCaptureEnabled: Bool,
+        watchedFolders: [WatchedFolder]
+    ) {
+        self.maxItems = maxItems
+        self.maxImageBytes = maxImageBytes
+        self.maxInlineTextBytes = maxInlineTextBytes
+        self.autoPasteEnabled = autoPasteEnabled
+        self.requireTouchIDOnOpen = requireTouchIDOnOpen
+        self.requireTouchIDForCredentials = requireTouchIDForCredentials
+        self.maskWhileRecording = maskWhileRecording
+        self.idleLockSeconds = idleLockSeconds
+        self.categoryTTLs = categoryTTLs
+        self.deniedBundleIDs = deniedBundleIDs
+        self.syncEnabled = syncEnabled
+        self.syncedCategories = syncedCategories
+        self.pollingIdleHz = pollingIdleHz
+        self.pollingBoostHz = pollingBoostHz
+        self.pollingBoostSeconds = pollingBoostSeconds
+        self.screenshotAutoCaptureEnabled = screenshotAutoCaptureEnabled
+        self.watchedFolders = watchedFolders
+    }
+
     public static let `default` = AppSettings(
         maxItems: 25,
         maxImageBytes: 10 * 1024 * 1024,

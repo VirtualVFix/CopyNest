@@ -95,6 +95,68 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertTrue(skips.contains(.duplicate))
     }
 
+    func testWatcherIngestsNewlyWrittenFileFromTempDirectory() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("copynest-watcher-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        let folder = WatchedFolder(
+            displayName: tmp.lastPathComponent,
+            bookmarkData: Data(),
+            isSystemDefault: true
+        )
+        let watcher = ScreenshotWatcher(
+            coordinator: coordinator,
+            settings: .default,
+            directURL: tmp,
+            folder: folder
+        )
+
+        let pngBytes = makeFakePNG(byteCount: 1024)
+        let target = tmp.appendingPathComponent("shot-\(UUID().uuidString).png")
+        try pngBytes.write(to: target, options: .atomic)
+
+        await watcher.pumpForTesting(folderID: folder.id)
+
+        let inserted = await store.captured
+        XCTAssertEqual(inserted.count, 1)
+        XCTAssertEqual(inserted.first?.primaryType, .image)
+        XCTAssertEqual(inserted.first?.sourceBundleID, ScreenshotWatcher.bundleIDForSystemScreencapture)
+    }
+
+    func testAppSettingsDecodesV0_1PayloadWithoutScreenshotFields() throws {
+        // Legacy JSON written by v0.1 — none of the screenshot fields are present.
+        let legacy: [String: Any] = [
+            "maxItems": 25,
+            "maxImageBytes": 10485760,
+            "maxInlineTextBytes": 4194304,
+            "autoPasteEnabled": true,
+            "requireTouchIDOnOpen": false,
+            "requireTouchIDForCredentials": true,
+            "maskWhileRecording": true,
+            "idleLockSeconds": 300,
+            "categoryTTLs": [String: Any](),
+            "deniedBundleIDs": [String](),
+            "syncEnabled": false,
+            "syncedCategories": [String](),
+            "pollingIdleHz": 1.0,
+            "pollingBoostHz": 4.0,
+            "pollingBoostSeconds": 5.0
+        ]
+        let data = try JSONSerialization.data(withJSONObject: legacy)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+        XCTAssertFalse(decoded.screenshotAutoCaptureEnabled)
+        XCTAssertTrue(decoded.watchedFolders.isEmpty)
+        XCTAssertEqual(decoded.maxItems, 25)
+    }
+
     func testSettingsRoundTripsWatchedFolders() throws {
         var settings = AppSettings.default
         let folder = WatchedFolder(displayName: "Desktop", bookmarkData: Data([0x1, 0x2, 0x3]), isSystemDefault: true)
