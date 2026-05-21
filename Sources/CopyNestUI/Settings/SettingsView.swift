@@ -35,7 +35,12 @@ private struct GeneralTab: View {
                 Toggle("Launch CopyNest at login", isOn: .constant(true))
                 Toggle("Show menu-bar icon", isOn: .constant(true))
                 Toggle("Start panel in search-focused mode", isOn: .constant(true))
+            } footer: {
+                Text("Not yet configurable — wired up in a later build.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
+            .disabled(true)
             Section("When I pick an item") {
                 Picker("", selection: $settings.autoPasteEnabled) {
                     Text("Auto-paste into the active app (recommended)").tag(true)

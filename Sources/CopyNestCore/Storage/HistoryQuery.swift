@@ -52,11 +52,14 @@ public actor HistoryQuery {
             args.append(limit)
 
             let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
-            return rows.map { row in
+            return rows.compactMap { row -> HistoryRow? in
+                // A row whose primary key won't parse is corrupt; skip it rather than
+                // minting a fresh UUID, which would surface as a phantom item every fetch.
+                guard let id = UUID(uuidString: row["id"]) else { return nil }
                 let labelsJSON: String = row["labels_json"] ?? "[]"
                 let labels = (try? JSONDecoder().decode([String].self, from: Data(labelsJSON.utf8))) ?? []
                 return HistoryRow(
-                    id: UUID(uuidString: row["id"]) ?? UUID(),
+                    id: id,
                     primaryType: PrimaryType(rawValue: row["primary_type"]) ?? .other,
                     sourceBundleID: row["source_bundle_id"],
                     sourceAppName: row["source_app_name"],

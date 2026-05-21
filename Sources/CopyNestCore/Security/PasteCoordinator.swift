@@ -19,7 +19,7 @@ public final class PasteCoordinator {
 
     public func paste(item: ClipItem, payloads: [ContentRef: Data], plainText: String?, mode: Mode, autoPasteEnabled: Bool) async -> AutoPasteResult {
         writeToPasteboard(item: item, payloads: payloads, plainText: plainText, mode: mode)
-        guard autoPasteEnabled else { return .notPermitted }
+        guard autoPasteEnabled else { return .disabled }
         await restoreActiveApp()
         try? await Task.sleep(nanoseconds: 60_000_000) // 60 ms — let focus settle (§4.5).
         return AutoPaster.sendCommandV()

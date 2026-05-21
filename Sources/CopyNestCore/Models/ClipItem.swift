@@ -95,14 +95,13 @@ public struct ContentRef: Hashable, Sendable {
     }
 }
 
+/// Item-level encryption metadata. Per-payload `nonce`/`tag` are not stored here —
+/// they belong to each row in the `payloads` table since every ContentRef is sealed
+/// independently. This only records which master key the item's payloads were sealed with.
 public struct EncryptionMetadata: Hashable, Sendable, Codable {
     public let keyID: UUID
-    public let nonce: Data
-    public let tag: Data
 
-    public init(keyID: UUID, nonce: Data, tag: Data) {
+    public init(keyID: UUID) {
         self.keyID = keyID
-        self.nonce = nonce
-        self.tag = tag
     }
 }

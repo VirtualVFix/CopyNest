@@ -1,16 +1,13 @@
 import Foundation
 
 public struct Classifier: ClassifierProtocol {
-    private let allowedCredentialSources: Set<String>
     private let entropyThreshold: Double
     private let minHighEntropyLength: Int
 
     public init(
-        allowedCredentialSources: Set<String> = AppSettings.defaultDeniedBundleIDs,
         entropyThreshold: Double = 4.0,
         minHighEntropyLength: Int = 20
     ) {
-        self.allowedCredentialSources = allowedCredentialSources
         self.entropyThreshold = entropyThreshold
         self.minHighEntropyLength = minHighEntropyLength
     }
@@ -51,18 +48,5 @@ public struct Classifier: ClassifierProtocol {
 
         let entropy = ShannonEntropy.bitsPerChar(trimmed)
         return entropy >= entropyThreshold ? .highEntropySecret : nil
-    }
-}
-
-private extension ClassifierLabel {
-    var isCredentialShape: Bool {
-        switch self {
-        case .apiKey, .jwt, .awsKey, .gcpServiceAccount, .sshPrivateBlock,
-             .creditCard, .githubPAT, .slackToken, .dotenvLine, .bearerToken,
-             .highEntropySecret:
-            return true
-        case .iban, .ssn, .personName, .postalAddress, .phoneNumber, .email:
-            return false
-        }
     }
 }

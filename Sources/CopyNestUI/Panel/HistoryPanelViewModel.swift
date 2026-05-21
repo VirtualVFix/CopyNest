@@ -46,10 +46,7 @@ public final class HistoryPanelViewModel: ObservableObject {
 
     public var totalBytesPretty: String {
         let total = rows.reduce(0) { $0 + $1.byteSize }
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useKB, .useMB]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: Int64(total))
+        return ByteSizeFormat.total.string(fromByteCount: Int64(total))
     }
 
     public func reload() async {
@@ -75,7 +72,12 @@ public final class HistoryPanelViewModel: ObservableObject {
             }
         }
         rows = working
-        if selectedID == nil { selectedID = working.first?.id }
+        // Keep a valid selection: if the previously selected row was filtered out
+        // (or nothing was selected yet), fall back to the first visible row so
+        // keyboard navigation/actions still have a target.
+        if selectedID == nil || !working.contains(where: { $0.id == selectedID }) {
+            selectedID = working.first?.id
+        }
     }
 }
 

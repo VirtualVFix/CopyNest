@@ -86,11 +86,28 @@ struct HistoryRowView: View {
     }
 
     private var byteSizePretty: String {
+        ByteSizeFormat.row.string(fromByteCount: Int64(row.byteSize))
+    }
+}
+
+/// Shared formatters — `ByteCountFormatter` is comparatively heavy to allocate,
+/// and rows render frequently inside the panel's scrolling list. MainActor-isolated
+/// because `ByteCountFormatter` is not `Sendable` and all callers run on the main actor.
+@MainActor
+enum ByteSizeFormat {
+    static let row: ByteCountFormatter = {
         let f = ByteCountFormatter()
         f.allowedUnits = [.useBytes, .useKB, .useMB]
         f.countStyle = .file
-        return f.string(fromByteCount: Int64(row.byteSize))
-    }
+        return f
+    }()
+
+    static let total: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.allowedUnits = [.useKB, .useMB]
+        f.countStyle = .file
+        return f
+    }()
 }
 
 private extension PrimaryType {

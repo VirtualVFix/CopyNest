@@ -3,7 +3,7 @@ import CryptoKit
 
 public struct CryptoBox: CryptoBoxing {
     private let key: SymmetricKey
-    private let keyID: UUID
+    public let keyID: UUID
 
     public init(key: SymmetricKey, keyID: UUID) {
         self.key = key
