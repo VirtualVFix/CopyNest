@@ -1,0 +1,54 @@
+#if canImport(AppKit)
+import AppKit
+import SwiftUI
+
+/// Borderless floating NSPanel that hosts the ⌥⌘V history view.
+/// `sharingType = .none` excludes it from screen recordings (§6.5).
+@MainActor
+public final class PanelWindow: NSPanel {
+    public init<Content: View>(rootView: Content) {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
+            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.isFloatingPanel = true
+        self.level = .floating
+        self.hidesOnDeactivate = true
+        self.titleVisibility = .hidden
+        self.titlebarAppearsTransparent = true
+        self.isMovableByWindowBackground = true
+        self.standardWindowButton(.closeButton)?.isHidden = true
+        self.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        self.standardWindowButton(.zoomButton)?.isHidden = true
+        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .moveToActiveSpace]
+        self.sharingType = .none // §6.5 — invisible to screen recorders.
+
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: container.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+        self.contentView = container
+    }
+
+    public func show(near point: NSPoint? = nil) {
+        if let point {
+            setFrameTopLeftPoint(point)
+        } else {
+            center()
+        }
+        makeKeyAndOrderFront(nil)
+    }
+
+    public func hide() {
+        orderOut(nil)
+    }
+}
+#endif

@@ -1,0 +1,55 @@
+import Foundation
+
+public enum ClassifierLabel: String, Codable, Hashable, Sendable, CaseIterable {
+    case apiKey = "ApiKey"
+    case jwt = "JWT"
+    case awsKey = "AWSKey"
+    case gcpServiceAccount = "GCPServiceAccount"
+    case sshPrivateBlock = "SSHPrivateBlock"
+    case creditCard = "CreditCard"
+    case iban = "IBAN"
+    case ssn = "SSN"
+    case githubPAT = "GithubPAT"
+    case slackToken = "SlackToken"
+    case dotenvLine = "DotEnvLine"
+    case bearerToken = "BearerToken"
+    case highEntropySecret = "HighEntropySecret"
+    case personName = "PersonName"
+    case postalAddress = "PostalAddress"
+    case phoneNumber = "PhoneNumber"
+    case email = "Email"
+
+    /// True for labels that indicate the clip is a secret/credential and should
+    /// be filed under PrimaryType.credential (drives the Credentials filter + short TTL).
+    public var isCredentialShape: Bool {
+        switch self {
+        case .apiKey, .jwt, .awsKey, .gcpServiceAccount, .sshPrivateBlock,
+             .creditCard, .githubPAT, .slackToken, .dotenvLine, .bearerToken,
+             .highEntropySecret:
+            return true
+        case .iban, .ssn, .personName, .postalAddress, .phoneNumber, .email:
+            return false
+        }
+    }
+}
+
+public enum RedactionRule: String, Codable, Hashable, Sendable {
+    case drop
+    case storeMasked
+    case shortTTL
+    case tag
+}
+
+public struct ClassificationOutcome: Hashable, Sendable {
+    public let labels: Set<ClassifierLabel>
+    public let rule: RedactionRule
+    public let reason: String
+
+    public init(labels: Set<ClassifierLabel>, rule: RedactionRule, reason: String) {
+        self.labels = labels
+        self.rule = rule
+        self.reason = reason
+    }
+
+    public static let none = ClassificationOutcome(labels: [], rule: .tag, reason: "no-match")
+}

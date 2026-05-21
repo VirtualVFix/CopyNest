@@ -1,0 +1,137 @@
+import Foundation
+
+public struct AppSettings: Codable, Hashable, Sendable {
+    public var maxItems: Int
+    public var maxImageBytes: Int
+    public var maxInlineTextBytes: Int
+    public var autoPasteEnabled: Bool
+    public var requireTouchIDOnOpen: Bool
+    public var requireTouchIDForCredentials: Bool
+    public var maskWhileRecording: Bool
+    public var idleLockSeconds: Int
+    public var categoryTTLs: [PrimaryType: TTLOption]
+    public var deniedBundleIDs: Set<String>
+    public var syncEnabled: Bool
+    public var syncedCategories: Set<PrimaryType>
+    public var pollingIdleHz: Double
+    public var pollingBoostHz: Double
+    public var pollingBoostSeconds: TimeInterval
+    public var screenshotAutoCaptureEnabled: Bool
+    public var watchedFolders: [WatchedFolder]
+
+    public static let defaultDeniedBundleIDs: Set<String> = [
+        "com.agilebits.onepassword7",
+        "com.agilebits.onepassword-osx-helper",
+        "com.bitwarden.desktop",
+        "com.dashlane.dashlanephonefinal",
+        "org.keepassxc.keepassxc",
+        "com.apple.Passwords"
+    ]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = AppSettings.default
+        self.maxItems = try c.decodeIfPresent(Int.self, forKey: .maxItems) ?? fallback.maxItems
+        self.maxImageBytes = try c.decodeIfPresent(Int.self, forKey: .maxImageBytes) ?? fallback.maxImageBytes
+        self.maxInlineTextBytes = try c.decodeIfPresent(Int.self, forKey: .maxInlineTextBytes) ?? fallback.maxInlineTextBytes
+        self.autoPasteEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoPasteEnabled) ?? fallback.autoPasteEnabled
+        self.requireTouchIDOnOpen = try c.decodeIfPresent(Bool.self, forKey: .requireTouchIDOnOpen) ?? fallback.requireTouchIDOnOpen
+        self.requireTouchIDForCredentials = try c.decodeIfPresent(Bool.self, forKey: .requireTouchIDForCredentials) ?? fallback.requireTouchIDForCredentials
+        self.maskWhileRecording = try c.decodeIfPresent(Bool.self, forKey: .maskWhileRecording) ?? fallback.maskWhileRecording
+        self.idleLockSeconds = try c.decodeIfPresent(Int.self, forKey: .idleLockSeconds) ?? fallback.idleLockSeconds
+        self.categoryTTLs = try c.decodeIfPresent([PrimaryType: TTLOption].self, forKey: .categoryTTLs) ?? fallback.categoryTTLs
+        self.deniedBundleIDs = try c.decodeIfPresent(Set<String>.self, forKey: .deniedBundleIDs) ?? fallback.deniedBundleIDs
+        self.syncEnabled = try c.decodeIfPresent(Bool.self, forKey: .syncEnabled) ?? fallback.syncEnabled
+        self.syncedCategories = try c.decodeIfPresent(Set<PrimaryType>.self, forKey: .syncedCategories) ?? fallback.syncedCategories
+        self.pollingIdleHz = try c.decodeIfPresent(Double.self, forKey: .pollingIdleHz) ?? fallback.pollingIdleHz
+        self.pollingBoostHz = try c.decodeIfPresent(Double.self, forKey: .pollingBoostHz) ?? fallback.pollingBoostHz
+        self.pollingBoostSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .pollingBoostSeconds) ?? fallback.pollingBoostSeconds
+        self.screenshotAutoCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotAutoCaptureEnabled) ?? fallback.screenshotAutoCaptureEnabled
+        self.watchedFolders = try c.decodeIfPresent([WatchedFolder].self, forKey: .watchedFolders) ?? fallback.watchedFolders
+    }
+
+    public init(
+        maxItems: Int,
+        maxImageBytes: Int,
+        maxInlineTextBytes: Int,
+        autoPasteEnabled: Bool,
+        requireTouchIDOnOpen: Bool,
+        requireTouchIDForCredentials: Bool,
+        maskWhileRecording: Bool,
+        idleLockSeconds: Int,
+        categoryTTLs: [PrimaryType: TTLOption],
+        deniedBundleIDs: Set<String>,
+        syncEnabled: Bool,
+        syncedCategories: Set<PrimaryType>,
+        pollingIdleHz: Double,
+        pollingBoostHz: Double,
+        pollingBoostSeconds: TimeInterval,
+        screenshotAutoCaptureEnabled: Bool,
+        watchedFolders: [WatchedFolder]
+    ) {
+        self.maxItems = maxItems
+        self.maxImageBytes = maxImageBytes
+        self.maxInlineTextBytes = maxInlineTextBytes
+        self.autoPasteEnabled = autoPasteEnabled
+        self.requireTouchIDOnOpen = requireTouchIDOnOpen
+        self.requireTouchIDForCredentials = requireTouchIDForCredentials
+        self.maskWhileRecording = maskWhileRecording
+        self.idleLockSeconds = idleLockSeconds
+        self.categoryTTLs = categoryTTLs
+        self.deniedBundleIDs = deniedBundleIDs
+        self.syncEnabled = syncEnabled
+        self.syncedCategories = syncedCategories
+        self.pollingIdleHz = pollingIdleHz
+        self.pollingBoostHz = pollingBoostHz
+        self.pollingBoostSeconds = pollingBoostSeconds
+        self.screenshotAutoCaptureEnabled = screenshotAutoCaptureEnabled
+        self.watchedFolders = watchedFolders
+    }
+
+    public static let `default` = AppSettings(
+        maxItems: 25,
+        maxImageBytes: 10 * 1024 * 1024,
+        maxInlineTextBytes: 4 * 1024 * 1024,
+        autoPasteEnabled: true,
+        requireTouchIDOnOpen: false,
+        requireTouchIDForCredentials: true,
+        maskWhileRecording: true,
+        idleLockSeconds: 300,
+        categoryTTLs: [
+            .text: .days(7),
+            .link: .days(30),
+            .image: .hours(24),
+            .code: .days(7),
+            .credential: .seconds(60),
+            .color: .forever,
+            .file: .days(30),
+            .other: .days(7)
+        ],
+        deniedBundleIDs: defaultDeniedBundleIDs,
+        syncEnabled: false,
+        syncedCategories: [.text, .link, .image, .code, .color],
+        pollingIdleHz: 1.0,
+        pollingBoostHz: 4.0,
+        pollingBoostSeconds: 5.0,
+        screenshotAutoCaptureEnabled: false,
+        watchedFolders: []
+    )
+}
+
+public enum TTLOption: Codable, Hashable, Sendable {
+    case seconds(Int)
+    case minutes(Int)
+    case hours(Int)
+    case days(Int)
+    case forever
+
+    public func ttl() -> TimeInterval? {
+        switch self {
+        case .seconds(let s): return TimeInterval(s)
+        case .minutes(let m): return TimeInterval(m * 60)
+        case .hours(let h): return TimeInterval(h * 3600)
+        case .days(let d): return TimeInterval(d * 86400)
+        case .forever: return nil
+        }
+    }
+}
