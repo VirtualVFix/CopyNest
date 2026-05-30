@@ -114,6 +114,26 @@ Clipboard APIs and the menu-bar UI surface differ across releases, so the
 - **If you need a wider base**, macOS 13 (Ventura) is the practical floor for
   `MenuBarExtra`-based menu-bar apps.
 
+### ⚠️ Pasteboard privacy protection (macOS 15.4+ / 26 Tahoe) — critical
+This is the single most important platform change for a clipboard manager:
+
+- Starting with the preview in **macOS 15.4** and rolling out in **macOS 26
+  Tahoe**, **reading the general pasteboard programmatically can trigger a user
+  permission prompt**. Users control access **per app** via
+  `NSPasteboard.accessBehavior` (always allow / ask / never).
+- Apple added **detect APIs** (`detectPatterns`, `detectValues`, and type
+  detection on `NSPasteboard`/`NSPasteboardItem`) that let you inspect **what
+  kinds of data** are present **without reading contents** and without tripping
+  the alert. **Always detect first; only read contents when you actually intend
+  to store/show an item the user wants.**
+- Combine detection with the sensitivity markers in §6: detect types, skip
+  concealed/transient items, and only then read.
+- Adopt early for testing via:
+  `defaults write <bundle-id> EnablePasteboardPrivacyDeveloperPreview -bool yes`.
+- A clipboard manager that naively polls and reads on every `changeCount` tick
+  will spam permission prompts on modern macOS — design around detect-then-read
+  from day one.
+
 ### Version-specific aspects to keep in mind
 - **`MenuBarExtra`** requires macOS 13+. Below that you must fall back to
   `NSStatusItem` directly — avoid unless a lower target is a hard requirement.
@@ -174,8 +194,11 @@ managers don't capture it.
 - **Sandbox + least privilege.** Prefer the App Sandbox with only the
   entitlements actually needed. Document every entitlement and why it exists.
 - **Polling note:** `NSPasteboard` has no change notification; managers poll
-  `changeCount`. Poll on a timer, do the sensitivity check **first**, and only
+  `changeCount`. Poll on a timer, run the **detect** APIs and the sensitivity
+  check **first** (see §5 — avoids the macOS 15.4+/Tahoe access prompt), and only
   then read contents.
+- **Set `org.nspasteboard.source`** to the originating app when re-placing data,
+  per the nspasteboard.org convention.
 
 ### Reference implementations to learn from
 - **Maccy** (open source, GPL) — a good, well-respected model for pasteboard
