@@ -109,8 +109,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         )
         let folder = WatchedFolder(
             displayName: tmp.lastPathComponent,
-            bookmarkData: Data(),
-            isSystemDefault: true
+            bookmarkData: Data()
         )
         let watcher = ScreenshotWatcher(
             coordinator: coordinator,
@@ -128,7 +127,8 @@ final class ScreenshotWatcherTests: XCTestCase {
         let inserted = await store.captured
         XCTAssertEqual(inserted.count, 1)
         XCTAssertEqual(inserted.first?.primaryType, .image)
-        XCTAssertEqual(inserted.first?.sourceBundleID, ScreenshotWatcher.bundleIDForSystemScreencapture)
+        XCTAssertEqual(inserted.first?.sourceBundleID, "file.watcher")
+        XCTAssertEqual(inserted.first?.sourceAppName, tmp.lastPathComponent)
     }
 
     func testAppSettingsDecodesV0_1PayloadWithoutScreenshotFields() throws {
@@ -159,7 +159,7 @@ final class ScreenshotWatcherTests: XCTestCase {
 
     func testSettingsRoundTripsWatchedFolders() throws {
         var settings = AppSettings.default
-        let folder = WatchedFolder(displayName: "Desktop", bookmarkData: Data([0x1, 0x2, 0x3]), isSystemDefault: true)
+        let folder = WatchedFolder(displayName: "Screenshots", bookmarkData: Data([0x1, 0x2, 0x3]))
         settings.screenshotAutoCaptureEnabled = true
         settings.watchedFolders = [folder]
 
@@ -168,8 +168,7 @@ final class ScreenshotWatcherTests: XCTestCase {
 
         XCTAssertTrue(decoded.screenshotAutoCaptureEnabled)
         XCTAssertEqual(decoded.watchedFolders.count, 1)
-        XCTAssertEqual(decoded.watchedFolders.first?.displayName, "Desktop")
-        XCTAssertTrue(decoded.watchedFolders.first?.isSystemDefault ?? false)
+        XCTAssertEqual(decoded.watchedFolders.first?.displayName, "Screenshots")
     }
 
     // MARK: - helpers

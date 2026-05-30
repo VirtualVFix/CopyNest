@@ -57,18 +57,4 @@ extension NSOpenPanel {
         }
     }
 }
-
-/// Best-effort lookup of the macOS screencapture target folder.
-/// Reads `com.apple.screencapture.location` from the user's defaults; falls back to `~/Desktop`.
-public enum ScreenCaptureLocation {
-    public static func resolve() -> URL {
-        let defaults = UserDefaults(suiteName: "com.apple.screencapture")
-        if let path = defaults?.string(forKey: "location"), !path.isEmpty {
-            let expanded = (path as NSString).expandingTildeInPath
-            return URL(fileURLWithPath: expanded, isDirectory: true)
-        }
-        return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Desktop", isDirectory: true)
-    }
-}
 #endif

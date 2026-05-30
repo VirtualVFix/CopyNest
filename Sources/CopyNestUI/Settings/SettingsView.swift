@@ -68,31 +68,6 @@ private struct GeneralTab: View {
 private struct CaptureTab: View {
     @Binding var settings: AppSettings
 
-    @MainActor
-    private func ensureDefaultFolder() async {
-        guard !settings.watchedFolders.contains(where: { $0.isSystemDefault }) else { return }
-        let suggested = ScreenCaptureLocation.resolve()
-        guard let url = await FolderAccess.presentPicker(
-            suggested: suggested,
-            message: "Grant CopyNest read access to your screenshot folder so it can auto-capture screenshots saved to disk."
-        ) else {
-            settings.screenshotAutoCaptureEnabled = false
-            return
-        }
-        guard let bookmark = try? FolderAccess.makeBookmark(for: url) else {
-            settings.screenshotAutoCaptureEnabled = false
-            return
-        }
-        settings.watchedFolders.insert(
-            WatchedFolder(
-                displayName: url.lastPathComponent,
-                bookmarkData: bookmark,
-                isSystemDefault: true
-            ),
-            at: 0
-        )
-    }
-
     var body: some View {
         Form {
             Section("History size") {
@@ -118,8 +93,12 @@ private struct CaptureTab: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 if settings.screenshotAutoCaptureEnabled {
+                    if settings.watchedFolders.isEmpty {
+                        Text("No folders watched yet — add one below.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                     WatchedFoldersList(folders: $settings.watchedFolders)
-                        .onAppear { Task { await ensureDefaultFolder() } }
                 }
             }
 

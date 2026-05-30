@@ -144,9 +144,6 @@ public actor ScreenshotWatcher {
     }
 
     private func attribution(for fileURL: URL, folder: WatchedFolder) -> (String?, String?) {
-        if folder.isSystemDefault {
-            return (Self.bundleIDForSystemScreencapture, "Screenshot")
-        }
         if let bundle = Self.extendedAttribute(name: "com.apple.metadata:kMDItemCFBundleIdentifier", at: fileURL) {
             return (bundle, folder.displayName)
         }

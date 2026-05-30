@@ -15,24 +15,15 @@ public struct WatchedFoldersList: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(folders) { folder in
                 HStack(spacing: 8) {
-                    Image(systemName: folder.isSystemDefault ? "menubar.dock.rectangle" : "folder")
+                    Image(systemName: "folder")
                         .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(folder.displayName)
-                            .font(.system(size: 13))
-                        if folder.isSystemDefault {
-                            Text("System default screenshot location")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
+                    Text(folder.displayName)
+                        .font(.system(size: 13))
                     Spacer()
-                    if !folder.isSystemDefault {
-                        Button {
-                            folders.removeAll { $0.id == folder.id }
-                        } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
-                    }
+                    Button {
+                        folders.removeAll { $0.id == folder.id }
+                    } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
                 }
                 .padding(.vertical, 4)
                 Divider()
@@ -60,8 +51,7 @@ public struct WatchedFoldersList: View {
         if folders.contains(where: { (try? FolderAccess.resolve(bookmark: $0.bookmarkData).url) == url }) { return }
         folders.append(WatchedFolder(
             displayName: url.lastPathComponent,
-            bookmarkData: bookmark,
-            isSystemDefault: false
+            bookmarkData: bookmark
         ))
     }
 }
