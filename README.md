@@ -1,6 +1,6 @@
 # CopyNest
 
-A private clipboard history for macOS.
+**C**opy **O**nce — **P**ast*e* **Y**our **N**eeds — **S**ecure and **T**rust
 
 A privacy-first clipboard history manager for **macOS 15 (Sequoia)** and **macOS 26 (Tahoe)+**, with end-to-end-encrypted iCloud sync to iPhone and iPad. Open with **⌥⌘V**, search, pin, paste in one keystroke.
 
