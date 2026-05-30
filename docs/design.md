@@ -22,7 +22,7 @@
 
 > Apple skipped numbering 16–25 to align macOS naming with iOS year-based versions (iOS 26, macOS 26, etc.). There is no macOS 16, 17, 18, 19, 20, 21, 22, 23, 24, or 25.
 
-**Implication:** the app must run cleanly on Sequoia without triggering the dev-preview alert, and must use the new detect/`accessBehavior` APIs on Tahoe and forward. The build compiles against the macOS 26 SDK and uses `if #available(macOS 26.0, *)` to fork the capture path.
+**Implication:** the app must run cleanly on Sequoia without triggering the dev-preview alert, and must use the new detect/`accessBehavior` APIs on Tahoe and forward. The minimum deployment target is macOS 15 (see `Package.swift`); the build uses whichever SDK the host Xcode provides, and forks the capture path with `if #available(macOS 26.0, *)`.
 
 ---
 

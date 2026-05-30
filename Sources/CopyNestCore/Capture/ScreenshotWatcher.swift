@@ -182,7 +182,15 @@ public actor ScreenshotWatcher {
         var buf = [UInt8](repeating: 0, count: bufSize)
         let read = getxattr(url.path, name, &buf, bufSize, 0, 0)
         guard read > 0 else { return nil }
-        return String(bytes: buf, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
+        let data = Data(buf.prefix(read))
+        // Spotlight `com.apple.metadata:*` xattrs are bplist-wrapped. Try that first.
+        if data.starts(with: [0x62, 0x70, 0x6C, 0x69, 0x73, 0x74]), // "bplist"
+           let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
+            if let s = plist as? String { return s }
+            if let arr = plist as? [String], let first = arr.first { return first }
+        }
+        // Fall back for raw-UTF-8 writers.
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
     }
 }
 
