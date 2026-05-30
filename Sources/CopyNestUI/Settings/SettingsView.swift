@@ -36,14 +36,14 @@ private struct GeneralTab: View {
                 Toggle("Show menu-bar icon", isOn: .constant(true))
                 Toggle("Start panel in search-focused mode", isOn: .constant(true))
             } footer: {
-                Text("Not yet configurable — wired up in a later build.")
+                Text("Not yet configurable. Wired up in a later build.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             .disabled(true)
             Section("When I pick an item") {
                 Picker("", selection: $settings.autoPasteEnabled) {
-                    Text("Auto-paste into the active app (recommended)").tag(true)
+                    Text("Auto-paste into the active app").tag(true)
                     Text("Copy to clipboard, I'll press ⌘V").tag(false)
                 }
                 .pickerStyle(.radioGroup)
@@ -73,7 +73,7 @@ private struct CaptureTab: View {
             Section("History size") {
                 Slider(value: Binding(get: { Double(settings.maxItems) }, set: { settings.maxItems = Int($0) }),
                        in: 25...5000, step: 25)
-                Text("\(settings.maxItems) items — pinned items don't count toward this limit.")
+                Text("\(settings.maxItems) items. Pinned items don't count toward this limit.")
                     .foregroundStyle(.secondary).font(.callout)
             }
             Section("Maximum image size") {
@@ -84,7 +84,7 @@ private struct CaptureTab: View {
                     Text("50 MB").tag(50 * 1024 * 1024)
                 }
                 .pickerStyle(.menu)
-                Text("Larger images will be skipped with a brief notice.")
+                Text("Larger images are skipped.")
                     .foregroundStyle(.secondary).font(.callout)
             }
             Section("Screenshots") {
@@ -94,7 +94,7 @@ private struct CaptureTab: View {
                     .foregroundStyle(.secondary)
                 if settings.screenshotAutoCaptureEnabled {
                     if settings.watchedFolders.isEmpty {
-                        Text("No folders watched yet — add one below.")
+                        Text("No folders watched yet. Add one below.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -135,12 +135,12 @@ private struct SecurityTab: View {
                 Toggle("Mask history while screen recording is active", isOn: $settings.maskWhileRecording)
             }
             Section("Per-category retention (TTL)") {
-                CategoryTTLRow(label: "📝 Text", binding: ttlBinding(for: .text))
-                CategoryTTLRow(label: "🔗 Links", binding: ttlBinding(for: .link))
-                CategoryTTLRow(label: "🖼 Images", binding: ttlBinding(for: .image))
-                CategoryTTLRow(label: "💻 Code", binding: ttlBinding(for: .code))
-                CategoryTTLRow(label: "🔒 Credentials", binding: ttlBinding(for: .credential))
-                CategoryTTLRow(label: "🎨 Colors", binding: ttlBinding(for: .color))
+                CategoryTTLRow(label: "Text", binding: ttlBinding(for: .text))
+                CategoryTTLRow(label: "Links", binding: ttlBinding(for: .link))
+                CategoryTTLRow(label: "Images", binding: ttlBinding(for: .image))
+                CategoryTTLRow(label: "Code", binding: ttlBinding(for: .code))
+                CategoryTTLRow(label: "Credentials", binding: ttlBinding(for: .credential))
+                CategoryTTLRow(label: "Colors", binding: ttlBinding(for: .color))
             }
             HStack {
                 Button("Rotate encryption key…") {}

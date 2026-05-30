@@ -2,8 +2,8 @@ import Foundation
 import GRDB
 
 public final class ClipStore: ClipStoring {
-    /// Exposed so read-only consumers (HistoryQuery / panel) share the same configured queue —
-    /// once SQLCipher is wired via `prepareDatabase`, a separate `DatabaseQueue(path:)` would lack the cipher key.
+    /// Exposed so read-only consumers (HistoryQuery / panel) share the same configured queue.
+    /// Once SQLCipher is wired via `prepareDatabase`, a separate `DatabaseQueue(path:)` would lack the cipher key.
     public let dbQueue: DatabaseQueue
     private let crypto: CryptoBox
 

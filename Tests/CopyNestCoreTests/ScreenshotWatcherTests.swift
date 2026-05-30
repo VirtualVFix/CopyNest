@@ -132,7 +132,7 @@ final class ScreenshotWatcherTests: XCTestCase {
     }
 
     func testAppSettingsDecodesV0_1PayloadWithoutScreenshotFields() throws {
-        // Legacy JSON written by v0.1 — none of the screenshot fields are present.
+        // Legacy JSON written by v0.1: none of the screenshot fields are present.
         let legacy: [String: Any] = [
             "maxItems": 25,
             "maxImageBytes": 10485760,

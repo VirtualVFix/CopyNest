@@ -10,7 +10,7 @@ public enum FolderAccess {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
-        panel.message = message ?? "Grant CopyNest read access to this folder so it can capture screenshots saved into it."
+        panel.message = message ?? "Allow CopyNest to read this folder and capture screenshots saved into it."
         panel.prompt = "Grant Access"
         if let suggested {
             panel.directoryURL = suggested

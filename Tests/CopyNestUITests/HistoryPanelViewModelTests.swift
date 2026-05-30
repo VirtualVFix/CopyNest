@@ -15,7 +15,7 @@ final class HistoryPanelViewModelTests: XCTestCase {
 
     func testCategoryLabels() {
         XCTAssertEqual(CategoryFilter.all.label, "All")
-        XCTAssertEqual(CategoryFilter.credential.label, "🔒 Sec.")
+        XCTAssertEqual(CategoryFilter.credential.label, "Secrets")
     }
 }
 #endif

@@ -45,7 +45,7 @@ public struct WatchedFoldersList: View {
         defer { isPickingFolder = false }
         guard let url = await FolderAccess.presentPicker(
             suggested: nil,
-            message: "Pick a folder for CopyNest to watch for new screenshots."
+            message: "Choose a folder to watch for new screenshots."
         ) else { return }
         guard let bookmark = try? FolderAccess.makeBookmark(for: url) else { return }
         if folders.contains(where: { (try? FolderAccess.resolve(bookmark: $0.bookmarkData).url) == url }) { return }

@@ -68,13 +68,13 @@ public struct OnboardingView: View {
                 .font(.system(size: 56))
                 .foregroundStyle(.tint)
             Text("Welcome to CopyNest").font(.title).bold()
-            Text("A private, secure clipboard history for your Mac.\nPress ⌥⌘V anywhere to open it.")
+            Text("A private clipboard history for your Mac.\nPress ⌥⌘V anywhere to open it.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             bulletList([
-                "Encrypted on disk with a key only your Mac holds",
-                "Credentials are masked or skipped automatically",
-                "Syncs end-to-end-encrypted to iPhone and iPad"
+                "Encrypted on disk with a key only your Mac holds.",
+                "Credentials are masked or skipped automatically.",
+                "Syncs end-to-end encrypted to iPhone and iPad."
             ])
             Button("Continue →") { viewModel.advance() }
                 .buttonStyle(.borderedProminent)
@@ -86,8 +86,8 @@ public struct OnboardingView: View {
             Image(systemName: "doc.on.clipboard.fill")
                 .font(.system(size: 56))
                 .foregroundStyle(.tint)
-            Text("Let CopyNest read your clipboard").font(.title2).bold()
-            Text("macOS will ask permission. Please choose **Always Allow** in the prompt that appears next.")
+            Text("Allow CopyNest to read your clipboard").font(.title2).bold()
+            Text("macOS will show a permission prompt. Choose **Always Allow** to continue.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Button("Show prompt →") {
@@ -105,7 +105,7 @@ public struct OnboardingView: View {
                 .font(.system(size: 56))
                 .foregroundStyle(.tint)
             Text("Enable one-key paste").font(.title2).bold()
-            Text("When you pick an item, we can paste it instantly — exactly like Windows ⊞-V. This needs the Accessibility permission to send a ⌘V keystroke. We use it only for this.")
+            Text("Pick an item and CopyNest pastes it into the active app. This requires the Accessibility permission to send a ⌘V keystroke, which is the only thing CopyNest uses it for.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {
@@ -126,7 +126,7 @@ public struct OnboardingView: View {
                 .font(.system(size: 56))
                 .foregroundStyle(.tint)
             Text("Sync to iPhone, iPad, and other Macs").font(.title2).bold()
-            Text("End-to-end encrypted through your iCloud account. We can't read it. Apple can't read it. Only you can.")
+            Text("End-to-end encrypted through your iCloud account. The contents are unreadable to CopyNest, to Apple, and to anyone but you.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {

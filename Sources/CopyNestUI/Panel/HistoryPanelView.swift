@@ -98,7 +98,7 @@ public struct HistoryPanelView: View {
                 Text("\(viewModel.rows.count) items · \(viewModel.totalBytesPretty)")
                 Spacer()
                 if viewModel.showsAccessibilityHint {
-                    Text("💡 Enable one-key paste in Settings")
+                    Text("Enable one-key paste in Settings")
                         .foregroundStyle(.orange)
                 }
                 Text(viewModel.cloudStatusGlyph)
@@ -130,7 +130,7 @@ private struct MaskedRecordingBanner: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-            Text("Recording detected — contents hidden")
+            Text("Recording detected. Contents hidden.")
                 .font(.system(size: 12, weight: .medium))
             Spacer()
         }

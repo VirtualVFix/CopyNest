@@ -88,7 +88,7 @@ public actor ScreenshotWatcher {
             folderStates[folder.id] = state
             stream.start()
         } catch {
-            // Bookmark stale or denied — leave the entry out; UI surfaces the failure.
+            // Bookmark stale or denied. Leave the entry out; the UI surfaces the failure.
         }
     }
 
@@ -113,7 +113,7 @@ public actor ScreenshotWatcher {
         }
     }
 
-    /// Public entry for tests — drains a single event cycle on demand.
+    /// Test seam. Drains a single event cycle on demand.
     internal func pumpForTesting(folderID: UUID) async {
         await handleEvent(folderID: folderID, urls: [])
     }

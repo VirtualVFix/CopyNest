@@ -4,7 +4,7 @@ import Foundation
 
 public enum AutoPasteResult: Sendable {
     case posted
-    /// Auto-paste is switched off in settings — the clip was written to the
+    /// Auto-paste is switched off in settings. The clip was written to the
     /// pasteboard and the user will press ⌘V themselves. Not an error.
     case disabled
     /// Auto-paste is enabled but the Accessibility permission is missing.

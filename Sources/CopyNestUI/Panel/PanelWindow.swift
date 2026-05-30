@@ -23,7 +23,7 @@ public final class PanelWindow: NSPanel {
         self.standardWindowButton(.miniaturizeButton)?.isHidden = true
         self.standardWindowButton(.zoomButton)?.isHidden = true
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .moveToActiveSpace]
-        self.sharingType = .none // §6.5 — invisible to screen recorders.
+        self.sharingType = .none // §6.5: invisible to screen recorders.
 
         let hosting = NSHostingView(rootView: rootView)
         hosting.translatesAutoresizingMaskIntoConstraints = false
