@@ -31,8 +31,8 @@
   <key>NSHumanReadableCopyright</key>
   <string>Copyright © 2026 CopyNest. All rights reserved.</string>
   <key>NSPasteboardUsageDescription</key>
-  <string>CopyNest keeps a secure, encrypted history of what you copy so you can paste any past item with ⌥⌘V. Items are encrypted on your Mac and can sync end-to-end-encrypted via iCloud.</string>
+  <string>CopyNest reads the clipboard to keep an encrypted history you can search and paste with ⌥⌘V.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>CopyNest does not script other apps. This string is reserved in case a future "scripted paste" fallback is added; auto-paste in v1 uses the Accessibility-gated keystroke instead.</string>
+  <string>CopyNest does not script other apps. Reserved for future paste fallbacks.</string>
 </dict>
 </plist>

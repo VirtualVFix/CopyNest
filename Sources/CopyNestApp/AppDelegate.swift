@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 }
             }
         }
-        menuBar?.updateState(itemCount: 0, paused: paused, syncStatus: paused ? "Paused" : "✓ Up to date")
+        menuBar?.updateState(itemCount: 0, paused: paused, syncStatus: paused ? "Paused" : "Up to date")
     }
 
     private func openSettings() {

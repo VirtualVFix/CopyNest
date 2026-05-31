@@ -21,7 +21,7 @@ public final class PasteCoordinator {
         writeToPasteboard(item: item, payloads: payloads, plainText: plainText, mode: mode)
         guard autoPasteEnabled else { return .disabled }
         await restoreActiveApp()
-        try? await Task.sleep(nanoseconds: 60_000_000) // 60 ms — let focus settle (§4.5).
+        try? await Task.sleep(nanoseconds: 60_000_000) // 60 ms: let focus settle (§4.5).
         return AutoPaster.sendCommandV()
     }
 

@@ -90,9 +90,9 @@ struct HistoryRowView: View {
     }
 }
 
-/// Shared formatters — `ByteCountFormatter` is comparatively heavy to allocate,
-/// and rows render frequently inside the panel's scrolling list. MainActor-isolated
-/// because `ByteCountFormatter` is not `Sendable` and all callers run on the main actor.
+/// Shared formatters. `ByteCountFormatter` is expensive to allocate and rows
+/// render frequently in the panel's scrolling list. MainActor-isolated because
+/// `ByteCountFormatter` is not `Sendable` and all callers run on the main actor.
 @MainActor
 enum ByteSizeFormat {
     static let row: ByteCountFormatter = {

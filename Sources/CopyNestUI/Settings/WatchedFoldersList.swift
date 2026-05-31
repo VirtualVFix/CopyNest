@@ -15,24 +15,15 @@ public struct WatchedFoldersList: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(folders) { folder in
                 HStack(spacing: 8) {
-                    Image(systemName: folder.isSystemDefault ? "menubar.dock.rectangle" : "folder")
+                    Image(systemName: "folder")
                         .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(folder.displayName)
-                            .font(.system(size: 13))
-                        if folder.isSystemDefault {
-                            Text("System default screenshot location")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
+                    Text(folder.displayName)
+                        .font(.system(size: 13))
                     Spacer()
-                    if !folder.isSystemDefault {
-                        Button {
-                            folders.removeAll { $0.id == folder.id }
-                        } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
-                    }
+                    Button {
+                        folders.removeAll { $0.id == folder.id }
+                    } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
                 }
                 .padding(.vertical, 4)
                 Divider()
@@ -54,14 +45,13 @@ public struct WatchedFoldersList: View {
         defer { isPickingFolder = false }
         guard let url = await FolderAccess.presentPicker(
             suggested: nil,
-            message: "Pick a folder for CopyNest to watch for new screenshots."
+            message: "Choose a folder to watch for new screenshots."
         ) else { return }
         guard let bookmark = try? FolderAccess.makeBookmark(for: url) else { return }
         if folders.contains(where: { (try? FolderAccess.resolve(bookmark: $0.bookmarkData).url) == url }) { return }
         folders.append(WatchedFolder(
             displayName: url.lastPathComponent,
-            bookmarkData: bookmark,
-            isSystemDefault: false
+            bookmarkData: bookmark
         ))
     }
 }

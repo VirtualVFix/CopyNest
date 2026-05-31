@@ -17,7 +17,7 @@ public final class MenuBarController: NSObject {
     private let onAction: @MainActor (Action) -> Void
     public private(set) var paused: Bool = false
     public private(set) var itemCount: Int = 0
-    public private(set) var syncStatus: String = "✓ Up to date"
+    public private(set) var syncStatus: String = "Up to date"
 
     public init(onAction: @escaping @MainActor (Action) -> Void) {
         self.onAction = onAction
@@ -38,13 +38,13 @@ public final class MenuBarController: NSObject {
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "CopyNest")
             button.image?.isTemplate = true
-            button.toolTip = "CopyNest — ⌥⌘V"
+            button.toolTip = "CopyNest (⌥⌘V)"
         }
     }
 
     private func rebuildMenu() {
         let menu = NSMenu()
-        menu.addItem(NSMenuItem.sectionHeader(title: "CopyNest — \(itemCount) items"))
+        menu.addItem(NSMenuItem.sectionHeader(title: "CopyNest · \(itemCount) items"))
         menu.addItem(.separator())
 
         addItem(menu, title: "Open history…", keyEquivalent: "v", modifiers: [.option, .command]) { [weak self] in

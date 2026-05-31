@@ -5,7 +5,6 @@ import Foundation
 
 public actor ScreenshotWatcher {
     public static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif"]
-    public static let bundleIDForSystemScreencapture = "com.apple.screencapture"
 
     private let coordinator: CaptureCoordinator
     private var settings: AppSettings
@@ -88,7 +87,7 @@ public actor ScreenshotWatcher {
             folderStates[folder.id] = state
             stream.start()
         } catch {
-            // Bookmark stale or denied — leave the entry out; UI surfaces the failure.
+            // Bookmark stale or denied. Leave the entry out; the UI surfaces the failure.
         }
     }
 
@@ -113,7 +112,7 @@ public actor ScreenshotWatcher {
         }
     }
 
-    /// Public entry for tests — drains a single event cycle on demand.
+    /// Test seam. Drains a single event cycle on demand.
     internal func pumpForTesting(folderID: UUID) async {
         await handleEvent(folderID: folderID, urls: [])
     }
@@ -135,7 +134,7 @@ public actor ScreenshotWatcher {
             payload: [uti: data]
         )
 
-        let (sourceBundleID, sourceAppName) = attribution(for: fileURL, folder: folder)
+        let (sourceBundleID, sourceAppName) = await attribution(for: fileURL, folder: folder)
         await coordinator.handle(
             snapshot: snapshot,
             sourceBundleID: sourceBundleID,
@@ -143,14 +142,23 @@ public actor ScreenshotWatcher {
         )
     }
 
-    private func attribution(for fileURL: URL, folder: WatchedFolder) -> (String?, String?) {
-        if folder.isSystemDefault {
-            return (Self.bundleIDForSystemScreencapture, "Screenshot")
-        }
+    private func attribution(for fileURL: URL, folder: WatchedFolder) async -> (String?, String?) {
         if let bundle = Self.extendedAttribute(name: "com.apple.metadata:kMDItemCFBundleIdentifier", at: fileURL) {
-            return (bundle, folder.displayName)
+            let resolved = await Self.appName(forBundleID: bundle)
+            return (bundle, resolved ?? folder.displayName)
         }
         return ("file.watcher", folder.displayName)
+    }
+
+    /// Launch Services lookup. Returns the localized app name (e.g. `Slack`) for a known
+    /// bundle ID, or nil if the system has no app registered for it.
+    @MainActor
+    private static func appName(forBundleID bundleID: String) -> String? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return nil
+        }
+        let display = FileManager.default.displayName(atPath: url.path)
+        return display.isEmpty ? nil : display
     }
 
     private func nextChangeCount() -> Int {
@@ -185,7 +193,19 @@ public actor ScreenshotWatcher {
         var buf = [UInt8](repeating: 0, count: bufSize)
         let read = getxattr(url.path, name, &buf, bufSize, 0, 0)
         guard read > 0 else { return nil }
-        return String(bytes: buf, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
+        let data = Data(buf.prefix(read))
+        // Spotlight `com.apple.metadata:*` xattrs are bplist-wrapped. If the data sniffs
+        // as a bplist, only the parsed value counts; a fall-through UTF-8 decode of the
+        // bplist bytes would yield "bplist00…" garbage and become a bogus bundle ID.
+        if data.starts(with: [0x62, 0x70, 0x6C, 0x69, 0x73, 0x74]) { // "bplist"
+            guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) else {
+                return nil
+            }
+            if let s = plist as? String { return s }
+            if let arr = plist as? [String], let first = arr.first { return first }
+            return nil
+        }
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
     }
 }
 
