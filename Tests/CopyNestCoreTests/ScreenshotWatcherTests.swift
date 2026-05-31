@@ -3,6 +3,8 @@ import XCTest
 import CryptoKit
 @testable import CopyNestCore
 
+private let fixtureScreenshotterBundleID = "com.example.screenshotter"
+
 final class ScreenshotWatcherTests: XCTestCase {
     func testUTIMapping() {
         XCTAssertEqual(ScreenshotWatcher.uti(forExtension: "png"), "public.png")
@@ -44,13 +46,13 @@ final class ScreenshotWatcherTests: XCTestCase {
         )
         await coordinator.handle(
             snapshot: snapshot,
-            sourceBundleID: ScreenshotWatcher.bundleIDForSystemScreencapture,
+            sourceBundleID: fixtureScreenshotterBundleID,
             sourceAppName: "Screenshot"
         )
         let inserted = await store.captured
         XCTAssertEqual(inserted.count, 1)
         XCTAssertEqual(inserted.first?.primaryType, .image)
-        XCTAssertEqual(inserted.first?.sourceBundleID, ScreenshotWatcher.bundleIDForSystemScreencapture)
+        XCTAssertEqual(inserted.first?.sourceBundleID, fixtureScreenshotterBundleID)
     }
 
     func testOversizedImageIsSkipped() async {
@@ -67,7 +69,7 @@ final class ScreenshotWatcherTests: XCTestCase {
         )
         await coordinator.handle(
             snapshot: snapshot,
-            sourceBundleID: ScreenshotWatcher.bundleIDForSystemScreencapture,
+            sourceBundleID: fixtureScreenshotterBundleID,
             sourceAppName: "Screenshot"
         )
         XCTAssertEqual(skipReason, .oversizedImage)
@@ -88,7 +90,7 @@ final class ScreenshotWatcherTests: XCTestCase {
             onSkip: { reason, _ in skips.append(reason) }
         )
         await coordinator.handle(snapshot: pasteboard, sourceBundleID: nil, sourceAppName: nil)
-        await coordinator.handle(snapshot: disk, sourceBundleID: ScreenshotWatcher.bundleIDForSystemScreencapture, sourceAppName: "Screenshot")
+        await coordinator.handle(snapshot: disk, sourceBundleID: fixtureScreenshotterBundleID, sourceAppName: "Screenshot")
 
         let inserted = await store.captured
         XCTAssertEqual(inserted.count, 1, "second occurrence of identical bytes should be deduped")
