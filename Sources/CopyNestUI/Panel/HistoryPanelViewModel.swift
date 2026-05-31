@@ -11,7 +11,7 @@ public final class HistoryPanelViewModel: ObservableObject {
     @Published public var selectedID: UUID?
     @Published public var isMaskedForRecording: Bool = false
     @Published public var showsAccessibilityHint: Bool = false
-    @Published public var cloudStatusGlyph: String = "Synced"
+    @Published public var cloudStatusText: String = "Synced"
 
     private let query: HistoryQuery
     private let onClose: () -> Void

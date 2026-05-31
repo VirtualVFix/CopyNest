@@ -101,7 +101,7 @@ public struct HistoryPanelView: View {
                     Text("Enable one-key paste in Settings")
                         .foregroundStyle(.orange)
                 }
-                Text(viewModel.cloudStatusGlyph)
+                Text(viewModel.cloudStatusText)
             }
             .font(.system(size: 11))
             .foregroundStyle(.tertiary)
