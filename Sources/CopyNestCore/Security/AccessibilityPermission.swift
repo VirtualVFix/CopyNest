@@ -9,7 +9,10 @@ public enum AccessibilityPermission {
 
     @discardableResult
     public static func prompt() -> Bool {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        // kAXTrustedCheckOptionPrompt is imported as a mutable global var, which
+        // trips Swift 6 concurrency checking. Its value is the stable documented
+        // string "AXTrustedCheckOptionPrompt".
+        let key = "AXTrustedCheckOptionPrompt"
         return AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
 }

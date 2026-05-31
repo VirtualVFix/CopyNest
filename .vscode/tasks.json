@@ -1,0 +1,73 @@
+{
+  // Build/run/test tasks for CopyNest (SwiftPM).
+  // Requires the official Swift extension: swiftlang.swift-vscode
+  // The "swift" task type runs `swift <args>` from cwd and wires up the
+  // $swiftc problem matcher so compile errors land in the Problems panel.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "swift",
+      "label": "swift: Build Debug CopyNestApp",
+      "detail": "swift build --product CopyNestApp",
+      "args": ["build", "--product", "CopyNestApp"],
+      "cwd": "${workspaceFolder}",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "type": "swift",
+      "label": "swift: Build Release CopyNestApp",
+      "detail": "swift build -c release --product CopyNestApp",
+      "args": ["build", "-c", "release", "--product", "CopyNestApp"],
+      "cwd": "${workspaceFolder}",
+      "group": "build",
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "type": "swift",
+      "label": "swift: Build All + Tests",
+      "detail": "swift build --build-tests (compiles libs, app, and test bundles)",
+      "args": ["build", "--build-tests"],
+      "cwd": "${workspaceFolder}",
+      "group": "build",
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "type": "swift",
+      "label": "swift: Test",
+      "detail": "swift test (runs the full XCTest suite)",
+      "args": ["test"],
+      "cwd": "${workspaceFolder}",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "type": "shell",
+      "label": "swift: Run CopyNestApp",
+      "detail": "swift run CopyNestApp (unbundled smoke run, no Info.plist/entitlements)",
+      "command": "swift",
+      "args": ["run", "CopyNestApp"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$swiftc"],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "type": "shell",
+      "label": "swift: Clean",
+      "detail": "swift package clean",
+      "command": "swift",
+      "args": ["package", "clean"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "type": "shell",
+      "label": "xcodegen: Generate CopyNest.xcodeproj",
+      "detail": "make project (regenerate the Xcode project for signed/archived builds)",
+      "command": "make",
+      "args": ["project"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}

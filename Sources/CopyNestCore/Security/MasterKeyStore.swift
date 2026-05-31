@@ -30,7 +30,7 @@ public final class KeychainMasterKeyStore: MasterKeyStoring, @unchecked Sendable
     }
 
     private func fetch() throws -> (SymmetricKey, UUID)? {
-        var query: [String: Any] = [
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,

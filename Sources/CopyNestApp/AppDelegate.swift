@@ -74,18 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         let poller = PasteboardPoller(settings: settings)
         self.poller = poller
-        Task { [weak self] in
-            await poller.start { snapshot in
-                guard let self else { return }
-                let frontmost = await MainActor.run { NSWorkspace.shared.frontmostApplication }
-                await coordinator.handle(
-                    snapshot: snapshot,
-                    sourceBundleID: frontmost?.bundleIdentifier,
-                    sourceAppName: frontmost?.localizedName
-                )
-                await self.refreshPanelIfNeeded()
-            }
-        }
+        startPolling(poller, coordinator: coordinator)
 
         self.pasteCoordinator = PasteCoordinator()
 
@@ -136,6 +125,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         await panelVM.reload()
     }
 
+    /// Starts the pasteboard poll loop. `self` is captured weakly so the running
+    /// loop never keeps the delegate alive. Shared by `bootstrap()` and the
+    /// resume path of `togglePause()` so both stay in sync — same weak capture and
+    /// the same per-tick panel refresh.
+    private func startPolling(_ poller: PasteboardPoller, coordinator: CaptureCoordinator) {
+        Task {
+            await poller.start { [weak self] snapshot in
+                guard let self else { return }
+                let frontmost = await MainActor.run { NSWorkspace.shared.frontmostApplication }
+                await coordinator.handle(
+                    snapshot: snapshot,
+                    sourceBundleID: frontmost?.bundleIdentifier,
+                    sourceAppName: frontmost?.localizedName
+                )
+                await self.refreshPanelIfNeeded()
+            }
+        }
+    }
+
     private func lockNow() {
         panel?.hide()
         // §6.4: wipe in-memory plaintext. Bound to follow-up work alongside the FTS5 in-memory index.
@@ -143,21 +151,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func togglePause() {
         paused.toggle()
-        let isPaused = paused
-        Task { [weak self] in
-            guard let self else { return }
-            if isPaused {
-                await self.poller?.stop()
-            } else if let poller = self.poller, let coordinator = self.coordinator {
-                await poller.start { snapshot in
-                    let frontmost = await MainActor.run { NSWorkspace.shared.frontmostApplication }
-                    await coordinator.handle(
-                        snapshot: snapshot,
-                        sourceBundleID: frontmost?.bundleIdentifier,
-                        sourceAppName: frontmost?.localizedName
-                    )
-                }
-            }
+        if paused {
+            Task { [weak self] in await self?.poller?.stop() }
+        } else if let poller, let coordinator {
+            startPolling(poller, coordinator: coordinator)
         }
         menuBar?.updateState(itemCount: 0, paused: paused, syncStatus: paused ? "Paused" : "Up to date")
     }

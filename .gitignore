@@ -5,6 +5,10 @@ Package.resolved
 *.xcodeproj/xcuserdata/
 *.xcworkspace/xcuserdata/
 
+# Generated Xcode project (XcodeGen). project.yml is the source of truth.
+# Regenerate with: make project
+/CopyNest.xcodeproj/
+
 # Xcode user data
 xcuserdata/
 *.xcuserstate
@@ -25,7 +29,12 @@ DerivedData/
 # Editors
 *.swp
 .idea/
-.vscode/
+
+# VS Code: track shared build/run/debug config, ignore per-user settings.
+.vscode/*
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
 
 # Logs
 *.log

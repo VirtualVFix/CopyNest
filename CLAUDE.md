@@ -107,12 +107,20 @@ Clipboard APIs and the menu-bar UI surface differ across releases, so the
 - **macOS 14 "Sonoma"** — receives security updates (Apple supports current + 2
   prior majors).
 
-### Recommended deployment target
-- **Default: macOS 14 (Sonoma) or later.** This covers the current release and
-  the two prior majors that Apple still patches — the realistic install base —
-  while giving access to `MenuBarExtra` (13+) and SwiftData (14+).
-- **If you need a wider base**, macOS 13 (Ventura) is the practical floor for
-  `MenuBarExtra`-based menu-bar apps.
+### Deployment target (actual)
+- **The project targets macOS 15 (Sequoia).** This is pinned in two places that
+  must stay in sync: `Package.swift` declares `.macOS(.v15)`, and `project.yml`
+  sets `deploymentTarget.macOS: "15.0"`. macOS 15 is one major below the current
+  release (macOS 26 "Tahoe", shipped Sep 2025), so it still covers the realistic
+  install base while giving access to `MenuBarExtra` (13+), SwiftData (14+), and
+  the macOS 15.4+ pasteboard-privacy detect APIs that are central to this app
+  (see the warning below).
+- **Raising the floor to macOS 26** would make the Tahoe pasteboard-privacy APIs
+  unconditionally available, but drops every Sequoia/Sonoma user. Treat it as a
+  deliberate product decision, not a default.
+- **Lowering for a wider base**: macOS 14 (Sonoma) still has SwiftData; macOS 13
+  (Ventura) is the practical floor for `MenuBarExtra` but loses SwiftData. Either
+  requires changing both `Package.swift` and `project.yml`.
 
 ### ⚠️ Pasteboard privacy protection (macOS 15.4+ / 26 Tahoe) — critical
 This is the single most important platform change for a clipboard manager:

@@ -1,0 +1,69 @@
+# XcodeGen spec for the CopyNest macOS app.
+# Regenerate the .xcodeproj after editing this file or adding source files:
+#   make project          (or: xcodegen generate)
+#
+# Library code (CopyNestCore, CopyNestUI) and the tests stay owned by SwiftPM
+# (Package.swift). This app target wraps them into a signable, archivable .app.
+
+name: CopyNest
+
+options:
+  bundleIdPrefix: ai.copynest
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+packages:
+  # The repo itself, as a local Swift package. Vends CopyNestCore + CopyNestUI
+  # (and pulls KeyboardShortcuts transitively via CopyNestUI).
+  CopyNest:
+    path: .
+  # GRDB is referenced directly by AppDelegate (DatabaseQueue), so the app target
+  # needs it explicitly. Same URL/version as Package.swift, so SPM resolves once.
+  GRDB:
+    url: https://github.com/groue/GRDB.swift.git
+    from: 7.0.0
+
+targets:
+  CopyNest:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/CopyNestApp
+        excludes:
+          # Wired in via build settings below, not copied as bundle resources.
+          - "Resources/Info.plist"
+          - "Resources/CopyNest.entitlements"
+    dependencies:
+      - package: CopyNest
+        product: CopyNestCore
+      - package: CopyNest
+        product: CopyNestUI
+      - package: GRDB
+        product: GRDB
+    settings:
+      base:
+        PRODUCT_NAME: CopyNest
+        PRODUCT_BUNDLE_IDENTIFIER: ai.copynest.CopyNest
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: Sources/CopyNestApp/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/CopyNestApp/Resources/CopyNest.entitlements
+        CODE_SIGN_STYLE: Automatic
+        # TODO: set your 10-character Apple Developer Team ID. Required for code
+        # signing and to provision the iCloud (CloudKit), App Groups, and Keychain
+        # Sharing entitlements. Until then, compile-check with CODE_SIGNING_ALLOWED=NO.
+        DEVELOPMENT_TEAM: ""
+        SWIFT_VERSION: "6.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_HARDENED_RUNTIME: "YES"
+
+schemes:
+  CopyNest:
+    build:
+      targets:
+        CopyNest: all
+    run:
+      config: Debug
+    archive:
+      config: Release

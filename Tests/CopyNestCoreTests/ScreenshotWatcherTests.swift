@@ -59,20 +59,20 @@ final class ScreenshotWatcherTests: XCTestCase {
         let big = Data(repeating: 0xAB, count: 11 * 1024 * 1024) // 11 MB > 10 MB cap
         let snapshot = InMemoryPasteboardSnapshot(changeCount: 1, payload: ["public.png": big])
 
-        var skipReason: CaptureCoordinator.SkipReason?
+        let skipReason = SkipRecorder()
         let coordinator = CaptureCoordinator(
             settings: .default,
             store: FakeStore(),
             classifier: Classifier(),
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
-            onSkip: { reason, _ in skipReason = reason }
+            onSkip: { reason, _ in skipReason.record(reason) }
         )
         await coordinator.handle(
             snapshot: snapshot,
             sourceBundleID: fixtureScreenshotterBundleID,
             sourceAppName: "Screenshot"
         )
-        XCTAssertEqual(skipReason, .oversizedImage)
+        XCTAssertEqual(skipReason.last, .oversizedImage)
     }
 
     func testSameBytesViaPasteboardThenDiskAreDedupedByHash() async {
@@ -81,20 +81,20 @@ final class ScreenshotWatcherTests: XCTestCase {
         let disk = InMemoryPasteboardSnapshot(changeCount: 2, payload: ["public.png": png])
 
         let store = FakeStore()
-        var skips: [CaptureCoordinator.SkipReason] = []
+        let skips = SkipRecorder()
         let coordinator = CaptureCoordinator(
             settings: .default,
             store: store,
             classifier: Classifier(),
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
-            onSkip: { reason, _ in skips.append(reason) }
+            onSkip: { reason, _ in skips.record(reason) }
         )
         await coordinator.handle(snapshot: pasteboard, sourceBundleID: nil, sourceAppName: nil)
         await coordinator.handle(snapshot: disk, sourceBundleID: fixtureScreenshotterBundleID, sourceAppName: "Screenshot")
 
         let inserted = await store.captured
         XCTAssertEqual(inserted.count, 1, "second occurrence of identical bytes should be deduped")
-        XCTAssertTrue(skips.contains(.duplicate))
+        XCTAssertTrue(skips.reasons.contains(.duplicate))
     }
 
     func testWatcherIngestsNewlyWrittenFileFromTempDirectory() async throws {
@@ -144,7 +144,9 @@ final class ScreenshotWatcherTests: XCTestCase {
             "requireTouchIDForCredentials": true,
             "maskWhileRecording": true,
             "idleLockSeconds": 300,
-            "categoryTTLs": [String: Any](),
+            // categoryTTLs has enum keys, so Codable serializes it as a JSON array
+            // ([key, value, ...]), not an object — matching what v0.1 actually wrote.
+            "categoryTTLs": [Any](),
             "deniedBundleIDs": [String](),
             "syncEnabled": false,
             "syncedCategories": [String](),
@@ -171,6 +173,23 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertTrue(decoded.screenshotAutoCaptureEnabled)
         XCTAssertEqual(decoded.watchedFolders.count, 1)
         XCTAssertEqual(decoded.watchedFolders.first?.displayName, "Screenshots")
+    }
+
+    func testCategoryTTLsRoundTripThroughJSON() throws {
+        // PrimaryType is a String-backed enum, which does NOT qualify for
+        // JSONEncoder's string-key fast path, so [PrimaryType: TTLOption] encodes
+        // as a flat JSON array ([key, value, ...]), not an object. Round-trip the
+        // populated default map to lock in that serialization shape — a future
+        // change that breaks it (e.g. switching to a string-keyed object) would
+        // fail here instead of silently dropping every category's TTL.
+        let settings = AppSettings.default
+        let encoded = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
+
+        XCTAssertEqual(decoded.categoryTTLs, settings.categoryTTLs)
+        XCTAssertEqual(decoded.categoryTTLs[.credential], .seconds(60))
+        XCTAssertEqual(decoded.categoryTTLs[.color], .forever)
+        XCTAssertFalse(decoded.categoryTTLs.isEmpty)
     }
 
     // MARK: - helpers

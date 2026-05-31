@@ -9,16 +9,16 @@ final class CaptureCoordinatorTests: XCTestCase {
                                       types: [PasteboardMarker.concealed.rawValue, PasteboardUTI.utf8PlainText],
                                       data: [PasteboardUTI.utf8PlainText: Data("super-secret".utf8)])
         let store = FakeStore()
-        var skipped: CaptureCoordinator.SkipReason?
+        let skipped = SkipRecorder()
         let coordinator = CaptureCoordinator(
             settings: .default,
             store: store,
             classifier: Classifier(),
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
-            onSkip: { reason, _ in skipped = reason }
+            onSkip: { reason, _ in skipped.record(reason) }
         )
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
-        XCTAssertEqual(skipped, .concealedMarker)
+        XCTAssertEqual(skipped.last, .concealedMarker)
         let inserted = await store.insertedCount
         XCTAssertEqual(inserted, 0)
     }
@@ -27,18 +27,18 @@ final class CaptureCoordinatorTests: XCTestCase {
         let snapshot = FakePasteboard(changeCount: 1,
                                       types: [PasteboardUTI.utf8PlainText],
                                       data: [PasteboardUTI.utf8PlainText: Data("hello".utf8)])
-        var skipped: CaptureCoordinator.SkipReason?
+        let skipped = SkipRecorder()
         let coordinator = CaptureCoordinator(
             settings: .default,
             store: FakeStore(),
             classifier: Classifier(),
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
-            onSkip: { reason, _ in skipped = reason }
+            onSkip: { reason, _ in skipped.record(reason) }
         )
         await coordinator.handle(snapshot: snapshot,
                                  sourceBundleID: "com.bitwarden.desktop",
                                  sourceAppName: "Bitwarden")
-        XCTAssertEqual(skipped, .deniedSource)
+        XCTAssertEqual(skipped.last, .deniedSource)
     }
 
     func testNormalTextIsStored() async {

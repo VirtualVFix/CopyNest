@@ -1,0 +1,9 @@
+{
+  // Recommended when opening CopyNest in VS Code. The Swift extension provides
+  // the build/test/debug integration; it auto-installs the LLDB DAP debugger,
+  // listed here too so the recommendation is explicit.
+  "recommendations": [
+    "swiftlang.swift-vscode",
+    "llvm-vs-code-extensions.lldb-dap"
+  ]
+}

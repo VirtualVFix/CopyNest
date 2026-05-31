@@ -22,7 +22,11 @@ public final class PanelWindow: NSPanel {
         self.standardWindowButton(.closeButton)?.isHidden = true
         self.standardWindowButton(.miniaturizeButton)?.isHidden = true
         self.standardWindowButton(.zoomButton)?.isHidden = true
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .moveToActiveSpace]
+        // .canJoinAllSpaces and .moveToActiveSpace are mutually exclusive; AppKit
+        // throws NSInternalInconsistencyException if both are set. We want the
+        // panel on every Space (Spotlight-style utility window), so keep only
+        // .canJoinAllSpaces.
+        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         self.sharingType = .none // §6.5: invisible to screen recorders.
 
         let hosting = NSHostingView(rootView: rootView)

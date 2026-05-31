@@ -1,0 +1,32 @@
+{
+  // Debug/run configs for CopyNest. Requires swiftlang.swift-vscode, which
+  // pulls in the LLDB DAP debugger and points it at the toolchain's lldb.
+  //
+  // Note: these launch the *unbundled* SwiftPM binary (.build/...). It has no
+  // Info.plist or entitlements, so it runs as a plain process — fine for
+  // stepping through capture/store/UI logic. For the real menu-bar agent
+  // (LSUIElement, sandbox, iCloud, keychain), build and Run from Xcode after
+  // `make project`. Debug individual tests from the Testing sidebar (the beaker
+  // icon) — the Swift extension adds Run/Debug actions per test there.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "name": "Debug CopyNestApp",
+      "program": "${workspaceFolder}/.build/debug/CopyNestApp",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "swift: Build Debug CopyNestApp"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "name": "Run CopyNestApp (Release)",
+      "program": "${workspaceFolder}/.build/release/CopyNestApp",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "swift: Build Release CopyNestApp"
+    }
+  ]
+}
