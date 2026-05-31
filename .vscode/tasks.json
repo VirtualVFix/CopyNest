@@ -7,7 +7,7 @@
   "tasks": [
     {
       "type": "swift",
-      "label": "swift: Build Debug CopyNestApp",
+      "label": "swift: Build Debug",
       "detail": "swift build --product CopyNestApp",
       "args": ["build", "--product", "CopyNestApp"],
       "cwd": "${workspaceFolder}",
@@ -16,7 +16,7 @@
     },
     {
       "type": "swift",
-      "label": "swift: Build Release CopyNestApp",
+      "label": "swift: Build Release",
       "detail": "swift build -c release --product CopyNestApp",
       "args": ["build", "-c", "release", "--product", "CopyNestApp"],
       "cwd": "${workspaceFolder}",
@@ -25,7 +25,7 @@
     },
     {
       "type": "swift",
-      "label": "swift: Build All + Tests",
+      "label": "swift: Build + Tests",
       "detail": "swift build --build-tests (compiles libs, app, and test bundles)",
       "args": ["build", "--build-tests"],
       "cwd": "${workspaceFolder}",
@@ -43,7 +43,7 @@
     },
     {
       "type": "shell",
-      "label": "swift: Run CopyNestApp",
+      "label": "swift: Run",
       "detail": "swift run CopyNestApp (unbundled smoke run, no Info.plist/entitlements)",
       "command": "swift",
       "args": ["run", "CopyNestApp"],
@@ -60,14 +60,14 @@
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": []
     },
-    {
-      "type": "shell",
-      "label": "xcodegen: Generate CopyNest.xcodeproj",
-      "detail": "make project (regenerate the Xcode project for signed/archived builds)",
-      "command": "make",
-      "args": ["project"],
-      "options": { "cwd": "${workspaceFolder}" },
-      "problemMatcher": []
-    }
+    // {
+    //   "type": "shell",
+    //   "label": "xcodegen: Generate .xcodeproj",
+    //   "detail": "make project (regenerate the Xcode project for signed/archived builds)",
+    //   "command": "make",
+    //   "args": ["project"],
+    //   "options": { "cwd": "${workspaceFolder}" },
+    //   "problemMatcher": []
+    // }
   ]
 }

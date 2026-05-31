@@ -1,8 +1,8 @@
 # CopyNest
 
-**C**opy **O**nce — **P**ast*e* **Y**our **N**eeds — **S**ecure and **T**rust
+**C**opy **O**nce · **P**ast*e* **Y**our **N**eeds · **S**ecure and **T**rust
 
-A privacy-first clipboard history manager for **macOS 15 (Sequoia)** and **macOS 26 (Tahoe)+**, with end-to-end-encrypted iCloud sync to iPhone and iPad. Open with **⌥⌘V**, search, pin, paste in one keystroke.
+A privacy-first clipboard history manager for **macOS 15 (Sequoia)** and **macOS 26 (Tahoe)+**. Open with **⌥⌘V**, search, pin, paste in one keystroke. End-to-end-encrypted iCloud sync is planned, starting Mac-to-Mac and extending to iPhone and iPad later (see status below).
 
 > Status: **v0.1 scaffold.** Implements the core capture pipeline, on-device classifier, AES-256-GCM encryption layer, history panel, menu bar, settings, and onboarding flow described in [`docs/design.md`](docs/design.md). The CloudKit sync layer and iOS companion are scoped for later milestones (build order steps 8–9 in §10 of the design).
 
@@ -13,8 +13,8 @@ A privacy-first clipboard history manager for **macOS 15 (Sequoia)** and **macOS
 Press **⌥⌘V** anywhere → searchable history panel → ↩ pastes into the focused field. The system clipboard is updated too, so a manual ⌘V still pastes the same item. Auto-paste uses a synthesized ⌘V via `CGEventPost`; if the user declines the Accessibility permission the app keeps working, the user just presses ⌘V themselves.
 
 Highlights vs. macOS 26's built-in Spotlight Clipboard:
-- **Encrypted at rest** with a key sealed in the Secure Enclave (Apple silicon) or Keychain (Intel).
-- **Credential auto-detection** via markers, regex, entropy, and NL. Passwords are never stored.
+- **Encrypted at rest**: payload contents are sealed with AES-256-GCM under a master key kept in the Keychain (this-device-only). Dedupe fingerprints are keyed (HMAC), so the store can't be used to confirm guessed values. Full-database encryption (SQLCipher) is planned.
+- **Credential auto-detection** via markers, regex, entropy, and NL. Items marked `org.nspasteboard.ConcealedType` are never stored; classifier-detected secrets are dropped or kept only behind a short (60-second) TTL.
 - **Per-category TTL** plus a global default. Pinned items survive everything.
 - **Screen-recording invisible** (`NSWindow.sharingType = .none`), plus an active-recording mask.
 - **End-to-end encrypted iCloud sync** (planned). Neither Apple nor anyone else can read it.
@@ -23,22 +23,36 @@ Highlights vs. macOS 26's built-in Spotlight Clipboard:
 
 ## Build
 
-This is a Swift 6 / Swift Package Manager project. The Mac app target ships through **Mac App Store** (see §7.5 of the design).
+This is a Swift 6 / Swift Package Manager project. SPM owns the libraries and tests; XcodeGen (`project.yml`) wraps the executable into a signable `.app`. Mac App Store distribution is the planned channel (see §7.5 of the design).
 
 ```bash
-# Requires macOS 15+ host with Xcode 17+
+# Requires a macOS 15+ host with a Swift 6 toolchain (Xcode 16+).
 swift build
-swift test           # runs the classifier + crypto unit tests
+swift test           # classifier, Luhn, crypto, and capture skip-path tests
 ```
 
-To open as an Xcode workspace and produce a signed `.app` bundle with the entitlements in
-`Sources/CopyNestApp/Resources/CopyNest.entitlements`:
+Convenience targets in the `Makefile`:
 
 ```bash
-open Package.swift   # Xcode 17+ opens the SPM root directly
+make build           # swift build
+make test            # swift test
+make run             # swift run CopyNestApp (unbundled smoke run, no sandbox)
+make project         # xcodegen generate -> CopyNest.xcodeproj
+make open            # generate the project and open it in Xcode
 ```
 
-In Xcode: select the **CopyNestApp** scheme, then *Product → Archive*. The Info.plist and entitlements wire through `Resources/`.
+For a signed, archivable `.app` (sandbox + entitlements), generate the Xcode project
+and use the **CopyNest** scheme:
+
+```bash
+brew install xcodegen   # one-time
+make project            # writes CopyNest.xcodeproj from project.yml
+make open               # or: open CopyNest.xcodeproj
+```
+
+Set `DEVELOPMENT_TEAM` in `project.yml` first, then in Xcode pick the **CopyNest**
+scheme and *Product → Archive*. The Info.plist and entitlements at
+`Sources/CopyNestApp/Resources/` wire through automatically.
 
 ---
 

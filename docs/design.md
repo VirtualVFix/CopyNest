@@ -338,6 +338,8 @@ Two design points:
 - **Key rotation**: master key rotation lazily re-encrypts items in a background queue. Sync passphrase rotation re-encrypts the wrapping layer and pushes new ciphertext to CloudKit.
 - **Secure deletion**: deleting an item destroys its key wrap entry — the on-disk ciphertext becomes unrecoverable. Periodic `VACUUM` after bulk deletes.
 
+**Implementation status (v0.1).** Live today: per-item **AES-256-GCM** (`CryptoBox`, key in the Keychain) and a **keyed-HMAC dedupe fingerprint** so the on-disk `content_hash` cannot be used to confirm guessed values. Not yet wired: **SQLCipher** DB-file encryption (which would also encrypt the metadata columns) and the **Secure Enclave** key wrap on Apple silicon (the master key is currently a Keychain generic password, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`). SQLCipher is the next security task; acceptance test: copy `clipboard.sqlite` off-device and confirm it is unreadable (no metadata, no hashes) without the Keychain key.
+
 ### 6.3 Sensitive-Content Detection (layered, all on-device)
 
 1. **Marker layer (cheapest, runs on detect-types result)**: nspasteboard.org markers → never store.
@@ -412,6 +414,20 @@ These four together close the leak path that has been observed in early Tahoe Sp
   - `com.apple.security.application-groups`
   - `keychain-access-groups`
   - **No** `com.apple.security.automation.apple-events` entitlement is required for auto-paste: ⌘V synthesis uses `CGEventPost`, which is gated by the **Accessibility runtime permission**, not Apple Events. (Keep the door open to request it later only if a specific app needs scripted paste rather than synthesized keystrokes.)
+- **Entitlement status (v0.1).** What each entitlement is for and whether current code uses it:
+
+  | Entitlement | Purpose | Status |
+  |---|---|---|
+  | `com.apple.security.app-sandbox` | Run sandboxed | Used |
+  | `com.apple.security.files.user-selected.read-only` | `NSOpenPanel` folder pick | Used (`FolderAccess`) |
+  | `com.apple.security.files.bookmarks.app-scope` | Persist watched-folder access | Used (`FolderAccess`, `ScreenshotWatcher`) |
+  | `keychain-access-groups` | Keychain item access | Used (`MasterKeyStore`) |
+  | `com.apple.security.network.client` | CloudKit transport | Forward-declared for sync |
+  | `com.apple.developer.icloud-services` (CloudKit) | E2EE sync | Forward-declared for sync |
+  | `com.apple.developer.icloud-container-identifiers` | iCloud container | Forward-declared for sync |
+  | `com.apple.security.application-groups` | Cross-process container | Forward-declared for sync |
+
+  The four "forward-declared" entitlements back the planned CloudKit sync (`CloudSyncService` is a disabled stub today). They stay in the entitlements file so provisioning is ready, and are documented here and inline in `CopyNest.entitlements`.
 - `Info.plist`: `LSUIElement = YES`, `NSPasteboardUsageDescription` (key name TBD when Apple finalizes it for macOS 26 — fallback to a generic string until then). No `NSAppleEventsUsageDescription` needed for v1.
 - **App Store Connect submission**: include reviewer notes explaining (a) why pasteboard "always allow" is requested, (b) why Accessibility is requested (synthesized ⌘V for one-key paste), with a 30-second demo video. Frame the app as a productivity utility, not a credential-handling tool, to reduce reviewer friction.
 - **Distribution**: **Mac App Store only.** Updates via the App Store. No Sparkle. No separate signing/notarization pipeline.

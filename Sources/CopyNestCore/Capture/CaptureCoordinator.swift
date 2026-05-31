@@ -1,3 +1,8 @@
+// CopyNest: secure clipboard manager for macOS.
+// Copyright (C) 2026 CopyNest.
+// Licensed under the GNU GPL v3 or later; see the LICENSE file.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #if canImport(AppKit)
 import AppKit
 import Foundation
@@ -18,6 +23,9 @@ public protocol ClassifierProtocol: Sendable {
 public protocol CryptoBoxing: Sendable {
     var keyID: UUID { get }
     func seal(_ plaintext: Data, aad: Data) throws -> SealedPayload
+    /// Keyed dedupe fingerprint (HMAC). Must be deterministic for identical input
+    /// under the same key, and not reproducible without the key.
+    func mac(_ data: Data) -> Data
 }
 
 public struct SealedPayload: Hashable, Sendable {
@@ -95,7 +103,7 @@ public actor CaptureCoordinator {
 
         var refs: [ContentRef] = []
         var totalBytes = 0
-        var hashContext = SHA256()
+        var hashInput = Data()
         var primary: PrimaryType = .other
 
         for type in types {
@@ -113,7 +121,7 @@ public actor CaptureCoordinator {
 
             refs.append(ContentRef(uti: type, storage: .inline(payload), byteSize: payload.count))
             totalBytes += payload.count
-            hashContext.update(data: payload)
+            hashInput.append(payload)
             primary = derivePrimaryType(current: primary, uti: type, hasText: text != nil)
         }
 
@@ -122,7 +130,10 @@ public actor CaptureCoordinator {
             return
         }
 
-        let hashDigest = Data(hashContext.finalize())
+        // Keyed fingerprint (HMAC) rather than a bare SHA-256: the on-disk hash can't be
+        // used to confirm "was value X copied?" without the Keychain key. Dedupe is
+        // unaffected because identical content yields the same MAC under the same key.
+        let hashDigest = crypto.mac(hashInput)
         if await store.recentHash() == hashDigest {
             try? await store.touchLastSeen(hash: hashDigest)
             onSkip?(.duplicate, types)

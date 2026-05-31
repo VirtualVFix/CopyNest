@@ -31,39 +31,50 @@ keep the user's clipboard private and under their control?"
 
 ## 2. Current repository state (factual)
 
-As of the latest commit, the repository is effectively **greenfield**:
+The project is a working **Swift Package** (`Package.swift`, swift-tools 6.0)
+targeting macOS 15. It builds and tests cleanly (`swift build` / `swift test`).
 
 ```
 .
-├── LICENSE      # GNU GPL (full text)
-└── README.md    # Name + tagline only
+├── Package.swift                 # SPM manifest: 3 targets + 2 test targets
+├── project.yml                   # XcodeGen spec for the signable .app
+├── Makefile                      # build / test / run / project shortcuts
+├── scripts/generate-project.sh   # wraps `xcodegen generate`
+├── Sources/
+│   ├── CopyNestCore/             # models, capture, storage, security, classifier (no UI)
+│   ├── CopyNestUI/               # SwiftUI views, NSStatusItem menu bar
+│   └── CopyNestApp/              # @main executable; AppDelegate wires it together
+├── Tests/
+│   ├── CopyNestCoreTests/        # classifier, Luhn, crypto, capture skip paths
+│   └── CopyNestUITests/
+├── docs/design.md                # full conceptual design (v4)
+├── LICENSE                       # GNU GPL v3
+└── README.md
 ```
 
-- There is **no application source code, build system, or test suite yet.**
-- There is **no Xcode project, Swift Package, `Package.swift`, or `.xcodeproj`.**
-- Branches: `main` (stable) and feature branches such as
-  `claude/claude-md-docs-uPuLL` (the current docs branch).
+- Dependencies: **GRDB** (SQLite store) and **KeyboardShortcuts** (global hotkey).
+- Branches: `main` (stable), `dev` (integration).
 
-**Implication for assistants:** when asked to "run the build" or "run tests",
-there is currently nothing to run. Say so plainly rather than fabricating
-output. Most early work will be *creating* the structure described below.
+**Implication for assistants:** the build and tests are real. Run them rather than
+guessing. Keep capture/storage/security logic in `CopyNestCore` (no UI imports) so it
+stays testable.
 
 ---
 
-## 3. Recommended technology stack (convention)
+## 3. Technology stack (actual)
 
-Because CopyNest is a native macOS clipboard utility, the recommended stack is:
+CopyNest is a native macOS clipboard utility. The stack in use:
 
 | Concern            | Choice                                  | Why |
 |--------------------|-----------------------------------------|-----|
-| Language           | **Swift** (latest stable)               | First-class access to AppKit clipboard APIs; native, no runtime to ship. |
-| UI                 | **SwiftUI** + `MenuBarExtra`            | `MenuBarExtra` (macOS 13+) is the idiomatic way to build menu-bar apps. |
+| Language           | **Swift 6** (strict concurrency)        | First-class access to AppKit clipboard APIs; native, no runtime to ship. |
+| UI                 | **SwiftUI** + `NSStatusItem`            | Menu bar via an `NSStatusItem` controller (`MenuBarController`), not `MenuBarExtra`. |
 | Clipboard access   | **AppKit `NSPasteboard`**               | The only supported clipboard API on macOS; SwiftUI has no equivalent. |
-| Build / project    | **Xcode project** or **Swift Package**  | Pick one and stay consistent; Xcode project is simplest for an app target. |
-| Persistence        | **SwiftData** (macOS 14+) or **SQLite** | Local history store; must be encrypted at rest (see §6). |
-| Secrets            | **Keychain Services**                   | Store the history-encryption key / any credentials in the Keychain, never in plist or UserDefaults. |
-| Global hotkey      | Carbon `RegisterEventHotKey` or a small package | For a "show history" shortcut; sandbox-friendly. |
-| Tests              | **Swift Testing** / **XCTest**          | Unit-test the pasteboard-filtering and storage logic. |
+| Build / project    | **Swift Package** + XcodeGen            | SPM owns the libraries and tests; `project.yml` (XcodeGen) wraps the app into a signable `.app`. |
+| Persistence        | **GRDB** (SQLite)                       | Local history store via `ClipStore`. Payloads encrypted at rest (see §6). |
+| Secrets            | **Keychain Services**                   | Master encryption key in the Keychain (`MasterKeyStore`), never in plist or UserDefaults. |
+| Global hotkey      | **KeyboardShortcuts** package           | Sindre Sorhus's package; drives the ⌥⌘V "show history" shortcut. Sandbox-friendly. |
+| Tests              | **XCTest** (+ Swift Testing)            | Unit-test the pasteboard-filtering, storage, and crypto logic. |
 
 > If the project owner has already chosen a different stack, the actual code
 > wins — update this section to match reality rather than forcing the above.
@@ -141,6 +152,11 @@ This is the single most important platform change for a clipboard manager:
 - A clipboard manager that naively polls and reads on every `changeCount` tick
   will spam permission prompts on modern macOS — design around detect-then-read
   from day one.
+- **Status in this codebase:** `CaptureCoordinator` checks the type list first
+  (markers, denied-source, and the classifier all run on types), then reads contents
+  only once per real `changeCount` change — so a normal copy triggers at most the
+  expected one-time per-app prompt. Adopting the 15.4 `detectPatterns`/`detectValues`
+  APIs is a tracked enhancement, not yet wired.
 
 ### Version-specific aspects to keep in mind
 - **`MenuBarExtra`** requires macOS 13+. Below that you must fall back to
@@ -191,16 +207,24 @@ secret), it should also set `org.nspasteboard.ConcealedType` so other clipboard
 managers don't capture it.
 
 ### Additional security rules
-- **Encrypt history at rest.** The on-disk store must be encrypted; keep the key
-  in the **Keychain**, not in UserDefaults/plist.
+- **Encrypt history at rest.** Payload contents are sealed with AES-256-GCM
+  (`CryptoBox`); the master key lives in the **Keychain** (this-device-only), never in
+  UserDefaults/plist. The dedupe fingerprint is a keyed HMAC, not a bare hash, so the
+  store can't be used to confirm guessed values. Full-database encryption (SQLCipher),
+  which would also cover the metadata columns, is a tracked follow-up.
 - **Concealed-by-default mindset.** Provide a per-app/per-source ignore list and
   auto-expiry for stored items; default to conservative retention.
 - **Auto-clear and auto-expiry.** Support clearing history and time-based
   expiry; never retain secrets indefinitely without user intent.
-- **No telemetry of clipboard contents — ever.** Clipboard data must never leave
-  the device. Any analytics must exclude content entirely.
-- **Sandbox + least privilege.** Prefer the App Sandbox with only the
-  entitlements actually needed. Document every entitlement and why it exists.
+- **Plaintext never leaves the device.** Clipboard *contents* must never leave the
+  device in readable form, and no telemetry may ever include clipboard content. The
+  only bytes permitted to leave are zero-knowledge end-to-end-encrypted ciphertext that
+  neither Apple nor the project can decrypt, and only after explicit user opt-in (the
+  planned iCloud sync; see `docs/design.md` §6 to §8). The encryption key never leaves
+  the device unwrapped.
+- **Sandbox + least privilege.** The App Sandbox is enabled. Every entitlement is
+  documented (purpose, and whether it is used today or forward-declared for the planned
+  sync) in `docs/design.md` §7.5 and inline in `CopyNest.entitlements`.
 - **Polling note:** `NSPasteboard` has no change notification; managers poll
   `changeCount`. Poll on a timer, run the **detect** APIs and the sensitivity
   check **first** (see §5 — avoids the macOS 15.4+/Tahoe access prompt), and only
@@ -214,26 +238,29 @@ managers don't capture it.
 
 ---
 
-## 7. Build & development workflow (convention)
+## 7. Build & development workflow (actual)
 
-Once an Xcode project / Swift package exists, the expected commands are:
+The Swift Package builds and tests directly:
 
 ```bash
-# Build (Xcode project)
-xcodebuild -scheme CopyNest -configuration Debug build
-
-# Run tests
-xcodebuild -scheme CopyNest test
-
-# Swift Package alternative
-swift build
-swift test
+swift build          # builds CopyNestCore, CopyNestUI, and the CopyNestApp executable
+swift test           # runs the suite (classifier, Luhn, crypto, capture)
 ```
 
-Until those files exist, **do not claim these commands work** — creating the
-project that makes them work is itself a task. When you add the build system,
-update this section with the *real* scheme/target names and any required setup
-(signing, entitlements, etc.).
+Convenience targets in the `Makefile`:
+
+```bash
+make build           # swift build
+make test            # swift test
+make run             # swift run CopyNestApp (unbundled smoke run, no sandbox)
+make project         # xcodegen generate -> CopyNest.xcodeproj
+make open            # generate the project and open it in Xcode
+```
+
+For a signable, archivable `.app` (sandbox + entitlements), generate the Xcode
+project from `project.yml` (`make project`, needs `brew install xcodegen`) and use the
+**CopyNest** scheme; set `DEVELOPMENT_TEAM` in `project.yml` first.
+`xcodebuild -scheme CopyNest test` then works against the generated project.
 
 **Code style:**
 - Follow standard Swift API Design Guidelines and idiomatic SwiftUI/AppKit.

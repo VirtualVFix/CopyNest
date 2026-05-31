@@ -13,20 +13,20 @@
     {
       "type": "swift",
       "request": "launch",
-      "name": "Debug CopyNestApp",
+      "name": "Run (Debug)",
       "program": "${workspaceFolder}/.build/debug/CopyNestApp",
       "args": [],
       "cwd": "${workspaceFolder}",
-      "preLaunchTask": "swift: Build Debug CopyNestApp"
+      "preLaunchTask": "swift: Build Debug"
     },
     {
       "type": "swift",
       "request": "launch",
-      "name": "Run CopyNestApp (Release)",
+      "name": "Run (Release)",
       "program": "${workspaceFolder}/.build/release/CopyNestApp",
       "args": [],
       "cwd": "${workspaceFolder}",
-      "preLaunchTask": "swift: Build Release CopyNestApp"
+      "preLaunchTask": "swift: Build Release"
     }
   ]
 }

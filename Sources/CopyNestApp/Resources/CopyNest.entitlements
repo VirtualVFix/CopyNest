@@ -1,27 +1,41 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlement rationale (see docs/design.md §7.5 for the full status table).
+  "Used" = exercised by current code. "Forward-declared" = kept for the planned
+  CloudKit E2EE sync; CloudSyncService is a disabled stub today, so no code uses
+  these yet. They remain here so provisioning is ready when sync ships (Phase 8).
+-->
 <plist version="1.0">
 <dict>
+  <!-- Used: app runs sandboxed. -->
   <key>com.apple.security.app-sandbox</key>
   <true/>
+  <!-- Forward-declared for sync: CloudKit transport. Not used by current code. -->
   <key>com.apple.security.network.client</key>
   <true/>
+  <!-- Used: NSOpenPanel watched-folder pick (FolderAccess). -->
   <key>com.apple.security.files.user-selected.read-only</key>
   <true/>
+  <!-- Used: persisted security-scoped access to watched folders (FolderAccess, ScreenshotWatcher). -->
   <key>com.apple.security.files.bookmarks.app-scope</key>
   <true/>
+  <!-- Forward-declared for sync: E2EE iCloud (CloudKit). Not used by current code. -->
   <key>com.apple.developer.icloud-services</key>
   <array>
     <string>CloudKit</string>
   </array>
+  <!-- Forward-declared for sync: iCloud container. Not used by current code. -->
   <key>com.apple.developer.icloud-container-identifiers</key>
   <array>
     <string>iCloud.ai.copynest.CopyNest</string>
   </array>
+  <!-- Forward-declared for sync: cross-process container. Not used by current code. -->
   <key>com.apple.security.application-groups</key>
   <array>
     <string>$(TeamIdentifierPrefix)ai.copynest.CopyNest</string>
   </array>
+  <!-- Used: Keychain master-key storage (MasterKeyStore). -->
   <key>keychain-access-groups</key>
   <array>
     <string>$(AppIdentifierPrefix)ai.copynest.CopyNest</string>
