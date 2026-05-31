@@ -133,6 +133,10 @@ public actor CaptureCoordinator {
         // Keyed fingerprint (HMAC) rather than a bare SHA-256: the on-disk hash can't be
         // used to confirm "was value X copied?" without the Keychain key. Dedupe is
         // unaffected because identical content yields the same MAC under the same key.
+        // Upgrade note: this replaced an earlier bare-SHA-256 fingerprint. No database has
+        // shipped yet (pre-1.0), so there's nothing to migrate; the two schemes can't collide,
+        // meaning any old SHA-256 row simply won't dedupe against a new MAC row. If a release
+        // ships before this lands, add a one-time history clear or re-fingerprint pass instead.
         let hashDigest = crypto.mac(hashInput)
         if await store.recentHash() == hashDigest {
             try? await store.touchLastSeen(hash: hashDigest)

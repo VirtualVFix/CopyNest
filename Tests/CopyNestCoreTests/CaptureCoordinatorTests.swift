@@ -61,6 +61,34 @@ final class CaptureCoordinatorTests: XCTestCase {
         let inserted = await store.insertedCount
         XCTAssertEqual(inserted, 1)
     }
+
+    func testIdenticalContentIsDedupedByKeyedMAC() async {
+        // Wiring test for the dedupe path: the coordinator must fingerprint via the keyed
+        // HMAC (crypto.mac) and skip a second identical copy instead of re-inserting it.
+        let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: crypto,
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        let payload = Data("dedupe me".utf8)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: payload])
+
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let storedHash = await store.recentHash()
+        XCTAssertEqual(storedHash, crypto.mac(payload), "stored fingerprint must be the keyed MAC, not a bare hash")
+
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "second identical copy must dedupe, not re-insert")
+        XCTAssertEqual(skipped.last, .duplicate)
+    }
 }
 
 private final class FakePasteboard: PasteboardSnapshotting, @unchecked Sendable {

@@ -47,7 +47,9 @@ targeting macOS 15. It builds and tests cleanly (`swift build` / `swift test`).
 ├── Tests/
 │   ├── CopyNestCoreTests/        # classifier, Luhn, crypto, capture skip paths
 │   └── CopyNestUITests/
-├── docs/design.md                # full conceptual design (v4)
+├── docs/
+│   ├── design.md                 # conceptual & technical design: architecture, security, storage, sync
+│   └── ui-design.md              # UI design: screen inventory, interaction model, ASCII mockups
 ├── LICENSE                       # GNU GPL v3
 └── README.md
 ```
@@ -294,6 +296,12 @@ GPL-compatible.
 
 - **Be honest about the empty repo.** Don't fabricate build output, test
   results, or file contents. If there's nothing to run, say so.
+- **Consult the design docs.** Two documents in `docs/` hold the design intent:
+  [`docs/design.md`](docs/design.md) covers architecture, security, storage, sync,
+  and platform targeting; [`docs/ui-design.md`](docs/ui-design.md) is the UI spec
+  (screen inventory, interaction / smart-paste model, ASCII mockups, and a
+  per-surface shipped/planned status). Read the relevant one before changing
+  behaviour or UI, and update it when the code diverges.
 - **Security is the spec.** When in doubt on a clipboard/storage decision,
   choose the option that better protects the user's data, and call out the
   trade-off.

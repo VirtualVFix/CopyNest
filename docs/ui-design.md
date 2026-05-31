@@ -1,0 +1,702 @@
+# CopyNest UI Design: Screens, Interaction Model & ASCII Mockups
+
+This is the UI design spec for CopyNest. It covers the screen inventory, the
+interaction / smart-paste model, and ASCII mockups for every surface, with a
+**shipped vs. planned** marker on each one.
+
+It is the UI companion to [`design.md`](design.md). That document owns the rest:
+platform targeting, security architecture, storage, sync, the technical stack,
+and the build/distribution plan. When a UI question touches those areas, the
+detail lives there; this doc links to it.
+
+> All mockups are not-to-scale ASCII sketches. Final visual design (typography,
+> spacing, colors, shadow elevations, motion) is deferred to the design phase;
+> these are *layout and information-architecture* mockups only.
+
+---
+
+## 1. Status legend
+
+Each surface below is tagged with one of:
+
+- **SHIPPED** — implemented and wired in the v0.1 code.
+- **PARTIAL** — present but incomplete (a stub path, a missing data source, or UI without its backing logic).
+- **PLANNED** — designed here, not yet built.
+
+`design.md` §0.5 ("Implementation Status") is the authoritative source-of-truth
+table; **when this doc and the code disagree, the code wins** and both should be
+updated. The status notes here were checked against `Sources/CopyNestUI/` and
+`Sources/CopyNestCore/`.
+
+One caveat that applies to the whole panel: **⌥⌘V is currently a menu
+key-equivalent, not a system-wide hotkey.** The `KeyboardShortcuts` dependency is
+declared but unused, and there is no `SMAppService` LaunchAgent, so the shortcut
+only fires while the menu-bar menu is frontmost. A true global hotkey is planned.
+
+## 2. Surface inventory
+
+| Surface | Opens via | Status | Source |
+|---|---|---|---|
+| Menu-bar menu | Click menu-bar icon | **SHIPPED** | `MenuBar/MenuBarController.swift` |
+| Menu-bar icon state overlays | (automatic) | **PLANNED** | `MenuBar/MenuBarController.swift` |
+| History panel — default view | ⌥⌘V | **SHIPPED** | `Panel/HistoryPanelView.swift`, `Panel/PanelWindow.swift`, `Panel/HistoryPanelViewModel.swift`, `Panel/HistoryRowView.swift` |
+| Category pills + filtering | (in panel) | **SHIPPED** | `Components/CategoryPill.swift`, `Panel/HistoryPanelViewModel.swift` |
+| Search-active state | Type in panel | **PARTIAL** | `Panel/HistoryPanelView.swift`, `Panel/HistoryPanelViewModel.swift` |
+| Preview pane (peek) | Space on a row | **PLANNED** | — |
+| Row action menu | ⌃click / ⌘. | **PLANNED** | — |
+| Credential masking + ⌘R reveal | (in panel) | **PARTIAL** | `Panel/HistoryRowView.swift` |
+| Screen-recording masked mode | (automatic) | **PLANNED** | `Security/ScreenRecordingDetector.swift` (built, not wired) |
+| Onboarding (4 screens) | First launch | **SHIPPED** | `Onboarding/OnboardingView.swift` |
+| Settings window (5 tabs) | ⌘, | **SHIPPED** | `Settings/SettingsView.swift`, `Settings/WatchedFoldersList.swift` |
+| Lock / Touch-ID-to-open | (automatic) | **PLANNED** | — |
+| iOS companion | — | **PLANNED** | (no iOS code in repo) |
+
+## 3. Interaction model & smart-paste
+
+CopyNest is keyboard-first: open with ⌥⌘V, move with arrows, act with a single
+key. The defining behavior is **smart-paste** — picking an item both updates the
+system clipboard and pastes it for you.
+
+When the user invokes ⌥⌘V and chooses an entry:
+
+1. The app writes that entry's payload back to `NSPasteboard.general`. A
+   **subsequent ⌘V will paste the same item**, matching Windows 11 behavior.
+2. **Auto-paste (Settings toggle, on by default)**: the app **synthesizes a ⌘V
+   keystroke** into the previously focused application via `CGEventPost`, so the
+   paste happens automatically without the user pressing ⌘V again. Requires the
+   **Accessibility runtime permission** (gated by `AXIsProcessTrusted()`; not a
+   sandbox entitlement). Onboarding requests it on first launch. If not granted,
+   step 1 still happens and the user presses ⌘V manually; the app surfaces a
+   non-blocking "Enable one-key paste" hint in the panel footer and in
+   Settings → General.
+3. The "previous active clipboard item" is **preserved as the new top-of-history
+   entry**, so the user never loses anything; it becomes the first row in ⌥⌘V
+   again.
+4. **Format preservation**: when the row is selected with Return, all original
+   UTIs are restored to the pasteboard (RTF, HTML, plain text, image). With
+   ⌥Return, only `public.utf8-plain-text` is written.
+5. **Originating-app focus**: the panel records the previously active app when
+   ⌥⌘V is pressed and restores focus to it before posting the synthesized ⌘V.
+   Without this, the synthesized ⌘V would land in the panel itself.
+
+The auto-paste keystroke synthesis (`AutoPaster`, `PasteCoordinator`) is
+SHIPPED. Format-preservation and "preserve previous clipboard as new top entry"
+are part of the target behavior; see `design.md` §0.5 for the current state of
+content decryption.
+
+## 4. Mockup conventions
+
+Conventions used in the sketches below:
+
+- `█` = filled accent / selection highlight.
+- `░` = secondary surface.
+- `▌` = focus indicator on left edge of selected row.
+- `•` = bullet / separator dot.
+- `␥` = panic hotkey-style glyph (placeholder).
+
+---
+
+## 5. Menu bar
+
+### 5.1 Icon states
+
+**Status: PLANNED.** Today the menu-bar icon is hardcoded to the
+`doc.on.clipboard` symbol; `updateState(itemCount:paused:syncStatus:)` only
+changes the menu text, never the icon graphic. The capturing pulse, locked "L",
+and rotating sync arrow below are not yet drawn.
+
+```
+Idle:        ┌─────────────────┐
+             │ … ⌘ 100% [bat] [CN] │   ← [CN] is the app icon, monochrome, template-tinted
+             └─────────────────┘
+
+Capturing:   [CN]·   (subtle pulsing dot, ~150ms, only when a new item is committed)
+
+Locked:      [CN]L   (small lock overlay; only shown when idle-auto-lock is active)
+
+Sync busy:   [CN]↻   (rotating arrow overlay, only visible while CloudKit is pushing)
+```
+
+### 5.2 Menu
+
+**Status: SHIPPED** (`MenuBar/MenuBarController.swift`). All items below exist
+and map to a `MenuBarController.Action` case. **Reality:** the "iCloud Sync"
+lines render, but sync itself is a no-op placeholder (`CloudSyncService`), so the
+status is cosmetic for now.
+
+Click opens a **menu** (the panel itself uses ⌥⌘V):
+
+```
+┌────────────────────────────────────────┐
+│  CopyNest · 25 items                   │
+│  ────────────────────────────────────  │
+│  Open history…              ⌥⌘V        │
+│  Lock now                   ⌃⌥⌘L       │
+│  Pause capture                         │
+│  ────────────────────────────────────  │
+│  iCloud Sync: Up to date               │
+│  Last sync: 12 sec ago • 3 devices     │
+│  ────────────────────────────────────  │
+│  Settings…                  ⌘,         │
+│  About CopyNest                        │
+│  Quit                       ⌘Q         │
+└────────────────────────────────────────┘
+```
+
+---
+
+## 6. The ⌥⌘V panel
+
+Floating borderless `NSPanel`, ~520 × 560 pt, opens centered above the active
+app, follows the active screen on multi-monitor setups. Vibrancy material behind
+translucent surfaces.
+
+### 6.1 Default view
+
+**Status: SHIPPED** (`Panel/*`). The panel renders the search header, category
+pills, a scrollable row list, and the contextual footer.
+
+**Reality:** row content **preview text is not decrypted yet** (the `preview`
+field is always empty in v0.1), and the credential ⌘R reveal is not wired (see
+§6.5 / §9). The TTL "expires in" countdown renders from the stored expiry.
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  [search]  Search history…                       ⌥⌘V X   │  ← header, focus on open
+├──────────────────────────────────────────────────────────┤
+│  All  ·  Text  ·  Links  ·  Images  ·  Code  ·  Secrets  │  ← category pills
+├──────────────────────────────────────────────────────────┤
+│▌[T]  "Hey team. Pushed the fix for the rate-limiter…"    │  ← SELECTED (▌ marker)
+│      Slack          ·  2 min ago        ·  324 B  ·  ↩ │
+├──────────────────────────────────────────────────────────┤
+│ [L]  https://github.com/virtualvfix/CopyNest/pull/42     │
+│      Firefox        ·  4 min ago        ·  48 B          │
+├──────────────────────────────────────────────────────────┤
+│ [I]  ┌──────┐                                            │
+│      │░░░░░░│  IMG_2841.png · 1024 × 768 · 412 KB        │
+│      │░░░░░░│  Screenshot     ·  11 min ago              │
+│      └──────┘                                            │
+├──────────────────────────────────────────────────────────┤
+│ [S]  •••••••••••••••••• (credential, 24 chars)           │
+│      1Password      ·  18 min ago  ·  expires in 42s     │
+├──────────────────────────────────────────────────────────┤
+│ [pin] [C]  `git rebase -i HEAD~5`                        │
+│            Terminal       ·  yesterday    ·  pinned      │
+├──────────────────────────────────────────────────────────┤
+│ [#]  #FF6B35                                             │
+│      Figma          ·  2d ago           ·  swatch        │
+└──────────────────────────────────────────────────────────┘
+│  ↩ paste  ·  ⌥↩ paste as text  ·  ⌘P pin  ·  ⌫ delete    │  ← footer, contextual help
+│                              25 items · 1.2 MB · Synced  │
+└──────────────────────────────────────────────────────────┘
+```
+
+**Notes on the row design:**
+- Left column: type tag. `[T]` text, `[L]` link, `[I]` image, `[S]` secret/credential, `[C]` code, `[#]` color, `[F]` file.
+- Pinned items get an extra `[pin]` tag before the type tag.
+- Right column shows source app icon + name, relative time, and either size or TTL countdown.
+- The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes.
+- Image rows include an inline thumbnail (max 64 × 64 pt) with EXIF stripped.
+
+The **category pills** (All / Text / Links / Images / Code / Secrets) are
+**SHIPPED** and wired to filtering: tapping a pill sets `activeFilter` on the
+view model and triggers `refilter()` to narrow rows by `PrimaryType`
+(`Components/CategoryPill.swift`).
+
+### 6.2 Search-active state
+
+**Status: PARTIAL.** Typing updates `searchText` and (debounced) re-filters.
+Today search is **substring only** and matches the **source app name only** —
+not item content (`preview` is empty in v0.1) and not via FTS5. Full-text search
+over decrypted content + OCR text is PLANNED (see `design.md` §0.5).
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  [search]  rate-limit|                            ⌥⌘V X  │  ← user typing, cursor at |
+├──────────────────────────────────────────────────────────┤
+│  All (3)  ·  Text (2)  ·  Code (1)                       │  ← live counts
+├──────────────────────────────────────────────────────────┤
+│▌[T]  "pushed the fix for the **rate-limit**er retry…"    │  ← match highlighted **bold**
+│      Slack          ·  2 min ago                         │
+├──────────────────────────────────────────────────────────┤
+│ [C]  `RATE_LIMIT_PER_MIN = 60`                           │
+│      VS Code        ·  3h ago                            │
+├──────────────────────────────────────────────────────────┤
+│ [T]  "ratelimiter.go: drop the leaky-bucket, use…"       │
+│      VS Code        ·  yesterday                         │
+└──────────────────────────────────────────────────────────┘
+│  ↩ paste  ·  ⌘F clear search  ·  ⎋ close panel           │
+└──────────────────────────────────────────────────────────┘
+```
+
+Target behavior: search is **substring + token + fuzzy**, running against FTS5
+over decrypted text + OCR'd image text + source app name + tags, subsecond on
+5000 items.
+
+### 6.3 Preview pane (peek)
+
+**Status: PLANNED.** Documented in the Keyboard reference (§9), but there is no
+Space-key gesture handler in the panel and no expand state on the row.
+
+Press **Space** on any row to expand a preview without leaving the panel:
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  [search]  Search history…                       ⌥⌘V X   │
+├──────────────────────────────────────────────────────────┤
+│▌[T]  "Hey team. Pushed the fix for the rate-limiter…"    │
+├──────────────────────────────────────────────────────────┤
+│  ┌────────────────────────────────────────────────────┐  │
+│  │  Hey team. Pushed the fix for the rate-limiter     │  │
+│  │  retry storm. PR is up:                            │  │
+│  │  https://github.com/virtualvfix/CopyNest/pull/42   │  │
+│  │  Reviews welcome before EOD.                       │  │
+│  │                                                    │  │
+│  │  Maxim                                             │  │
+│  │                                                    │  │
+│  │  ─────                                             │  │
+│  │  324 bytes · UTF-8 plain text + RTF                │  │
+│  │  Source: Slack (com.tinyspeck.slackmacgap)         │  │
+│  │  Captured: 2026-05-16 14:32:08                     │  │
+│  │  TTL: 7 days (default)                             │  │
+│  └────────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────┘
+│  ↩ paste  ·  ⌥↩ paste as text  ·  Space close preview    │
+└──────────────────────────────────────────────────────────┘
+```
+
+### 6.4 Row action menu (right-click / ⌃click / `⌘.`)
+
+**Status: PLANNED.** The panel currently has only an `.onTapGesture` to select a
+row; there is no context menu and the footer's keyboard actions are not yet
+wired as handlers.
+
+```
+                          ┌──────────────────────────────────┐
+                          │  Paste                       ↩   │
+                          │  Paste as plain text         ⌥↩   │
+                          │  Copy to clipboard (don't paste)  │
+                          │  ─────────────────────────────── │
+                          │  Pin                         ⌘P   │
+                          │  Add tag…                         │
+                          │  Set TTL…                         │
+                          │  Move to Secure                   │
+                          │  ─────────────────────────────── │
+                          │  Edit before paste…          ⌘E   │
+                          │  Save to file…                    │
+                          │  Open URL                    ⌘↩   │
+                          │  ─────────────────────────────── │
+                          │  Never capture from "Slack"       │
+                          │  Show details                     │
+                          │  ─────────────────────────────── │
+                          │  Delete from history         ⌫    │
+                          └──────────────────────────────────┘
+```
+
+### 6.5 Screen-recording masked mode
+
+**Status: PLANNED.** `ScreenRecordingDetector` is fully built (it exposes an
+`isRecording` flag and polls), but it is never observed by the panel view model
+— `isMaskedForRecording` is hardcoded `false`, so the `MaskedRecordingBanner`
+never displays. There is also no `SCStream` / `CGDisplayStream` lifecycle
+subscription yet (see `design.md` §6.5).
+
+When `SCStream`/`CGDisplayStream` is detected as active, the panel switches to
+masked mode automatically:
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  [search]  Search history…                       ⌥⌘V X   │
+├──────────────────────────────────────────────────────────┤
+│  Recording detected. Contents hidden.                    │
+├──────────────────────────────────────────────────────────┤
+│▌[T]  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ (text · 324 B)       │
+│      Slack          ·  2 min ago                         │
+├──────────────────────────────────────────────────────────┤
+│ [L]  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ (link)                       │
+│      Firefox        ·  4 min ago                         │
+├──────────────────────────────────────────────────────────┤
+│ [I]  ┌──────┐                                            │
+│      │ ▓▓▓▓ │  Hidden while recording                    │
+│      └──────┘  Screenshot   ·  11 min ago                │
+└──────────────────────────────────────────────────────────┘
+│  Press Touch ID to reveal an item                        │
+└──────────────────────────────────────────────────────────┘
+```
+
+This is independent of `NSWindow.sharingType = .none` (which **is** shipped on
+the panel). The panel itself does not appear in the recording, but if the user
+deliberately shares their screen and brings the panel up, masked mode protects
+them from accidentally leaking history.
+
+---
+
+## 7. Onboarding flow
+
+**Status: SHIPPED** (`Onboarding/OnboardingView.swift`). All four screens below
+exist as `OnboardingStep` cases, in the hard-coded order, with the step
+progress dots. The pasteboard prompt is mandatory; the Accessibility prompt is
+recommended but skippable.
+
+### 7.1 Screen 1: Welcome
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                                                          │
+│                      [CN]                                │
+│                                                          │
+│             Welcome to CopyNest                          │
+│                                                          │
+│   A private clipboard history for your Mac.              │
+│   Press ⌥⌘V anywhere to open it.                         │
+│                                                          │
+│   • Encrypted on disk with a key only your Mac holds     │
+│   • Credentials are masked or skipped automatically      │
+│   • Syncs end-to-end encrypted to iPhone and iPad        │
+│                                                          │
+│                                                          │
+│                              ┌───────────────┐           │
+│                              │   Continue →  │           │
+│                              └───────────────┘           │
+│                                                          │
+│                   Step 1 of 4 · ● ○ ○ ○                  │
+└──────────────────────────────────────────────────────────┘
+```
+
+### 7.2 Screen 2: Pasteboard Permission (mandatory)
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                                                          │
+│                      [CN]+OK                             │
+│                                                          │
+│         Allow CopyNest to read your clipboard            │
+│                                                          │
+│   macOS will ask for permission to read the clipboard.   │
+│   This is the only way a clipboard manager can work.     │
+│                                                          │
+│   Choose **Always Allow** in the prompt that             │
+│   appears next.                                          │
+│                                                          │
+│   CopyNest does not read the clipboard unless you        │
+│   copy something. The OS enforces this.                  │
+│                                                          │
+│                              ┌───────────────┐           │
+│                              │ Show prompt → │           │
+│                              └───────────────┘           │
+│                                                          │
+│                   Step 2 of 4 · ● ● ○ ○                  │
+└──────────────────────────────────────────────────────────┘
+```
+
+After "Show prompt", macOS itself draws the system alert. On dismissal the app
+reads `accessBehavior` and either continues or shows an "Always Allow required,
+try again" re-prompt screen.
+
+### 7.3 Screen 3: Accessibility / One-Key Paste (recommended)
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                                                          │
+│                  [keyboard] [bolt]                       │
+│                                                          │
+│         Enable one-key paste                             │
+│         (recommended)                                    │
+│                                                          │
+│   Pick an item from CopyNest and it pastes into the     │
+│   active app, matching Windows ⊞-V behavior.            │
+│                                                          │
+│   Requires the **Accessibility** permission in System    │
+│   Settings, because it sends a ⌘V keystroke to the app   │
+│   you were just typing in.                               │
+│                                                          │
+│   That keystroke is the only thing it uses.              │
+│                                                          │
+│              ┌───────────────┐ ┌───────────────┐         │
+│              │ Skip for now  │ │  Open System… │         │
+│              └───────────────┘ └───────────────┘         │
+│                                                          │
+│                   Step 3 of 4 · ● ● ● ○                  │
+└──────────────────────────────────────────────────────────┘
+```
+
+"Open System…" triggers `NSWorkspace.shared.open(URL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"))`
+*after* a `AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt: true])`
+call so the user only sees one redirect.
+
+"Skip for now" is plain text styled, not a button. The **primary CTA stays "Open
+System…"** to follow the on-by-default decision. A skipped onboarding shows a
+one-time hint in the panel footer the next time it opens: "Enable one-key paste
+in Settings".
+
+### 7.4 Screen 4: iCloud Sync (recommended, fully skippable)
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                                                          │
+│                  [cloud] [lock]                          │
+│                                                          │
+│           Sync to iPhone, iPad, and other Macs           │
+│                                                          │
+│   End-to-end encrypted through your iCloud account.      │
+│   The contents are unreadable to CopyNest, to Apple,     │
+│   and to anyone but you.                                 │
+│                                                          │
+│   A sync passphrase is set next, which never leaves      │
+│   your device unwrapped.                                 │
+│                                                          │
+│              ┌───────────────┐ ┌───────────────┐         │
+│              │ Not now       │ │  Set up Sync  │         │
+│              └───────────────┘ └───────────────┘         │
+│                                                          │
+│                   Step 4 of 4 · ● ● ● ●                  │
+└──────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 8. Settings window
+
+**Status: SHIPPED** (`Settings/SettingsView.swift`). Standard macOS preferences
+window (toolbar at top, single-pane content), 580 × 480 pt, resizable.
+
+**Reality:** five tabs exist — **General, Capture, Security, Sync, Keyboard.**
+The mockup's toolbar shows "Appr." (Appearance) and "About" tabs; those are
+**not built**. The real **Capture** tab also includes screenshot folder-watch
+controls and the denied-bundle-ID list (`Settings/WatchedFoldersList.swift`),
+which the mockup below predates.
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  Gen.  Cap.  Sec.  Sync  Keys  Appr.  About              │
+├──────────────────────────────────────────────────────────┤
+│                                                          │
+│   General                                                │
+│                                                          │
+│   ☑  Launch CopyNest at login                            │
+│   ☑  Show menu-bar icon                                  │
+│   ☑  Start panel in search-focused mode                  │
+│                                                          │
+│   ─────────────────────────────────────────              │
+│                                                          │
+│   When I pick an item:                                   │
+│   ●  Auto-paste into the active app                      │
+│   ○  Copy to clipboard, I'll press ⌘V                    │
+│                                                          │
+│   Auto-paste requires the Accessibility permission.      │
+│      Status: Granted    [ Open System Settings… ]        │
+│                                                          │
+│   ─────────────────────────────────────────              │
+│                                                          │
+│   Default category for unrecognized copies:              │
+│   [ Text  ▾ ]                                            │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+```
+
+### 8.1 Settings → Capture
+
+```
+┌──────────────────────────────────────────────────────────┐
+│   Capture                                                │
+│                                                          │
+│   History size:                                          │
+│   ├─●──────────────────────────────────┤  25 items       │
+│   25                                  5000               │
+│   Pinned items don't count toward this limit.            │
+│                                                          │
+│   Maximum image size:  [ 10 ▾ ] MB                       │
+│   Larger images will be skipped with a brief notice.     │
+│                                                          │
+│   ─────────────────────────────────────────              │
+│                                                          │
+│   Never capture from these apps:                         │
+│   ┌────────────────────────────────────────┐             │
+│   │  1Password                           ⊖ │             │
+│   │  Bitwarden                           ⊖ │             │
+│   │  Loom (screen recorder)              ⊖ │             │
+│   └────────────────────────────────────────┘             │
+│   [ + Add app… ]                                         │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+```
+
+### 8.2 Settings → Security
+
+```
+┌──────────────────────────────────────────────────────────┐
+│   Security                                               │
+│                                                          │
+│   Auto-lock after:  [ 5 minutes ▾ ]   idle               │
+│                                                          │
+│   ☑  Require Touch ID to open the panel                  │
+│   ☑  Require Touch ID to reveal credential rows          │
+│   ☑  Mask history while screen recording is active       │
+│                                                          │
+│   Panic hotkey:  [ ⌃⌥⌘L ]   [ Change… ]                  │
+│   Instantly wipes in-memory contents and re-locks.       │
+│                                                          │
+│   ─────────────────────────────────────────              │
+│                                                          │
+│   Per-category retention (TTL):                          │
+│                                                          │
+│   Text          [ 7 days   ▾ ]                           │
+│   Links         [ 30 days  ▾ ]                           │
+│   Images        [ 24 hours ▾ ]                           │
+│   Code          [ 7 days   ▾ ]                           │
+│   Credentials   [ 60 sec   ▾ ]      (masked in list)     │
+│   Colors        [ Forever  ▾ ]                           │
+│                                                          │
+│   [ Rotate encryption key… ]   [ Wipe all history… ]     │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+```
+
+> The Touch-ID toggles and "Mask history while recording" render here but are
+> **not yet enforced** by the panel (see §6.5 and §9).
+
+### 8.3 Settings → Sync
+
+```
+┌──────────────────────────────────────────────────────────┐
+│   iCloud Sync                                            │
+│                                                          │
+│   ●  Sync is ON                                          │
+│                                                          │
+│   This Mac:        MacBook Pro 16″ (you, primary)        │
+│   Other devices:   iPhone 17 Pro          (5 min ago)    │
+│                    iPad Air M4            (yesterday)    │
+│                                                          │
+│   [ Add another device… ]    [ Remove a device… ]        │
+│                                                          │
+│   ─────────────────────────────────────────              │
+│                                                          │
+│   Categories to sync:                                    │
+│   ☑  Text   ☑  Links   ☑  Images                         │
+│   ☑  Code   ☐  Credentials   ☑  Colors                   │
+│                                                          │
+│   ─────────────────────────────────────────              │
+│                                                          │
+│   Sync passphrase:  •••••••••••••   [ Change… ]          │
+│   Last sync: 12 seconds ago                              │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+```
+
+> The Sync tab's toggle and category checkboxes are wired, but `CloudSyncService`
+> is a no-op placeholder — flipping them sets flags without moving data yet.
+
+### 8.4 Settings → Keyboard
+
+```
+┌──────────────────────────────────────────────────────────┐
+│   Keyboard                                               │
+│                                                          │
+│   Open history panel       [ ⌥⌘V ]    [ Record new… ]    │
+│   Lock now (panic)         [ ⌃⌥⌘L ]   [ Record new… ]    │
+│   Pause capture            [ —    ]   [ Record new… ]    │
+│   Toggle plain-text mode   [ ⌥⌘T ]    [ Record new… ]    │
+│                                                          │
+│   ─────────────────────────────────────────              │
+│                                                          │
+│   In the panel:                                          │
+│   ↩         Paste selected item                          │
+│   ⌥↩        Paste as plain text                          │
+│   Space     Show preview                                 │
+│   ⌘P        Pin / unpin                                  │
+│   ⌫         Delete                                       │
+│   ⌘R        Reveal credential                            │
+│   ⌘F        Focus search                                 │
+│   ⌘1-9      Paste Nth item                               │
+│   ⎋         Close panel                                  │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+```
+
+> The Keyboard tab is a **read-only reference** today. The "Record new…"
+> rebinding controls and the system-wide shortcut registration are PLANNED
+> (`KeyboardShortcuts` is declared but unused). Several in-panel actions in the
+> list (Space preview, ⌘P pin, ⌫ delete, ⌘R reveal) are not yet wired — see §6.
+
+---
+
+## 9. Lock & Touch ID reveal
+
+**Status: PLANNED.** The "Require Touch ID to open the panel" toggle exists in
+Settings, but it is not checked on open, and `lockNow()` only hides the panel —
+it does not re-auth on next open or wipe in-memory plaintext. The inline
+credential reveal is also not wired; only the `redacted`/masked **rendering**
+(▓) exists in `Panel/HistoryRowView.swift`.
+
+When `requireTouchIDOnOpen` is on, the panel opens locked:
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                                                          │
+│                      [lock]                              │
+│                                                          │
+│                 CopyNest is locked                       │
+│                                                          │
+│            Touch ID to view history                      │
+│                                                          │
+│           or type your Mac password                      │
+│           ┌────────────────────────┐                     │
+│           │                        │                     │
+│           └────────────────────────┘                     │
+│                                                          │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+```
+
+Inline reveal for a single credential row (panel itself stays unlocked):
+
+```
+┌──────────────────────────────────────────────────────────┐
+│▌[S]  •••••••••••••••••• (credential, 24 chars)           │
+│      1Password      ·  18 min ago  ·  expires in 42s     │
+│      ┌────────────────────────────────────────────────┐  │
+│      │  Touch ID to reveal this item                  │  │
+│      │  [ Cancel ]                        [ Reveal ]  │  │
+│      └────────────────────────────────────────────────┘  │
+├──────────────────────────────────────────────────────────┤
+```
+
+---
+
+## 10. iOS companion (sketch)
+
+**Status: PLANNED.** No iOS code exists in the repo; the only targets are
+`CopyNestApp`, `CopyNestCore`, `CopyNestUI` (all AppKit/SwiftUI).
+
+iPhone, portrait, share-sheet-style modal launched from the keyboard extension
+or from the app icon:
+
+```
+┌────────────────────────┐
+│ ▔▔▔▔▔                  │   ← handle
+│                        │
+│  CopyNest              │
+│  ──────────────        │
+│  Search…               │
+│  ──────────────        │
+│ ▌[T] "Hey team. pus…"  │
+│  ──────────────        │
+│  [L] github.com/…/42   │
+│  ──────────────        │
+│  [I] ░░ IMG_2841.png  │
+│  ──────────────        │
+│  [S] ••• (credential)  │
+│      expires 42 s      │
+│  ──────────────        │
+│  [pin] [C] `git reb…`  │
+│  ──────────────        │
+│                        │
+│  Synced                │
+│                        │
+│  [ Paste into app ]    │
+└────────────────────────┘
+```
+
+Selecting a row writes it to `UIPasteboard.general` and dismisses the sheet —
+the focused field in the underlying app then accepts a normal long-press paste.
+iOS does not allow synthesized paste keystrokes.
