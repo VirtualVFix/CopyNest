@@ -166,7 +166,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func openSettings() {
         NSApp.activate(ignoringOtherApps: true)
-        if #available(macOS 14, *) {
+        // Prefer SwiftUI's captured openSettings action (no deprecation warning).
+        // It's only available after the Settings window has appeared once, so fall
+        // back to the AppKit selector for the first open / if it's not yet captured.
+        if let open = SettingsLauncher.shared.open {
+            open()
+        } else if #available(macOS 14, *) {
             NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
         } else {
             NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
