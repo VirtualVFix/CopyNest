@@ -16,7 +16,9 @@ Guidance for AI assistants (Claude Code and others) working in this repository.
 
 The name encodes the product promise (from `README.md`):
 
-> **C**opy **O**nce · **P**ast**e** **Y**our **N**eeds · **S**ecure and **T**rust
+> **C**opy **O**nce · **P**aste **Y**our **N**e**e**ds · **S**ecure and **T**rust
+>
+> *The emphasised letters spell **CopyNest**: C·o·p·y from "**C**opy **O**nce **P**aste **Y**our", then N·e·s·t from "**N**e**e**ds **S**ecure **T**rust". Keep this exact emphasis when reproducing the promise.*
 
 In plain terms: a menu-bar utility that keeps a searchable history of what the
 user copies, lets them paste any earlier item, and treats clipboard contents as

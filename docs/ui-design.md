@@ -9,6 +9,16 @@ platform targeting, security architecture, storage, sync, the technical stack,
 and the build/distribution plan. When a UI question touches those areas, the
 detail lives there; this doc links to it.
 
+Two sibling documents go further:
+
+- [`docs/ui/ux-design.html`](ui/ux-design.html) is the **rendered** UX demo: every
+  surface and variant from this spec, in real pixels with switchable options. Open
+  it in a browser. When a mockup here and the HTML disagree, the HTML is newer.
+- [`docs/feature-implementation.md`](feature-implementation.md) is the **build
+  sheet**: per-feature implementation requirements, the permission each needs on
+  macOS 15 / 26, App Store risks, and current status with code locations. It is the
+  source of truth for "what is built and what is left".
+
 > All mockups are not-to-scale ASCII sketches. Final visual design (typography,
 > spacing, colors, shadow elevations, motion) is deferred to the design phase;
 > these are *layout and information-architecture* mockups only.
@@ -35,21 +45,35 @@ only fires while the menu-bar menu is frontmost. A true global hotkey is planned
 
 ## 2. Surface inventory
 
-| Surface | Opens via | Status | Source |
-|---|---|---|---|
-| Menu-bar menu | Click menu-bar icon | **SHIPPED** | `MenuBar/MenuBarController.swift` |
-| Menu-bar icon state overlays | (automatic) | **PLANNED** | `MenuBar/MenuBarController.swift` |
-| History panel — default view | ⌥⌘V | **SHIPPED** | `Panel/HistoryPanelView.swift`, `Panel/PanelWindow.swift`, `Panel/HistoryPanelViewModel.swift`, `Panel/HistoryRowView.swift` |
-| Category pills + filtering | (in panel) | **SHIPPED** | `Components/CategoryPill.swift`, `Panel/HistoryPanelViewModel.swift` |
-| Search-active state | Type in panel | **PARTIAL** | `Panel/HistoryPanelView.swift`, `Panel/HistoryPanelViewModel.swift` |
-| Preview pane (peek) | Space on a row | **PLANNED** | — |
-| Row action menu | ⌃click / ⌘. | **PLANNED** | — |
-| Credential masking + ⌘R reveal | (in panel) | **PARTIAL** | `Panel/HistoryRowView.swift` |
-| Screen-recording masked mode | (automatic) | **PLANNED** | `Security/ScreenRecordingDetector.swift` (built, not wired) |
-| Onboarding (4 screens) | First launch | **SHIPPED** | `Onboarding/OnboardingView.swift` |
-| Settings window (5 tabs) | ⌘, | **SHIPPED** | `Settings/SettingsView.swift`, `Settings/WatchedFoldersList.swift` |
-| Lock / Touch-ID-to-open | (automatic) | **PLANNED** | — |
-| iOS companion | — | **PLANNED** | (no iOS code in repo) |
+The numbering follows the 14 surfaces in [`ux-design.html`](ui/ux-design.html).
+For permissions and full build requirements per row, see
+[`feature-implementation.md`](feature-implementation.md).
+
+| # | Surface | Opens via | Status | Source |
+|---|---|---|---|---|
+| 0 | View settings (preview, density, indicator, inline/strip, paste-on-select) | View tab + panel popover | **PLANNED** | — |
+| 1 | Menu-bar menu | Click menu-bar icon | **SHIPPED** | `MenuBar/MenuBarController.swift` |
+| 1 | Menu-bar icon state overlays | (automatic) | **PLANNED** | `MenuBar/MenuBarController.swift` |
+| 1 | Rich popover (last clip + quick row) | Click menu-bar icon | **PLANNED** | `MenuBar/MenuBarController.swift` (plain `NSMenu` today) |
+| 2 | History panel — default view | ⌥⌘V | **SHIPPED** | `Panel/HistoryPanelView.swift`, `Panel/PanelWindow.swift`, `Panel/HistoryPanelViewModel.swift`, `Panel/HistoryRowView.swift` |
+| 2 | Category pills + filtering | (in panel) | **SHIPPED** | `Components/CategoryPill.swift`, `Panel/HistoryPanelViewModel.swift` |
+| 2 | Paste on select (preview off) | Click a row | **PLANNED** | — |
+| 3 | Fast access: quick numbers 1–9 | (in panel) | **PLANNED** | — |
+| 3 | Fast access: inline actions / quick strip | View setting | **PLANNED** | — |
+| 4 | Search-active state | Type in panel | **PARTIAL** | `Panel/HistoryPanelView.swift`, `Panel/HistoryPanelViewModel.swift` |
+| 5 | Preview pane / Space peek | Preview on, or Space on a row | **PLANNED** | — |
+| 6 | Row action menu | ⌃click / ⌘. | **PLANNED** | — |
+| 7 | Screen-recording masked mode | (automatic) | **PARTIAL** | `Security/ScreenRecordingDetector.swift` (built, not wired) |
+| 8 | Credential masking + inline reveal | (in panel) | **PARTIAL** | `Panel/HistoryRowView.swift` (mask only; no Touch ID) |
+| 9 | Lock / Touch-ID-to-open / panic | (automatic, ⌃⌥⌘L) | **PARTIAL** | `AppDelegate.lockNow` hides only; no wipe or re-auth |
+| 10 | Onboarding (4 screens) | First launch | **SHIPPED** | `Onboarding/OnboardingView.swift` |
+| 11 | Settings window (General/Capture/Security/Sync/Keyboard) | ⌘, | **SHIPPED** | `Settings/SettingsView.swift`, `Settings/WatchedFoldersList.swift` |
+| 11 | Settings: View tab + sidebar nav | ⌘, | **PLANNED** | `TabView` today |
+| 12 | Paste transform (JavaScriptCore) | Transform ▾ / wand / ⌥⌘↩ | **PLANNED** | — |
+| 13 | Update notes (window / popover / banner) | After update; What's New menu | **PLANNED** | — |
+| 14 | About window (custom) + Acknowledgements | About CopyNest | **PARTIAL** | `AppDelegate.showAbout` (standard panel only) |
+| — | Screenshot relay (watched folders) | Settings → Capture | **SHIPPED** | `Capture/ScreenshotWatcher.swift`, `Security/FolderAccess.swift`, `Settings/WatchedFoldersList.swift` |
+| — | iOS companion | — | **PLANNED** | (no iOS code in repo) |
 
 ## 3. Interaction model & smart-paste
 
@@ -700,3 +724,145 @@ or from the app icon:
 Selecting a row writes it to `UIPasteboard.general` and dismisses the sheet —
 the focused field in the underlying app then accepts a normal long-press paste.
 iOS does not allow synthesized paste keystrokes.
+
+---
+
+## 11. View settings (cross-cutting, ux-design.html #0)
+
+**Status: PLANNED.** This is the configuration surface for everything the panel
+lets the user tune. Instead of each look-and-feel decision being fixed in code,
+they collect here behind one source of truth.
+
+Five controls, surfaced both as a new **View** tab in Settings and as a light
+popover pulled from the panel itself. Both write the same `AppSettings` state and
+the open panel re-renders live, no relaunch.
+
+```
+┌──────────────────────────────────────────────────────────┐
+│   View                                                   │
+│                                                          │
+│   Preview pane          [ On  ·  master-detail   ▾ ]     │
+│   Row density           [ Comfortable            ▾ ]     │
+│   Type indicator        [ Icon chip              ▾ ]     │
+│   ☑  Inline row actions     Show Paste · Pin · Delete    │
+│   ☐  Quick-strip mode       Open as a compact clip bar   │
+│   ☐  Paste on select        Click pastes when preview off│
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+```
+
+New `AppSettings` fields: `previewPaneEnabled` (default true), `rowDensity`
+(`compact`/`comfortable`/`rich`, default comfortable), `typeIndicator`
+(`chip`/`bar`, default chip), `inlineActions` (default true), `quickStripMode`
+(default false), `pasteOnSelect` (default false).
+
+**Paste on select**: with the preview pane off and this on, a click on the row body
+pastes the item and closes the panel. Pin and Delete inline buttons stay exceptions;
+the inline Paste button also pastes and closes. While the preview pane is on, a
+click only selects. See [`feature-implementation.md`](feature-implementation.md) §7.
+
+## 12. Fast access & quick numbers (ux-design.html #3)
+
+**Status: PLANNED.** Tuning for the high-frequency path: most of the time the user
+wants one of the newest few clips. Two pieces ship in the default panel (quick
+numbers, minimal chrome), two are View settings (inline actions, quick strip).
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  [search]  Search history…                       ⌥⌘V X   │
+├──────────────────────────────────────────────────────────┤
+│ 1 ▌[T]  "Hey team. Pushed the fix for the rate-limiter…" │  ← 1–9 index on first nine rows
+│ 2  [L]  github.com/virtualvfix/CopyNest/pull/42          │
+│ 3  [C]  `git rebase -i HEAD~5`                           │
+└──────────────────────────────────────────────────────────┘
+│  ↩ paste · ⌘1-9 paste Nth                    ⌘. more     │
+└──────────────────────────────────────────────────────────┘
+```
+
+A local key monitor (while the panel is key) binds ⌘1–9, and bare 1–9 when search
+is empty, to paste that row. The **quick-strip** alternative opens an ultra-compact
+horizontal bar of the last N clips; ⌥⌘V again expands to the full panel.
+
+## 13. Paste transform (ux-design.html #12)
+
+**Status: PLANNED (new).** Run a small, safe script on a clip just before it pastes,
+to clean or reshape it. The headline case: code copied from a web console pastes
+back in its original shape, with the injected spaces and tabs stripped.
+
+```
+   Original (in editor)          Clipboard (from console)        After transform
+   ┌────────────────────┐        ┌────────────────────┐        ┌────────────────────┐
+   │ const x = run();   │   →    │ const  x  =  run();│   →    │ const x = run();   │
+   │   return x + 1;    │        │     return  x + 1; │        │   return x + 1;    │
+   └────────────────────┘        └────────────────────┘        └────────────────────┘
+```
+
+Triggered from a `Transform ▾` button in the preview pane, an inline wand on the
+selected row, the `⌥⌘↩` hotkey, or a "Paste with transform" row-menu item. Scripts
+run in JavaScriptCore in-process, with no file, network, or process access, so
+**no new permission** is needed and nothing leaves the sandbox. A rule can
+auto-apply by source app (the Claude-console rule). History always keeps the
+**original**; a transform only changes what gets pasted. Credential and concealed
+items are skipped. Build detail and the App Store note (guideline 2.5.2) are in
+[`feature-implementation.md`](feature-implementation.md) §8.
+
+## 14. Update notes (ux-design.html #13)
+
+**Status: PLANNED (new).** After an update the user sees what changed: new features
+first, then fixes. On launch the app compares a stored `lastSeenVersion` to
+`CFBundleShortVersionString`; if it advanced and the auto-popup is on, the notes
+show once.
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  ✦  What's New          Version 0.3 · June 2026           │
+│                                                          │
+│  New features                                            │
+│   ✦  Paste transform   Clean a clip before it pastes.    │
+│   ↩  Paste on select   Click to paste when preview off.  │
+│   ⚡  Quick-strip mode  Compact last-clips bar.           │
+│                                                          │
+│  Fixes & improvements                                    │
+│   ✓  Screenshot relay no longer double-captures.         │
+│   ✓  Lower idle CPU while polling the pasteboard.        │
+│                                                          │
+│  ☐ Never show update notes again         [ Continue ]    │
+└──────────────────────────────────────────────────────────┘
+```
+
+Three forms: a window (A, default), a popover under the menu-bar icon (B, manual
+open), and a slim dismissible panel banner (C). A `showUpdateNotesOnLaunch` setting
+plus the "Never show update notes again" checkbox suppress only the auto-popup. A
+**What's New** menu item and an icon badge stay until the current notes are viewed,
+so the notes are never lost. Notes ship in the app bundle, so there is no fetch and
+no new permission.
+
+## 15. About (ux-design.html #14)
+
+**Status: PARTIAL.** Today `AppDelegate.showAbout` calls the standard
+`orderFrontStandardAboutPanel`. Planned: a custom SwiftUI panel tuned to the
+security story.
+
+```
+┌────────────────────────────────────┐
+│                [CN]                 │
+│              CopyNest               │
+│         Version 0.3 (build 42)      │
+│   A private clipboard history…      │
+│                                     │
+│  Copy Once · Paste Your Needs ·     │  ← bold letters spell CopyNest
+│  Secure and Trust                   │
+│                                     │
+│  🔒 Encrypted on device · the key   │
+│     lives in your Keychain          │
+│                                     │
+│  [ Website ] [ Source ] [ License ] │
+│  What's New · Check for Updates…    │
+│  © 2026 CopyNest · GNU GPL v3       │
+└────────────────────────────────────┘
+```
+
+Buttons link out to the site, source, and GPL v3 license, and into What's New (§14)
+and the update check. An **Acknowledgements** sheet lists the SPM dependencies
+(GRDB, KeyboardShortcuts) with their licenses; full texts are bundled for GPL
+compliance.

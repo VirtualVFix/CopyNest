@@ -1,0 +1,44 @@
+# CopyNest implementation plans
+
+One plan per unbuilt or partial item, in build order. Two tracks: **Feature**
+(core/logic, mostly `CopyNestCore`) and **UI** (surfaces, mostly `CopyNestUI`).
+The tracks run in parallel; cross-track dependencies are noted per plan.
+
+Each plan is deliberately light: the goal, the steps, what it needs (permission
+and key APIs), where to read the detail, and the done criteria. The detail itself
+lives in [`../feature-implementation.md`](../feature-implementation.md),
+[`../ui/ux-design.html`](../ui/ux-design.html), and [`../design.md`](../design.md).
+
+## Feature track
+
+| Order | Plan | Status today | Depends on |
+|---|---|---|---|
+| 1 | [Decrypted row preview](feature-01-decrypted-row-preview.md) | Planned | none |
+| 2 | [Global hotkey + LaunchAgent](feature-02-global-hotkey-launchagent.md) | Planned | none |
+| 3 | [FTS5 search](feature-03-fts5-search.md) | Partial | F1 |
+| 4 | [Masked-while-recording wiring](feature-04-masked-while-recording.md) | Partial | none |
+| 5 | [Lock, Touch ID & panic](feature-05-lock-touchid-panic.md) | Partial | none |
+| 6 | [Paste transform engine](feature-06-paste-transform-engine.md) | Planned | none |
+| 7 | [macOS 26 detect APIs](feature-07-macos26-detect-apis.md) | Planned | none |
+| 8 | [NaturalLanguage PII tagging](feature-08-natural-language-pii.md) | Planned | none |
+| 9 | [OCR image text (Vision)](feature-09-ocr-image-text.md) | Planned | F3 |
+| 10 | [SQLCipher whole-DB encryption](feature-10-sqlcipher-db-encryption.md) | Planned | none |
+| 11 | [Secure Enclave key wrap](feature-11-secure-enclave-key-wrap.md) | Planned | none |
+| 12 | [CloudKit E2EE sync](feature-12-cloudkit-sync.md) | Stub | provisioning |
+| 13 | [iOS companion](feature-13-ios-companion.md) | Planned | F12 |
+
+## UI track
+
+| Order | Plan | Status today | Depends on |
+|---|---|---|---|
+| 1 | [View settings foundation](ui-01-view-settings.md) | Planned | none |
+| 2 | [Quick numbers + minimal chrome](ui-02-quick-numbers.md) | Planned | none |
+| 3 | [Inline actions + paste-on-select](ui-03-inline-actions-paste-on-select.md) | Planned | U1 |
+| 4 | [Row density + type indicator](ui-04-row-density-type-indicator.md) | Planned | U1 |
+| 5 | [Preview pane + Space peek](ui-05-preview-pane-peek.md) | Planned | U1, F1 |
+| 6 | [Quick-strip mode](ui-06-quick-strip-mode.md) | Planned | U1 |
+| 7 | [Row action context menu](ui-07-row-action-menu.md) | Planned | none |
+| 8 | [Menu-bar icon states + rich popover](ui-08-menubar-icon-popover.md) | Planned | none |
+| 9 | [Settings sidebar nav](ui-09-settings-sidebar-nav.md) | Planned | U1 |
+| 10 | [Update notes](ui-10-update-notes.md) | Planned | U8 |
+| 11 | [Custom About + Acknowledgements](ui-11-about-window.md) | Partial | U8, U10 |

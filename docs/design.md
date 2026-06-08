@@ -30,6 +30,8 @@
 
 The repository now contains a working v0.1 scaffold, not just design text. This section is the source of truth for what exists today; everything below describes the full target. When the two disagree, the code wins and this section should be updated.
 
+> The per-feature build sheet, including the permission each surface needs on macOS 15 / 26 and its App Store review risk, lives in [`docs/feature-implementation.md`](feature-implementation.md). The rendered UX demo it tracks is [`docs/ui/ux-design.html`](ui/ux-design.html). This section stays the short status summary; that doc carries the detail.
+
 ### Shipped (Mac, v0.1)
 
 | Area | State | Where |
@@ -59,6 +61,18 @@ The repository now contains a working v0.1 scaffold, not just design text. This 
 - **Global hotkey + LaunchAgent.** `KeyboardShortcuts` is a declared dependency but unused; ⌥⌘V is a menu key-equivalent, not a system-wide hotkey. No `SMAppService` LaunchAgent; the app runs as an `LSUIElement` accessory.
 - **Screen-recording masked mode.** `ScreenRecordingDetector` *is* implemented (a heuristic over `CGWindowListCopyWindowInfo` sharing-state plus recorder app-name hints), but its `isRecording` output is never wired into the panel's `isMaskedForRecording`, so masked mode never actually engages. There's also no `SCStream` / `CGDisplayStream` lifecycle subscription as §6.5 describes.
 - **Idle auto-lock / panic wipe.** `lockNow` only hides the panel; it does not yet wipe in-memory plaintext.
+- **Decrypted row preview.** `HistoryQuery.HistoryRow.preview` is always empty; rows render metadata only. This blocks FTS5 search and the preview pane. v0.2 TODO.
+
+#### UX-doc surfaces proposed but not built
+
+These come from [`docs/ui/ux-design.html`](ui/ux-design.html); see [`docs/feature-implementation.md`](feature-implementation.md) for build, permission, and App Store notes.
+
+- **View settings.** A single source of truth (a Settings tab + a panel popover) for preview pane, row density, type indicator, inline actions, quick strip, and **paste-on-select**. New `AppSettings` fields; no permission. Absent today.
+- **Panel fast-access.** Quick numbers 1–9, the master-detail preview pane, Space peek, the color-bar type indicator, inline row actions, quick-strip mode, and the ⌘. row-action menu. All absent; the panel ships one fixed layout.
+- **Paste transform.** A JavaScriptCore (in-process, sandbox-safe) engine that reshapes a clip before it pastes, with built-in Swift transforms and per-source-app auto-apply rules. No new permission; App Store guideline 2.5.2 applies and is addressed in the build sheet. Absent.
+- **Update notes.** A `lastSeenVersion` vs `CFBundleShortVersionString` check that shows What's New after an update (window / popover / banner), with a "never auto-popup" opt-out that keeps the menu item and icon badge. Bundled notes, no fetch. Absent.
+- **Custom About + Acknowledgements.** Replaces `orderFrontStandardAboutPanel` with a SwiftUI panel carrying the security line and the GPL acknowledgements sheet. Absent.
+- **Menu-bar icon states + rich popover.** Layered icon overlays (capturing / locked / sync / update) and a popover replacing the plain `NSMenu`, with the last clip and a quick row. Absent.
 
 ### Build & layout (actual)
 
@@ -506,7 +520,7 @@ Handoff items appear on `NSPasteboard.general` as if locally copied. We mark `so
 
 ## 11b. UI Mockups (ASCII)
 
-> Moved to [`docs/ui-design.md`](ui-design.md). That document is the UI design spec: a screen inventory, the interaction / smart-paste model, ASCII mockups for every surface, and a per-surface shipped/planned status. This file keeps the architecture, security, storage, sync, and platform decisions.
+> Moved to [`docs/ui-design.md`](ui-design.md). That document is the UI design spec: a screen inventory, the interaction / smart-paste model, ASCII mockups for every surface, and a per-surface shipped/planned status. The rendered version with switchable variants is [`docs/ui/ux-design.html`](ui/ux-design.html), and the build requirements (permissions, App Store risk, status) are in [`docs/feature-implementation.md`](feature-implementation.md). This file keeps the architecture, security, storage, sync, and platform decisions.
 
 ---
 

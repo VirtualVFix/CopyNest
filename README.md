@@ -1,6 +1,6 @@
 # CopyNest
 
-**C**opy **O**nce · **P**ast*e* **Y**our **N**eeds · **S**ecure and **T**rust
+**C**opy **O**nce · **P**aste **Y**our **N**e**e**ds · **S**ecure and **T**rust
 
 A privacy-first clipboard history manager for **macOS 15 (Sequoia)** and **macOS 26 (Tahoe)+**. Open with **⌥⌘V**, search, pin, paste in one keystroke. End-to-end-encrypted iCloud sync is planned, starting Mac-to-Mac and extending to iPhone and iPad later (see status below).
 
