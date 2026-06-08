@@ -167,36 +167,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         menuBar?.updateState(itemCount: 0, paused: paused, syncStatus: paused ? "Paused" : "Up to date")
     }
 
+    private var settingsWindow: NSWindow?
+
     private func openSettings() {
+        // The SwiftUI `Settings` scene doesn't reliably surface for an .accessory
+        // app: with no regular activation the window never becomes key and the open
+        // action no-ops (verified: the menu fires but no window appears). Host the
+        // SettingsView in our own NSWindow instead. Switch to .regular while it's up
+        // so it can become key, then drop back to .accessory on close to stay a
+        // menu-bar-only app.
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        presentSettings()
-        // Accessory apps often no-op the first open (activation hasn't settled) or
-        // open the window behind everything. Retry next tick and pull it forward.
-        DispatchQueue.main.async { [weak self] in
-            self?.presentSettings()
-            self?.bringSettingsWindowToFront()
+
+        if let settingsWindow {
+            settingsWindow.makeKeyAndOrderFront(nil)
+            return
         }
+
+        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsRoot(delegate: self)))
+        window.title = "CopyNest Settings"
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.settingsWindow = window
+        restoreAccessoryPolicyWhenSettingsCloses(window)
+        window.makeKeyAndOrderFront(nil)
     }
 
-    /// Prefer SwiftUI's captured `openSettings` action (no deprecation warning).
-    /// It's only available after the Settings window has appeared once, so fall
-    /// back to the AppKit selector for the first open / if it's not yet captured.
-    private func presentSettings() {
-        if let open = SettingsLauncher.shared.open {
-            open()
-        } else if #available(macOS 14, *) {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        } else {
-            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-        }
-    }
-
-    private func bringSettingsWindowToFront() {
-        NSApp.activate(ignoringOtherApps: true)
-        // The Settings scene's window has no stable identifier across macOS
-        // versions, so bring the frontmost key-capable non-panel window forward.
-        if let window = NSApp.windows.first(where: { $0.canBecomeKey && !($0 is PanelWindow) }) {
-            window.makeKeyAndOrderFront(nil)
+    /// Drops back to .accessory once the Settings window closes so the app doesn't
+    /// keep a Dock icon. Self-free closure (only touches NSApp) to stay clear of
+    /// Swift 6 capture rules; the window is reused, not recreated.
+    private func restoreAccessoryPolicyWhenSettingsCloses(_ window: NSWindow) {
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { _ in
+            if let token { NotificationCenter.default.removeObserver(token) }
+            MainActor.assumeIsolated { NSApp.setActivationPolicy(.accessory) }
         }
     }
 
