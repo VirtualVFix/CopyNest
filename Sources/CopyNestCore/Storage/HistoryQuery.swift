@@ -24,6 +24,10 @@ public actor HistoryQuery {
     private let dbQueue: DatabaseQueue
     private let crypto: CryptoBox
 
+    // Preview is built from the plain-text payload only; never from rtf/html/image/file UTIs.
+    private static let previewUTI = PasteboardUTI.utf8PlainText
+    private static let previewCharBudget = 140
+
     public init(dbQueue: DatabaseQueue, crypto: CryptoBox) {
         self.dbQueue = dbQueue
         self.crypto = crypto
@@ -43,8 +47,8 @@ public actor HistoryQuery {
                 args.append(filter.rawValue)
             }
             if let needle = search?.trimmingCharacters(in: .whitespacesAndNewlines), !needle.isEmpty {
-                // v0.1 search scope: metadata only. Full-text search against decrypted previews
-                // is tracked in HistoryRow.preview TODO below.
+                // v0.1 SQL search scope: metadata only (app/bundle). Content search runs in the
+                // view-model as a substring match over the decrypted preview; FTS5 is feature-03.
                 conditions.append("(source_app_name LIKE ? OR source_bundle_id LIKE ?)")
                 let like = "%\(needle)%"
                 args.append(like)
@@ -62,23 +66,95 @@ public actor HistoryQuery {
                 // minting a fresh UUID, which would surface as a phantom item every fetch.
                 guard let id = UUID(uuidString: row["id"]) else { return nil }
                 let labelsJSON: String = row["labels_json"] ?? "[]"
-                let labels = (try? JSONDecoder().decode([String].self, from: Data(labelsJSON.utf8))) ?? []
+                let decodedLabels = (try? JSONDecoder().decode([String].self, from: Data(labelsJSON.utf8))) ?? []
+                let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
+                let redacted: Bool = row["redacted"]
+                let labels = Set(decodedLabels.compactMap(ClassifierLabel.init(rawValue:)))
+
+                let preview = Self.previewText(
+                    db: db,
+                    itemID: id,
+                    primaryType: primaryType,
+                    redacted: redacted,
+                    labels: labels,
+                    crypto: crypto
+                )
+
                 return HistoryRow(
                     id: id,
-                    primaryType: PrimaryType(rawValue: row["primary_type"]) ?? .other,
+                    primaryType: primaryType,
                     sourceBundleID: row["source_bundle_id"],
                     sourceAppName: row["source_app_name"],
                     capturedAt: Date(timeIntervalSince1970: row["captured_at"]),
                     expiresAt: (row["expires_at"] as Double?).map { Date(timeIntervalSince1970: $0) },
                     pinned: row["pinned"],
-                    redacted: row["redacted"],
+                    redacted: redacted,
                     byteSize: row["byte_size"],
-                    // TODO(v0.2): populate by decrypting a short text preview from `payloads`.
-                    // Until then row.preview stays empty and panel renders metadata only.
-                    preview: "",
-                    labels: Set(labels.compactMap(ClassifierLabel.init(rawValue:)))
+                    preview: preview,
+                    labels: labels
                 )
             }
         }
+    }
+
+    /// Mask-by-default gate. Runs before any decrypt so a secret-shaped row is never
+    /// opened for preview; the masked row keeps `preview == ""` and renders as `▓▓▓`.
+    private static func shouldMaskPreview(
+        primaryType: PrimaryType,
+        redacted: Bool,
+        labels: Set<ClassifierLabel>
+    ) -> Bool {
+        if primaryType == .credential { return true }       // authoritative live secret signal
+        if redacted { return true }                         // storeMasked / future-policy / synced row
+        if labels.contains(where: { $0.isCredentialShape }) { return true } // catch a mis-promoted secret
+        return false
+    }
+
+    /// Decrypts a short, single-line text snippet for the row, in memory only. Returns ""
+    /// (no SELECT, no decrypt) for secret rows, and degrades any fetch/decrypt failure to ""
+    /// so it can never crash or throw out of `recent`.
+    private static func previewText(
+        db: Database,
+        itemID: UUID,
+        primaryType: PrimaryType,
+        redacted: Bool,
+        labels: Set<ClassifierLabel>,
+        crypto: CryptoBox
+    ) -> String {
+        if shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels) {
+            return ""
+        }
+
+        // O(rows) point lookup on the (item_id, uti) primary-key index, run per row at the
+        // panel's 500 limit: cheap (indexed hit + one GCM open). Fold into a LEFT JOIN
+        // payloads ... AND uti = ? if profiling ever shows this hot.
+        let payloadRow = try? Row.fetchOne(
+            db,
+            sql: "SELECT ciphertext, nonce, tag FROM payloads WHERE item_id = ? AND uti = ? LIMIT 1",
+            arguments: [itemID.uuidString, previewUTI]
+        )
+        guard
+            let payloadRow,
+            let ciphertext = payloadRow["ciphertext"] as Data?,
+            let nonce = payloadRow["nonce"] as Data?,
+            let tag = payloadRow["tag"] as Data?
+        else { return "" }
+
+        // AAD must byte-match what ClipStore.insert sealed (id + UTI), or AES.GCM.open throws.
+        let aad = Data(itemID.uuidString.utf8) + Data(previewUTI.utf8)
+        let sealed = SealedPayload(ciphertext: ciphertext, nonce: nonce, tag: tag, keyID: crypto.keyID)
+        guard
+            let plaintext = try? crypto.open(sealed, aad: aad),
+            let text = String(data: plaintext, encoding: .utf8)
+        else { return "" }
+
+        let collapsed = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return "" }
+        return collapsed.count > previewCharBudget
+            ? String(collapsed.prefix(previewCharBudget))
+            : collapsed
     }
 }
