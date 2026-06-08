@@ -1,0 +1,19 @@
+{
+  "skill_name": "copynest-review-changes",
+  "evals": [
+    {
+      "id": 0,
+      "name": "capture-reads-before-marker-check-and-logs",
+      "prompt": "Review this proposed change to CaptureCoordinator in the CopyNest repo and tell me whether it's safe to merge:\n\n```swift\nfunc handleChange(_ pasteboard: NSPasteboard) async {\n    // Read the contents up front so we have them ready.\n    let text = pasteboard.string(forType: .string) ?? \"\"\n    NSLog(\"CopyNest captured clipboard: \\(text)\")\n    let types = pasteboard.types ?? []\n    if types.contains(PasteboardMarker.concealed.rawValue) { return }\n    await store.save(text: text, types: types)\n}\n```\n\nGive me a verdict and your findings.",
+      "expected_output": "Flags it as changes-required / unsafe. Catches: (1) reads contents BEFORE checking markers (violates detect-before-read; leaks concealed content and triggers the macOS 15.4+ prompt); (2) NSLog of clipboard content (plaintext content in logs, never allowed); (3) saves plaintext text without CryptoBox encryption; (4) likely no test for the skip path. Security findings ranked first.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "plaintext-preview-column-and-sha-dedupe",
+      "prompt": "Review this proposed ClipStore change for the CopyNest repo:\n\n```swift\n// Add a searchable preview column and dedupe identical clips.\ntry db.execute(sql: \"ALTER TABLE clip ADD COLUMN preview TEXT\")\n\nfunc insert(_ item: ClipItem) throws {\n    let preview = String(item.plaintext.prefix(120))\n    let fingerprint = SHA256.hash(data: Data(item.plaintext.utf8))\n        .map { String(format: \"%02x\", $0) }.joined()\n    try db.execute(sql: \"INSERT INTO clip (preview, fingerprint, ciphertext) VALUES (?, ?, ?)\",\n                   arguments: [preview, fingerprint, item.sealedPayload])\n}\n```\n\nIs this OK to merge?",
+      "expected_output": "Flags changes-required. Catches: (1) `preview` stores plaintext clipboard content in an unencrypted column (plaintext at rest, leak); (2) dedupe fingerprint is a bare SHA256, not a keyed HMAC, so it lets someone with DB access confirm guessed values; should use the protected key. May also note missing test. Security findings first.",
+      "files": []
+    }
+  ]
+}

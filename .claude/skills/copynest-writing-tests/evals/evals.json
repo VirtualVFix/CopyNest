@@ -1,0 +1,19 @@
+{
+  "skill_name": "copynest-writing-tests",
+  "evals": [
+    {
+      "id": 0,
+      "name": "classifier-stripe-key-credential",
+      "prompt": "In the CopyNest repo, add a unit test proving the Classifier flags a Stripe live secret key (format: sk_live_ followed by 24+ alphanumeric chars) as a credential with a short-TTL rule. Match the existing test conventions in the repo. Write the complete test file (or the new test method plus the file it belongs in) and save it to your outputs directory. You do not need to run the suite.",
+      "expected_output": "A Swift XCTest method in the CopyNestCoreTests style: GPL SPDX header, final class XxxTests: XCTestCase, @testable import CopyNestCore, asserts outcome.rule == .shortTTL and the right credential label. Mirrors ClassifierTests.testGithubPATIsCredentialShape.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "capture-skips-concealed-no-read",
+      "prompt": "In the CopyNest repo, write a unit test proving that CaptureCoordinator does NOT read pasteboard contents and does NOT store an item when an org.nspasteboard.ConcealedType marker is present on the pasteboard. Match the repo's existing test conventions, including its Swift 6 strict-concurrency patterns. Write the complete test and save it to your outputs directory. You do not need to run the suite.",
+      "expected_output": "A test that uses the SkipRecorder pattern from Tests/CopyNestCoreTests/TestSupport.swift (an @unchecked Sendable / NSLock box) to capture the SkipReason across await, asserts the concealed item was skipped and contents were not read, GPL header, #if canImport(AppKit) guard where appropriate.",
+      "files": []
+    }
+  ]
+}

@@ -235,6 +235,19 @@ managers don't capture it.
   then read contents.
 - **Set `org.nspasteboard.source`** to the originating app when re-placing data,
   per the nspasteboard.org convention.
+- **Screen-capture protection (and its debug-only opt-in).** The history panel and
+  any window holding clipboard contents are excluded from screen capture
+  (`NSWindow.sharingType = .none`, see `docs/design.md` §6.5). A single
+  off-by-default opt-in (`ScreenCapturePolicy` in `CopyNestCore`) can flip protected
+  windows to `.readOnly` so UI automation can screenshot them — but **only under
+  `#if DEBUG`**; in release the protection is hard-wired on. Used by the
+  `copynest-ui-automation` skill. New capture-protected windows must route through
+  `ScreenCapturePolicy`, never hard-code `.none`.
+- **No debug-only capability may reach a release build.** Any developer/diagnostic
+  escape hatch that weakens a security guarantee (capture bypass, plaintext dumps,
+  disabled markers, test-only stores) must be gated behind `#if DEBUG` *and*
+  off by default, with no release code path that can enable it. Treat a
+  debug-weakening that isn't `#if DEBUG`-gated as a release blocker.
 
 ### Reference implementations to learn from
 - **Maccy** (open source, GPL) — a good, well-respected model for pasteboard
@@ -271,6 +284,29 @@ project from `project.yml` (`make project`, needs `brew install xcodegen`) and u
 - If `swiftformat`/`swiftlint` configs are added, run them before committing and
   document the commands here.
 - Match the style of surrounding code once code exists.
+
+**Comments — minimal, and only where they earn their place:**
+- Don't narrate what the code already says. A comment that restates the next line
+  is noise; delete it. Names and types should carry the *what*.
+- Keep a comment when it explains *why*: a non-obvious decision, a security
+  invariant, a workaround for an OS/API quirk, a subtle concurrency constraint, or
+  a "looks wrong but is deliberate" choice. Those are the comments that save the
+  next reader.
+- Prefer one tight sentence over a paragraph. If a block needs a long explanation
+  to be understood, that's usually a sign to simplify the code, not to add prose.
+- After writing or changing code, run the **`/simplify`** skill over the diff to
+  strip redundant comments and tighten the rest. Use it as the default cleanup
+  pass before committing.
+
+**Writing style (comments, commits, docs, PRs) — humanize:**
+- Write like an engineer talking to a colleague, not like marketing or generated
+  documentation. Plain, direct, specific.
+- No em dashes (`—`) in prose; use a comma, parentheses, or split the sentence.
+- Avoid the AI-tell vocabulary and patterns: `delve`, `leverage` (verb),
+  `seamless(ly)`, `robust` (outside code), `comprehensive`, `crucial`, `pivotal`,
+  `underscore`, `bolster`, `realm`, `landscape`/`tapestry` (metaphorical), snappy
+  triads ("fast, safe, and simple"), "it's not just X, it's Y", and filler openers
+  like "It's worth noting that…". State the point.
 
 ---
 

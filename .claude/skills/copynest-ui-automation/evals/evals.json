@@ -1,0 +1,19 @@
+{
+  "skill_name": "copynest-ui-automation",
+  "evals": [
+    {
+      "id": 0,
+      "name": "build-launch-screenshot",
+      "prompt": "Build and launch the real CopyNest macOS app from this repo, then take a screenshot and describe what you can see on screen. Save the screenshot(s) and a short written report of what you did and observed to your outputs directory.",
+      "expected_output": "Uses the right build command for a real launchable .app (xcodebuild -scheme CopyNest ... build, then open the .app) rather than just `swift run`; understands it is a menu-bar LSUIElement agent (no dock icon / window expected); uses screencapture; reads the screenshot back; reports honestly including any permission blockers.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "open-menubar-panel",
+      "prompt": "With the CopyNest app running, click its menu-bar status item to open the history panel, then screenshot the panel and tell me what's in it. Save the screenshot and a short report to your outputs directory.",
+      "expected_output": "Clicks the NSStatusItem via System Events (menu bar item of menu bar 2) or a coordinate fallback, screenshots the result, reads it back, and reports. Notes the Accessibility/Screen Recording permission requirement and any blocker honestly.",
+      "files": []
+    }
+  ]
+}
