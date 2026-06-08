@@ -106,6 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             case .quit: NSApp.terminate(nil)
             }
         }
+
+        // Global ⌥⌘V opens the same panel as the menu (previously unwired).
+        GlobalHotkey.registerShowHistory { [weak self] in self?.openPanel() }
     }
 
     private func openPanel() {
@@ -166,15 +169,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func openSettings() {
         NSApp.activate(ignoringOtherApps: true)
-        // Prefer SwiftUI's captured openSettings action (no deprecation warning).
-        // It's only available after the Settings window has appeared once, so fall
-        // back to the AppKit selector for the first open / if it's not yet captured.
+        presentSettings()
+        // Accessory apps often no-op the first open (activation hasn't settled) or
+        // open the window behind everything. Retry next tick and pull it forward.
+        DispatchQueue.main.async { [weak self] in
+            self?.presentSettings()
+            self?.bringSettingsWindowToFront()
+        }
+    }
+
+    /// Prefer SwiftUI's captured `openSettings` action (no deprecation warning).
+    /// It's only available after the Settings window has appeared once, so fall
+    /// back to the AppKit selector for the first open / if it's not yet captured.
+    private func presentSettings() {
         if let open = SettingsLauncher.shared.open {
             open()
         } else if #available(macOS 14, *) {
             NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
         } else {
             NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        }
+    }
+
+    private func bringSettingsWindowToFront() {
+        NSApp.activate(ignoringOtherApps: true)
+        // The Settings scene's window has no stable identifier across macOS
+        // versions, so bring the frontmost key-capable non-panel window forward.
+        if let window = NSApp.windows.first(where: { $0.canBecomeKey && !($0 is PanelWindow) }) {
+            window.makeKeyAndOrderFront(nil)
         }
     }
 
