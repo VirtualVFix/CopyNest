@@ -6,9 +6,12 @@
 #if canImport(AppKit)
 import AppKit
 import SwiftUI
+import CopyNestCore
 
 /// Borderless floating NSPanel that hosts the ⌥⌘V history view.
-/// `sharingType = .none` excludes it from screen recordings (§6.5).
+/// `sharingType = .none` excludes it from screen recordings (§6.5). In debug
+/// builds only, `ScreenCapturePolicy` can opt into `.readOnly` so UI automation
+/// can screenshot the panel; release builds are always `.none`.
 @MainActor
 public final class PanelWindow: NSPanel {
     public init<Content: View>(rootView: Content) {
@@ -32,7 +35,8 @@ public final class PanelWindow: NSPanel {
         // panel on every Space (Spotlight-style utility window), so keep only
         // .canJoinAllSpaces.
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        self.sharingType = .none // §6.5: invisible to screen recorders.
+        // §6.5: excluded from screen capture; the debug-only opt-in flips to .readOnly.
+        self.sharingType = ScreenCapturePolicy.allowsCaptureOfProtectedWindows ? .readOnly : .none
 
         let hosting = NSHostingView(rootView: rootView)
         hosting.translatesAutoresizingMaskIntoConstraints = false

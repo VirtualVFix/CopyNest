@@ -376,6 +376,19 @@ Layered, because the OS provides multiple knobs and none alone is sufficient:
 
 These four together close the leak path that has been observed in early Tahoe Spotlight Clipboard.
 
+**Debug-only capture opt-in.** A clipboard manager whose panel is invisible to
+screen capture is also invisible to UI-automation screenshots, which makes the
+panel hard to test. `ScreenCapturePolicy` (in `CopyNestCore`) provides a single,
+**off-by-default** opt-in that flips protected windows from `.none` to `.readOnly`
+so they can be captured. It is compiled only under `#if DEBUG`; in release builds
+the property is hard-wired to `false` and there is no code path that can disable
+the protection. It is enabled by any one of: the launch flag
+`--debug-allow-screen-capture`, the env var `COPYNEST_DEBUG_ALLOW_SCREEN_CAPTURE=1`,
+or `defaults write ai.copynest.CopyNest CopyNestDebugAllowScreenCapture -bool YES`.
+Used by the `copynest-ui-automation` skill to screenshot the panel during
+development. Any new capture-protected window must route through this policy, not
+hard-code `.none`, so the opt-in keeps covering "all UI".
+
 ---
 
 ## 7. Technical Stack
