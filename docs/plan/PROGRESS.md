@@ -19,6 +19,7 @@ honoring every cross-track dependency.
 | 3 | ui-01 View settings foundation | U | none | done |
 | 3.5 | infra-02 Panel paste wiring (inserted) | I | none | done |
 | 4 | ui-02 Quick numbers | U | none | done |
+| 4.5 | infra-03 Build tooling / Makefile entry point (user-requested) | I | none | done |
 | 5 | ui-04 Row density + type indicator | U | U1 | next |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | todo |
 | 7 | ui-06 Quick-strip mode | U | U1 | todo |
@@ -234,6 +235,25 @@ Tests: 2 VM (`pasteRow(at:)` hits the Nth row; out-of-range no-ops). Suite 78 �
 home for panel keybindings (↩, ⌥↩, ⌘1-9, bare 1-9). ui-07 (⌘.) and any arrow-key nav
 extend it there. Quick-number paste reuses infra-02's secure path, so a quick-pasted
 credential still gets the ConcealedType marker.
+
+### infra-03 Build tooling / Makefile entry point (user-requested) — done (2026-06-09)
+
+The Makefile is now the single build entry point covering every variant; VS Code
+tasks call into it. Targets: `build` / `build-release` / `build-tests` / `test`,
+`run` (honors `.env`) / `run-capture` (explicit `--debug-allow-screen-capture`
+flag), `app` / `app-release` (Xcode `.app`, signed iff `DEVELOPMENT_TEAM` is set),
+`project` / `open` / `clean`, and a self-documenting `help` default.
+
+Developer-only env vars now load from a gitignored `.env` (`-include .env` +
+`export`), documented in the committed `env.example`: `COPYNEST_DEBUG_ALLOW_SCREEN_CAPTURE`
+(the screen-capture opt-in the UI pass used) and `DEVELOPMENT_TEAM` (drives signing
+via `$(if ...)`). Vars reach the recipe environment only, never a shipped build.
+`.vscode/tasks.json` rewritten so every task runs `make <target>` (keeps the
+`$swiftc` problem matcher). Verified: `make build`/`make test` (80) green, `.env`
+ignored, `env.example` tracked, signing logic and `.env` export confirmed.
+
+Note: `make xcbuild` kept as an alias for `app` so the `copynest-ui-automation`
+skill's references still work.
 
 ## Live UI verification (2026-06-09)
 

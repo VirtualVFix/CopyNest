@@ -1,73 +1,99 @@
 {
-  // Build/run/test tasks for CopyNest (SwiftPM).
-  // Requires the official Swift extension: swiftlang.swift-vscode
-  // The "swift" task type runs `swift <args>` from cwd and wires up the
-  // $swiftc problem matcher so compile errors land in the Problems panel.
+  // CopyNest tasks. The Makefile is the single build entry point; every task just
+  // calls `make <target>` so VS Code, CI, and the CLI stay in sync. The $swiftc
+  // problem matcher still parses compiler output into the Problems panel.
+  // Developer-only env vars (e.g. COPYNEST_DEBUG_ALLOW_SCREEN_CAPTURE) live in
+  // `.env` -- see env.example.
   "version": "2.0.0",
+  "options": { "cwd": "${workspaceFolder}" },
   "tasks": [
     {
-      "type": "swift",
-      "label": "swift: Build Debug",
-      "detail": "swift build --product CopyNestApp",
-      "args": ["build", "--product", "CopyNestApp"],
-      "cwd": "${workspaceFolder}",
+      "type": "shell",
+      "label": "make: build (debug)",
+      "detail": "make build -- swift build (debug)",
+      "command": "make",
+      "args": ["build"],
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": ["$swiftc"]
     },
     {
-      "type": "swift",
-      "label": "swift: Build Release",
-      "detail": "swift build -c release --product CopyNestApp",
-      "args": ["build", "-c", "release", "--product", "CopyNestApp"],
-      "cwd": "${workspaceFolder}",
+      "type": "shell",
+      "label": "make: build-release",
+      "detail": "make build-release -- optimized, no DEBUG flag",
+      "command": "make",
+      "args": ["build-release"],
       "group": "build",
       "problemMatcher": ["$swiftc"]
     },
     {
-      "type": "swift",
-      "label": "swift: Build + Tests",
-      "detail": "swift build --build-tests (compiles libs, app, and test bundles)",
-      "args": ["build", "--build-tests"],
-      "cwd": "${workspaceFolder}",
+      "type": "shell",
+      "label": "make: build-tests",
+      "detail": "make build-tests -- compile libs, app, and test bundles (no run)",
+      "command": "make",
+      "args": ["build-tests"],
       "group": "build",
       "problemMatcher": ["$swiftc"]
     },
     {
-      "type": "swift",
-      "label": "swift: Test",
-      "detail": "swift test (runs the full XCTest suite)",
+      "type": "shell",
+      "label": "make: test",
+      "detail": "make test -- run the full XCTest suite",
+      "command": "make",
       "args": ["test"],
-      "cwd": "${workspaceFolder}",
       "group": { "kind": "test", "isDefault": true },
       "problemMatcher": ["$swiftc"]
     },
     {
       "type": "shell",
-      "label": "swift: Run",
-      "detail": "swift run CopyNestApp (unbundled smoke run, no Info.plist/entitlements)",
-      "command": "swift",
-      "args": ["run", "CopyNestApp"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "label": "make: run",
+      "detail": "make run -- unbundled smoke run (honors .env)",
+      "command": "make",
+      "args": ["run"],
       "problemMatcher": ["$swiftc"],
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
       "type": "shell",
-      "label": "swift: Clean",
-      "detail": "swift package clean",
-      "command": "swift",
-      "args": ["package", "clean"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "label": "make: run-capture (panel screenshots)",
+      "detail": "make run-capture -- run with --debug-allow-screen-capture (DEBUG only)",
+      "command": "make",
+      "args": ["run-capture"],
+      "problemMatcher": ["$swiftc"],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "type": "shell",
+      "label": "make: app (.app debug)",
+      "detail": "make app -- build the .app via Xcode (Debug; signed if DEVELOPMENT_TEAM set)",
+      "command": "make",
+      "args": ["app"],
+      "group": "build",
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "type": "shell",
+      "label": "make: app-release (.app release)",
+      "detail": "make app-release -- build the .app via Xcode (Release)",
+      "command": "make",
+      "args": ["app-release"],
+      "group": "build",
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "type": "shell",
+      "label": "make: project (generate .xcodeproj)",
+      "detail": "make project -- regenerate CopyNest.xcodeproj from project.yml",
+      "command": "make",
+      "args": ["project"],
       "problemMatcher": []
     },
-    // {
-    //   "type": "shell",
-    //   "label": "xcodegen: Generate .xcodeproj",
-    //   "detail": "make project (regenerate the Xcode project for signed/archived builds)",
-    //   "command": "make",
-    //   "args": ["project"],
-    //   "options": { "cwd": "${workspaceFolder}" },
-    //   "problemMatcher": []
-    // }
+    {
+      "type": "shell",
+      "label": "make: clean",
+      "detail": "make clean -- remove .build and the generated Xcode project",
+      "command": "make",
+      "args": ["clean"],
+      "problemMatcher": []
+    }
   ]
 }
