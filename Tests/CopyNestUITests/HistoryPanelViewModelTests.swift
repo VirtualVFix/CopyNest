@@ -96,5 +96,35 @@ final class HistoryPanelViewModelTests: XCTestCase {
 
         XCTAssertFalse(fired)
     }
+
+    private func makeRow() -> HistoryRow {
+        HistoryRow(
+            id: UUID(), primaryType: .text, sourceBundleID: nil, sourceAppName: nil,
+            capturedAt: Date(), expiresAt: nil, pinned: false, redacted: false,
+            byteSize: 0, preview: "x", labels: []
+        )
+    }
+
+    // ui-02: the quick-number keys map a 0-based index to the Nth visible row.
+    func testPasteRowAtIndexPastesThatRow() throws {
+        var captured: UUID?
+        let vm = try makeViewModel(onPaste: { id, _ in captured = id })
+        let r0 = makeRow(); let r1 = makeRow()
+        vm.rows = [r0, r1]
+
+        vm.pasteRow(at: 1, asPlainText: false)
+
+        XCTAssertEqual(captured, r1.id)
+    }
+
+    func testPasteRowAtOutOfRangeIsNoOp() throws {
+        var fired = false
+        let vm = try makeViewModel(onPaste: { _, _ in fired = true })
+        vm.rows = [makeRow()]
+
+        vm.pasteRow(at: 5, asPlainText: false)
+
+        XCTAssertFalse(fired)
+    }
 }
 #endif

@@ -43,12 +43,36 @@ public struct HistoryPanelView: View {
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window is PanelWindow else { return event }
             // Read the Sendable primitives off the event before hopping isolation; the
             // non-Sendable NSEvent itself never crosses the MainActor boundary.
-            guard event.window is PanelWindow, event.keyCode == 36 else { return event } // 36 = Return
-            let asPlainText = event.modifierFlags.contains(.option)
-            MainActor.assumeIsolated { viewModel.pasteSelected(asPlainText: asPlainText) }
-            return nil // consume so the keystroke doesn't reach the search field
+            let flags = event.modifierFlags
+            let isOption = flags.contains(.option)
+
+            if event.keyCode == 36 { // Return -> paste selected; ⌥↩ -> plain text
+                MainActor.assumeIsolated { viewModel.pasteSelected(asPlainText: isOption) }
+                return nil
+            }
+
+            // Quick numbers: ⌘1-9 always; bare 1-9 only when search is empty (so a digit
+            // can still start a search). Both paste the Nth visible row.
+            if let digit = event.charactersIgnoringModifiers.flatMap({ Int($0) }), (1...9).contains(digit) {
+                let isCommand = flags.contains(.command)
+                let bare = flags.intersection([.command, .option, .control, .shift]).isEmpty
+                let handled = MainActor.assumeIsolated { () -> Bool in
+                    if isCommand {
+                        viewModel.pasteRow(at: digit - 1, asPlainText: isOption)
+                        return true
+                    }
+                    if bare && viewModel.searchText.isEmpty {
+                        viewModel.pasteRow(at: digit - 1, asPlainText: false)
+                        return true
+                    }
+                    return false
+                }
+                if handled { return nil }
+            }
+            return event
         }
     }
 
@@ -128,12 +152,13 @@ public struct HistoryPanelView: View {
     private var rowList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(viewModel.rows) { row in
+                ForEach(Array(viewModel.rows.enumerated()), id: \.element.id) { index, row in
                     HistoryRowView(
                         row: row,
                         isSelected: viewModel.selectedID == row.id,
                         isMasked: viewModel.isMaskedForRecording,
-                        density: viewModel.settings.rowDensity
+                        density: viewModel.settings.rowDensity,
+                        quickNumber: index < 9 ? index + 1 : nil
                     )
                     .onTapGesture { viewModel.select(row.id) }
                     .background(viewModel.selectedID == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
@@ -143,46 +168,24 @@ public struct HistoryPanelView: View {
         }
     }
 
+    // One-line footer (ui-02 minimal chrome): ↩ paste and ⌥↩ paste-as-text are now
+    // discoverable from the row hints, so the footer keeps just the count, the ⌘.
+    // actions affordance (wired in ui-07), the accessibility nudge, and sync status.
     private var footer: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 16) {
-                FooterHint(key: "↩", label: "paste")
-                FooterHint(key: "⌥↩", label: "paste as text")
-                FooterHint(key: "⌘P", label: "pin")
-                FooterHint(key: "⌫", label: "delete")
+        HStack(spacing: 10) {
+            Text("\(viewModel.rows.count) items · \(viewModel.totalBytesPretty)")
+            Text("⌘. actions").foregroundStyle(.tertiary)
+            Spacer()
+            if viewModel.showsAccessibilityHint {
+                Text("Enable one-key paste in Settings")
+                    .foregroundStyle(.orange)
             }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-
-            HStack {
-                Text("\(viewModel.rows.count) items · \(viewModel.totalBytesPretty)")
-                Spacer()
-                if viewModel.showsAccessibilityHint {
-                    Text("Enable one-key paste in Settings")
-                        .foregroundStyle(.orange)
-                }
-                Text(viewModel.cloudStatusText)
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(.tertiary)
+            Text(viewModel.cloudStatusText)
         }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-    }
-}
-
-private struct FooterHint: View {
-    let key: String
-    let label: String
-    var body: some View {
-        HStack(spacing: 4) {
-            Text(key)
-                .font(.system(size: 11, design: .monospaced))
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
-            Text(label)
-        }
+        .padding(.vertical, 6)
     }
 }
 

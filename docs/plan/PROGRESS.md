@@ -18,8 +18,8 @@ honoring every cross-track dependency.
 | 2.5 | infra-01 Settings persistence (inserted) | I | none | done |
 | 3 | ui-01 View settings foundation | U | none | done* |
 | 3.5 | infra-02 Panel paste wiring (inserted) | I | none | done |
-| 4 | ui-02 Quick numbers | U | none | next |
-| 5 | ui-04 Row density + type indicator | U | U1 | todo |
+| 4 | ui-02 Quick numbers | U | none | done* |
+| 5 | ui-04 Row density + type indicator | U | U1 | next |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | todo |
 | 7 | ui-06 Quick-strip mode | U | U1 | todo |
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | todo |
@@ -213,6 +213,27 @@ local key monitor: ↩ pastes the selected row, ⌥↩ pastes plain text. Tests:
 **UI verification:** the paste path's real proof is pasting into another app (needs the
 running signed app + Accessibility). Deferred to the batched live UI pass; unit tests
 cover the decrypt, the concealed marker, and the VM contract.
+
+### ui-02 Quick numbers — done* (2026-06-09)
+
+**What changed.** Quick numbers 1-9: `HistoryRowView` draws a slim index badge on the
+first nine rows (reserving the slot so icons stay aligned), and the panel's key monitor
+(from infra-02) now also handles ⌘1-9 always and bare 1-9 when search is empty, mapping
+to `HistoryPanelViewModel.pasteRow(at:)` (bounds-checked). Footer collapsed from two
+lines to one and dropped the non-functional ⌘P/⌫ hints (dead `FooterHint` removed).
+Tests: 2 VM (`pasteRow(at:)` hits the Nth row; out-of-range no-ops). Suite 78 → 80, green.
+
+**Caveats (the `*`).**
+- "Fold the filter into the search header" (plan step 3) is DEFERRED. The category pill
+  strip carries live per-category counts; replacing it with a header dropdown is an
+  interaction redesign I'd want the UX mock (`docs/ui/ux-design.html` #3) for first. The
+  footer collapse gains ~1 row, not the full two the done-criterion names.
+- Live UI screenshot pending the batched UI pass.
+
+**For later plans.** The key monitor in `HistoryPanelView.installKeyMonitor` is now the
+home for panel keybindings (↩, ⌥↩, ⌘1-9, bare 1-9). ui-07 (⌘.) and any arrow-key nav
+extend it there. Quick-number paste reuses infra-02's secure path, so a quick-pasted
+credential still gets the ConcealedType marker.
 
 ## Discovered cross-cutting gaps (need their own plans)
 

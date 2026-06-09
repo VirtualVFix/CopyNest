@@ -12,10 +12,14 @@ struct HistoryRowView: View {
     let isSelected: Bool
     let isMasked: Bool
     var density: RowDensity = .comfortable
+    /// 1-9 for the first nine rows (ui-02 quick numbers); nil otherwise. Reserves its
+    /// slot even when nil so the type icons stay aligned down the list.
+    var quickNumber: Int? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             selectionIndicator
+            quickNumberBadge
             typeIcon
             VStack(alignment: .leading, spacing: 4) {
                 content
@@ -33,6 +37,20 @@ struct HistoryRowView: View {
         Rectangle()
             .fill(isSelected ? Color.accentColor : .clear)
             .frame(width: 3)
+    }
+
+    private var quickNumberBadge: some View {
+        Group {
+            if let quickNumber {
+                Text("\(quickNumber)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 15, height: 15)
+                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+            } else {
+                Color.clear.frame(width: 15, height: 15)
+            }
+        }
     }
 
     private var typeIcon: some View {

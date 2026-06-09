@@ -72,6 +72,13 @@ public final class HistoryPanelViewModel: ObservableObject {
         onPaste(rowID, asPlainText)
     }
 
+    /// Paste the row at a zero-based position in the visible list (the quick-number
+    /// keys). Out-of-range indices are ignored, so ⌘5 with four rows does nothing.
+    public func pasteRow(at index: Int, asPlainText: Bool) {
+        guard rows.indices.contains(index) else { return }
+        onPaste(rows[index].id, asPlainText)
+    }
+
     public func onAppear() {
         Task { await reload() }
     }
