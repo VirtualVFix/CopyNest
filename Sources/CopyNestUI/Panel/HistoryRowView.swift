@@ -67,7 +67,9 @@ struct HistoryRowView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if isMasked || row.redacted {
+        // A credential carries an empty preview (feature-01 never decrypts it), so mask
+        // it like a redacted row instead of letting it render as "(empty)".
+        if isMasked || row.redacted || row.primaryType == .credential {
             Text(String(repeating: "▓", count: min(28, max(8, row.preview.count))))
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(.secondary)
