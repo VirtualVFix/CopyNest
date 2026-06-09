@@ -286,6 +286,15 @@ Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
   managers and CopyNest's own poller don't re-capture the plaintext, and should set
   `org.nspasteboard.source`. Touch-ID-gated credential paste is deferred to feature-05
   (which owns Touch ID).
+- **Credential rows render "(empty)" instead of masked.** Found in the live UI pass
+  (the one Secrets clip shows a red lock icon + "(empty)"). feature-01 correctly keeps
+  the preview empty (no leak), but `HistoryRowView.content` only draws the `▓▓▓` mask
+  when `row.redacted` is true; a `.credential` row has `redacted == false`, so it falls
+  to the `preview.isEmpty ? "(empty)"` branch. "(empty)" misreads as "no content" for
+  what is really a hidden secret. Fix: draw the masked treatment for credential-type
+  rows too (gate on `primaryType == .credential || redacted || isMasked`). Small change
+  in `HistoryRowView`; pairs naturally with feature-05 (credential reveal). NOT a leak,
+  a display-correctness bug.
 - **Menu-bar header count is stale.** The status menu shows "CopyNest · 0 items" even
   with 16 in the DB. `MenuBarController.updateState(itemCount:)` is only called from
   `togglePause` (with 0); nothing feeds it the real history count on launch or after a

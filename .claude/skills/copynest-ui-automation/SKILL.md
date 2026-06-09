@@ -169,9 +169,29 @@ have pixel coordinates but no accessibility path).
 If you install a tool, tell the user and note it; don't silently add a brew
 dependency to their machine without saying so.
 
+## Always quit the app when you finish
+
+This is not optional. CopyNest is a clipboard manager: a debug build left running
+keeps polling the user's real pasteboard, holds the menu-bar status item, and (if
+you enabled the capture opt-in) leaves a window that's no longer screen-capture
+protected. Whenever you launched or relaunched it during a task, quit every
+instance before you report back, including after a failure or an early exit:
+
+```bash
+osascript -e 'tell application "CopyNest" to quit' 2>/dev/null
+pkill -x CopyNest 2>/dev/null   # fallback if it won't quit cleanly
+pgrep -x CopyNest && echo "still running" || echo "CopyNest stopped"
+```
+
+If you set the capture flag via `defaults` (not just a launch arg), also clear it:
+`defaults delete ai.copynest.CopyNest CopyNestDebugAllowScreenCapture`. A launch
+argument (`open ... --args`) is process-scoped, so quitting is enough. Confirm the
+process is gone, then write your report.
+
 ## Reporting back
 
 When verifying a change: state what you launched, the exact actions, and what
-the screenshots showed — good and bad. If a step was permission-blocked or the
+the screenshots showed, good and bad. If a step was permission-blocked or the
 status item couldn't be reached, say so plainly. Don't claim the UI works from a
-build succeeding; claim it from a screenshot you read.
+build succeeding; claim it from a screenshot you read. Confirm you quit the app
+(see above) as the last line of your report.
