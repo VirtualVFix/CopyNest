@@ -23,6 +23,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var pollingBoostSeconds: TimeInterval
     public var screenshotAutoCaptureEnabled: Bool
     public var watchedFolders: [WatchedFolder]
+    public var launchAtLogin: Bool
 
     public static let defaultDeniedBundleIDs: Set<String> = [
         "com.agilebits.onepassword7",
@@ -53,6 +54,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.pollingBoostSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .pollingBoostSeconds) ?? fallback.pollingBoostSeconds
         self.screenshotAutoCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotAutoCaptureEnabled) ?? fallback.screenshotAutoCaptureEnabled
         self.watchedFolders = try c.decodeIfPresent([WatchedFolder].self, forKey: .watchedFolders) ?? fallback.watchedFolders
+        self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? fallback.launchAtLogin
     }
 
     public init(
@@ -72,7 +74,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         pollingBoostHz: Double,
         pollingBoostSeconds: TimeInterval,
         screenshotAutoCaptureEnabled: Bool,
-        watchedFolders: [WatchedFolder]
+        watchedFolders: [WatchedFolder],
+        launchAtLogin: Bool = false      // appended, defaulted -> keeps the positional init source-compatible
     ) {
         self.maxItems = maxItems
         self.maxImageBytes = maxImageBytes
@@ -91,6 +94,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.pollingBoostSeconds = pollingBoostSeconds
         self.screenshotAutoCaptureEnabled = screenshotAutoCaptureEnabled
         self.watchedFolders = watchedFolders
+        self.launchAtLogin = launchAtLogin
     }
 
     public static let `default` = AppSettings(
@@ -119,7 +123,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
         pollingBoostHz: 4.0,
         pollingBoostSeconds: 5.0,
         screenshotAutoCaptureEnabled: false,
-        watchedFolders: []
+        watchedFolders: [],
+        // Consent-first: never install a login item the user didn't ask for (CLAUDE.md §1/§6).
+        // It's a one-toggle opt-in in General settings instead.
+        launchAtLogin: false
     )
 }
 

@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var recordingDetector: ScreenRecordingDetector?
     private var screenshotWatcher: ScreenshotWatcher?
     private var paused: Bool = false
+    private let loginItems = LoginItemController(manager: SMAppServiceLoginItemManager())
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // LSUIElement equivalent.
@@ -41,10 +42,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func update(settings: AppSettings) {
+        let previousLaunchAtLogin = self.settings.launchAtLogin
         self.settings = settings
         Task { await poller?.updateSettings(settings) }
         Task { await coordinator?.updateSettings(settings) }
         Task { await screenshotWatcher?.updateSettings(settings) }
+        // Only touch the OS login item when the flag actually changed; this method
+        // fires on every settings write. reconcile is idempotent regardless.
+        if settings.launchAtLogin != previousLaunchAtLogin {
+            loginItems.reconcile(enabled: settings.launchAtLogin)
+        }
     }
 
     private func bootstrap() throws {
@@ -92,6 +99,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         Task { await screenshotWatcher.start() }
 
         configureMenuBar()
+
+        // Settings aren't persisted across launches yet, so the login-item
+        // registration is itself the durable record of the user's choice. Read OS
+        // state INTO settings rather than forcing the default-false flag onto the OS,
+        // which would otherwise unregister an item the user asked for on the first
+        // login-launch. Also reflects a removal the user made in System Settings.
+        // (Real settings persistence is a separate gap, tracked in docs/plan/PROGRESS.md.)
+        settings.launchAtLogin = loginItems.isEnabled
     }
 
     private func configureMenuBar() {

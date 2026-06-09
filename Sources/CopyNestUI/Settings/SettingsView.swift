@@ -7,6 +7,7 @@
 import SwiftUI
 import AppKit
 import CopyNestCore
+import KeyboardShortcuts
 
 public struct SettingsView: View {
     @Binding var settings: AppSettings
@@ -37,7 +38,9 @@ private struct GeneralTab: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Launch CopyNest at login", isOn: .constant(true))
+                Toggle("Launch CopyNest at login", isOn: $settings.launchAtLogin)
+            }
+            Section {
                 Toggle("Show menu-bar icon", isOn: .constant(true))
                 Toggle("Start panel in search-focused mode", isOn: .constant(true))
             } footer: {
@@ -206,7 +209,10 @@ private struct KeyboardTab: View {
     var body: some View {
         Form {
             Section("Global shortcuts") {
-                LabeledRow("Open history panel", value: "⌥⌘V")
+                HStack {
+                    Text("Open history panel").frame(width: 200, alignment: .leading)
+                    KeyboardShortcuts.Recorder(for: .showHistory)
+                }
                 LabeledRow("Lock now (panic)", value: "⌃⌥⌘L")
                 LabeledRow("Toggle plain-text mode", value: "⌥⌘T")
             }

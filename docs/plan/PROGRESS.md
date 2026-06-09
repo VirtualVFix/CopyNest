@@ -14,8 +14,8 @@ honoring every cross-track dependency.
 | # | Plan | Track | Depends on | Status |
 |---|---|---|---|---|
 | 1 | feature-01 Decrypted row preview | F | none | done |
-| 2 | feature-02 Global hotkey + LaunchAgent | F | none | next |
-| 3 | ui-01 View settings foundation | U | none | todo |
+| 2 | feature-02 Global hotkey + LaunchAgent | F | none | done |
+| 3 | ui-01 View settings foundation | U | none | next |
 | 4 | ui-02 Quick numbers | U | none | todo |
 | 5 | ui-04 Row density + type indicator | U | U1 | todo |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | todo |
@@ -82,3 +82,58 @@ all green. No source change beyond `HistoryQuery.swift`; no UI change needed
 
 **UI review:** deferred to ui-05 (preview pane), the first plan that puts this
 preview text on a new visual surface. No new UI here; data-layer behavior is unit-tested.
+
+### feature-02 Global hotkey + LaunchAgent — done (2026-06-09)
+
+**What changed.** The global ⌥⌘V hotkey was already wired (commit cda09d8); the
+remaining work was the login item. Added `Sources/CopyNestUI/LoginItem/`:
+`LoginItemManaging` (protocol seam over `SMAppService`), `SMAppServiceLoginItemManager`
+(concrete, `#if canImport(ServiceManagement)`), and `LoginItemController`
+(`reconcile(enabled:)` + `isEnabled`). New `AppSettings.launchAtLogin` (default
+**false**, consent-first). General-tab toggle bound to it; Keyboard tab now has a
+live `KeyboardShortcuts.Recorder(for: .showHistory)` so ⌥⌘V is rebindable (closes
+light-plan step 3). AppDelegate reconciles on settings change. Tests:
+`Tests/CopyNestUITests/LoginItemControllerTests.swift` (6) + 2 AppSettings
+back-compat cases. Suite 48 → 56, green.
+
+**Bug caught in review (High, fixed before commit).** The first implementation
+reconciled `settings.launchAtLogin` at launch in `bootstrap()`. Because settings
+don't persist (see gap below), `settings` is always `.default` (launchAtLogin =
+false) at launch, so the app would have **unregistered its own login item on the
+first login-launch** — defeating the whole feature. Fixed by hydrating the toggle
+FROM the OS state at launch (`settings.launchAtLogin = loginItems.isEnabled`)
+instead of forcing the default onto the OS. The login-item registration is itself
+the durable record of the user's choice; syncing the toggle to `SMAppService.status`
+at launch is the correct pattern regardless.
+
+**Key decisions later plans must respect.**
+- Adding an `AppSettings` field: append to the memberwise init WITH a default
+  value (source-compatible), add to `init(from:)` via `decodeIfPresent ?? fallback`,
+  add to `.default`. feature-02 and the back-compat tests lock this pattern in.
+- OS-backed state (login item, and later anything in System Settings) should be
+  read at launch, not overwritten by an in-memory default.
+
+**Verification.** Unit tests cover the controller logic and settings back-compat.
+**Manual acceptance still required** (can't be automated): in a SIGNED .app bundle
+(`make project` + Xcode), toggle "Launch at login" on, log out and back in, confirm
+CopyNest relaunches; and confirm ⌥⌘V opens the panel while another app is frontmost.
+Automated UI review deferred — UI automation can't perform a logout/login, and the
+hotkey criterion predates this plan.
+
+## Discovered cross-cutting gaps (need their own plans)
+
+Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
+
+- **Settings are not persisted across launches.** `AppDelegate.settings` is an
+  in-memory `@Published` defaulting to `AppSettings.default`; nothing loads/saves it
+  (no UserDefaults/file round-trip; only `ScreenCapturePolicy`'s debug flag uses
+  UserDefaults). So every user change (TTLs, denied apps, auto-paste, max items,
+  watched folders, launchAtLogin) silently resets on relaunch. feature-02 works
+  around it for the login item via OS-state hydration, but this needs a real
+  persistence layer (a small `SettingsStore` writing `AppSettings` JSON to
+  Application Support or UserDefaults, loaded in `bootstrap()`). Recommend a
+  dedicated plan before the View-settings UI work (ui-01) so those toggles actually
+  stick.
+- **Pre-existing Swift 6 warnings** in `AppDelegate.restoreAccessoryPolicyWhenSettingsCloses`
+  (`token` captured mutably in a `@Sendable` closure). Not from these plans; clean
+  up when feature-05 (lock/panic) next touches AppDelegate.

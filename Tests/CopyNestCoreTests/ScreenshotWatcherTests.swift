@@ -180,6 +180,45 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(decoded.watchedFolders.first?.displayName, "Screenshots")
     }
 
+    func testSettingsRoundTripsLaunchAtLogin() throws {
+        var settings = AppSettings.default
+        settings.launchAtLogin = true
+
+        let encoded = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
+
+        XCTAssertTrue(decoded.launchAtLogin)
+    }
+
+    func testAppSettingsDecodesPayloadWithoutLaunchAtLogin() throws {
+        // JSON written before the launchAtLogin field existed: the key is absent, so
+        // the decodeIfPresent ?? fallback path must fill in the default (false). This
+        // guards the forward-compat pattern every future settings field relies on.
+        let legacy: [String: Any] = [
+            "maxItems": 25,
+            "maxImageBytes": 10485760,
+            "maxInlineTextBytes": 4194304,
+            "autoPasteEnabled": true,
+            "requireTouchIDOnOpen": false,
+            "requireTouchIDForCredentials": true,
+            "maskWhileRecording": true,
+            "idleLockSeconds": 300,
+            "categoryTTLs": [Any](),
+            "deniedBundleIDs": [String](),
+            "syncEnabled": false,
+            "syncedCategories": [String](),
+            "pollingIdleHz": 1.0,
+            "pollingBoostHz": 4.0,
+            "pollingBoostSeconds": 5.0,
+            "screenshotAutoCaptureEnabled": false,
+            "watchedFolders": [Any]()
+        ]
+        let data = try JSONSerialization.data(withJSONObject: legacy)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+        XCTAssertEqual(decoded.launchAtLogin, AppSettings.default.launchAtLogin)
+        XCTAssertFalse(decoded.launchAtLogin)
+    }
+
     func testCategoryTTLsRoundTripThroughJSON() throws {
         // PrimaryType is a String-backed enum, which does NOT qualify for
         // JSONEncoder's string-key fast path, so [PrimaryType: TTLOption] encodes
