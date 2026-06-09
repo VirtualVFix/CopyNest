@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var historyQuery: HistoryQuery?
     private var panel: PanelWindow?
     private var panelVM: HistoryPanelViewModel?
+    /// Resizes the window when the panel's display mode flips (strip ↔ full). The app
+    /// owns the window, so the app maps a mode to an `NSSize`; the VM/View stay window-free.
+    private var displayModeObserver: AnyCancellable?
     private var pasteCoordinator: PasteCoordinator?
     private var recordingDetector: ScreenRecordingDetector?
     private var screenshotWatcher: ScreenshotWatcher?
@@ -127,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.menuBar = MenuBarController { [weak self] action in
             guard let self else { return }
             switch action {
-            case .openHistory: self.openPanel()
+            case .openHistory: self.showOrToggleStrip()
             case .lockNow: self.lockNow()
             case .togglePause: self.togglePause()
             case .openSettings: self.openSettings()
@@ -136,12 +139,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             }
         }
 
-        // Global ⌥⌘V opens the same panel as the menu (previously unwired).
-        GlobalHotkey.registerShowHistory { [weak self] in self?.openPanel() }
+        // Global ⌥⌘V and the menu both run the same toggle (previously the hotkey was
+        // unwired and the menu called openPanel directly).
+        GlobalHotkey.registerShowHistory { [weak self] in self?.showOrToggleStrip() }
+    }
+
+    /// The ⌥⌘V / menu matrix. Closed → open at the settings-default mode. Visible strip
+    /// → expand to full (the $displayMode sub resizes the window). Visible full → re-show
+    /// (raise/focus), never close: ⌥⌘V is "show me my clipboard", and close has the X,
+    /// click-away, the menu, and now ⎋.
+    private func showOrToggleStrip() {
+        if panel?.isVisible == true, let vm = panelVM {
+            if vm.displayMode == .strip {
+                vm.expandToFull()
+            } else {
+                panel?.show()
+            }
+            return
+        }
+        openPanel()
+    }
+
+    private func sizeWindow(for mode: PanelDisplayMode) {
+        // NSSize is a typealias for CGSize on macOS, so the mode constants pass straight through.
+        let size = mode == .strip ? QuickStripView.stripSize : QuickStripView.fullSize
+        panel?.setContentSize(size, anchoredTopLeft: true)
+    }
+
+    private func sizeWindowToMode() {
+        sizeWindow(for: panelVM?.displayMode ?? .full)
     }
 
     private func openPanel() {
         if let panel {
+            // Re-derive the mode from settings on every open-from-hidden, then size the
+            // window to it BEFORE show so a quick-strip user sees the strip each fresh open
+            // (the panel is built once and retained, so this re-show branch must re-pick).
+            panelVM?.requestOpen()
+            sizeWindowToMode()
             panel.show()
             panelVM?.onAppear()
             return
@@ -157,10 +192,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             onDelete: { [weak self] id in self?.delete(rowID: id) }
         )
         vm.showsAccessibilityHint = !AccessibilityPermission.isGranted
+        // Pick the mode from settings before the first show so the panel appears at the
+        // right size with no resize flash.
+        vm.requestOpen()
         self.panelVM = vm
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))
         self.panel = window
+        // Resize the window whenever the mode FLIPS (strip → full on the second ⌥⌘V, or a
+        // live quick-strip toggle). dropFirst() skips the subscription-time value: the
+        // initial size is set synchronously by sizeWindowToMode() before show(), so we
+        // don't want a deferred async resize racing the show from the status-menu tracking
+        // run loop. removeDuplicates() skips a no-op resize; .receive(on:) keeps the window
+        // mutation on the main actor.
+        displayModeObserver = vm.$displayMode
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] mode in self?.sizeWindow(for: mode) }
         pasteCoordinator?.rememberActiveApp()
+        sizeWindowToMode()
         window.show()
     }
 

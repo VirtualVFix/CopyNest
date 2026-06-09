@@ -37,6 +37,20 @@ struct RowDensityMetrics: Equatable {
     }
 }
 
+/// The 1-9 quick-number badge (ui-02). Shared by the list row and the strip cell so the
+/// two can't drift in look. 15×15 to match the row's reserved slot; callers handle the
+/// empty/reserve case (the list row keeps a clear slot for rows past nine).
+struct QuickNumberBadge: View {
+    let number: Int
+    var body: some View {
+        Text("\(number)")
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .frame(width: 15, height: 15)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+    }
+}
+
 extension PrimaryType {
     /// The one per-type color. The icon chip and the color bar BOTH read this, so the
     /// bar can never drift from the chip (ui-04 done-criterion).

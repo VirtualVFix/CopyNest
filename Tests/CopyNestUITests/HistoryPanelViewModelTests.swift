@@ -142,11 +142,15 @@ final class HistoryPanelViewModelTests: XCTestCase {
         XCTAssertFalse(fired)
     }
 
-    private func makeRow() -> HistoryRow {
+    private func makeRow(
+        primaryType: PrimaryType = .text,
+        redacted: Bool = false,
+        preview: String = "x"
+    ) -> HistoryRow {
         HistoryRow(
-            id: UUID(), primaryType: .text, sourceBundleID: nil, sourceAppName: nil,
-            capturedAt: Date(), expiresAt: nil, pinned: false, redacted: false,
-            byteSize: 0, preview: "x", labels: []
+            id: UUID(), primaryType: primaryType, sourceBundleID: nil, sourceAppName: nil,
+            capturedAt: Date(), expiresAt: nil, pinned: false, redacted: redacted,
+            byteSize: 0, preview: preview, labels: []
         )
     }
 
@@ -303,6 +307,182 @@ final class HistoryPanelViewModelTests: XCTestCase {
 
         let missing = try await query.isPinned(UUID())
         XCTAssertNil(missing)
+    }
+
+    // MARK: - ui-06: quick-strip mode (display mode + transitions)
+
+    // 1. A fresh VM (every test, and a non-quick-strip user) renders the full list.
+    func testDefaultDisplayModeIsFull() throws {
+        let vm = try makeViewModel()
+        XCTAssertEqual(vm.displayMode, .full)
+    }
+
+    // 2. The open-mode decision reads the flag: strip iff quick-strip is on, else full.
+    func testOpenModeIsStripWhenQuickStripOn() throws {
+        var on = AppSettings.default
+        on.quickStripMode = true
+        XCTAssertEqual(try makeViewModel(settings: on).openModeForCurrentSettings(), .strip)
+
+        var off = AppSettings.default
+        off.quickStripMode = false
+        XCTAssertEqual(try makeViewModel(settings: off).openModeForCurrentSettings(), .full)
+    }
+
+    // 3. requestOpen (open-from-closed) picks the mode from settings.
+    func testRequestOpenSetsModeFromSettings() throws {
+        var on = AppSettings.default
+        on.quickStripMode = true
+        let stripVM = try makeViewModel(settings: on)
+        stripVM.requestOpen()
+        XCTAssertEqual(stripVM.displayMode, .strip)
+
+        var off = AppSettings.default
+        off.quickStripMode = false
+        let fullVM = try makeViewModel(settings: off)
+        fullVM.requestOpen()
+        XCTAssertEqual(fullVM.displayMode, .full)
+    }
+
+    // 4. Strip -> full expansion, and a second call stays full (idempotent, no thrash).
+    func testExpandToFullSetsFull() throws {
+        let vm = try makeViewModel()
+        vm.displayMode = .strip
+
+        vm.expandToFull()
+        XCTAssertEqual(vm.displayMode, .full)
+
+        vm.expandToFull()
+        XCTAssertEqual(vm.displayMode, .full)
+    }
+
+    // 5. A fresh open always re-derives from settings: even after expanding to full this
+    // session, requestOpen starts the next open as a strip (doesn't remember "we were full").
+    func testRequestOpenReDerivesAfterExpand() throws {
+        var on = AppSettings.default
+        on.quickStripMode = true
+        let vm = try makeViewModel(settings: on)
+
+        vm.requestOpen()
+        XCTAssertEqual(vm.displayMode, .strip)
+
+        vm.expandToFull()
+        XCTAssertEqual(vm.displayMode, .full)
+
+        vm.requestOpen()
+        XCTAssertEqual(vm.displayMode, .strip)
+    }
+
+    // Post-review fix: flipping the quick-strip toggle live-snaps the OPEN panel's mode
+    // (the bug was that the toggle only took effect on the next open). Setting `settings`
+    // is the path both the popover (setSettings) and the Settings window (direct push) use.
+    func testQuickStripToggleSnapsDisplayModeLive() throws {
+        let vm = try makeViewModel()           // default: quick-strip off, displayMode .full
+        XCTAssertEqual(vm.displayMode, .full)
+
+        var on = AppSettings.default
+        on.quickStripMode = true
+        vm.settings = on
+        XCTAssertEqual(vm.displayMode, .strip)
+
+        var off = on
+        off.quickStripMode = false
+        vm.settings = off
+        XCTAssertEqual(vm.displayMode, .full)
+    }
+
+    // An unrelated settings edit (quick-strip unchanged) must NOT undo an expand-to-full
+    // the user did this session, so the live-snap only fires on a real quick-strip flip.
+    func testUnrelatedSettingsChangeDoesNotResetExpandedMode() throws {
+        var on = AppSettings.default
+        on.quickStripMode = true
+        let vm = try makeViewModel(settings: on)
+        vm.requestOpen()
+        vm.expandToFull()
+        XCTAssertEqual(vm.displayMode, .full)
+
+        var changed = on
+        changed.rowDensity = .compact          // unrelated; quick-strip still on
+        vm.settings = changed
+        XCTAssertEqual(vm.displayMode, .full)  // stays full, not snapped back to strip
+    }
+
+    // 6. The strip shows the first <= 9 rows, in order (one per 1-9 quick-number key).
+    func testStripRowsCapsAtNine() throws {
+        let vm = try makeViewModel()
+        let rows = (0..<12).map { _ in makeRow() }
+        vm.rows = rows
+
+        XCTAssertEqual(vm.stripRows.count, 9)
+        XCTAssertEqual(vm.stripRows.map(\.id), rows.prefix(9).map(\.id))
+    }
+
+    // 7. Fewer than nine rows -> all of them, no padding.
+    func testStripRowsReturnsAllWhenFewerThanNine() throws {
+        let vm = try makeViewModel()
+        let rows = (0..<4).map { _ in makeRow() }
+        vm.rows = rows
+
+        XCTAssertEqual(vm.stripRows.count, 4)
+        XCTAssertEqual(vm.stripRows.map(\.id), rows.map(\.id))
+    }
+
+    // 8. A strip cell's tap/quick-number reuses the same secure pasteRow(at:) -> onPaste
+    // path the list uses; the strip introduces no new paste path.
+    func testStripQuickNumberPasteRoutesThroughOnPaste() throws {
+        var captured: (UUID, Bool)?
+        let vm = try makeViewModel(onPaste: { captured = ($0, $1) })
+        let rows = (0..<5).map { _ in makeRow() }
+        vm.rows = rows
+
+        vm.pasteRow(at: 2, asPlainText: false)
+
+        XCTAssertEqual(captured?.0, rows[2].id)
+        XCTAssertEqual(captured?.1, false)
+    }
+
+    // MARK: - ui-06: the shared mask gate (security-critical; the strip must mask secrets)
+
+    // 9. A credential row masks (renders blocks), never its preview text.
+    func testMaskedDisplayMasksCredential() {
+        let row = makeRow(primaryType: .credential, preview: "sk-secret-token-value")
+        if case .masked = maskedDisplay(for: row, isMasked: false) { return }
+        XCTFail("a credential row must mask, got \(maskedDisplay(for: row, isMasked: false))")
+    }
+
+    // 10. A redacted row masks regardless of type.
+    func testMaskedDisplayMasksRedacted() {
+        let row = makeRow(primaryType: .text, redacted: true, preview: "was a secret")
+        if case .masked = maskedDisplay(for: row, isMasked: false) { return }
+        XCTFail("a redacted row must mask, got \(maskedDisplay(for: row, isMasked: false))")
+    }
+
+    // 11. Recording-mask mode masks any normal row (the on-air privacy guard).
+    func testMaskedDisplayMasksWhenRecording() {
+        let row = makeRow(primaryType: .text, redacted: false, preview: "ordinary text")
+        if case .masked = maskedDisplay(for: row, isMasked: true) { return }
+        XCTFail("recording mode must mask, got \(maskedDisplay(for: row, isMasked: true))")
+    }
+
+    // 12. A plain, non-redacted text row with isMasked off shows its preview (no over-masking).
+    func testMaskedDisplayShowsPlainPreviewOtherwise() {
+        let row = makeRow(primaryType: .text, redacted: false, preview: "hello world")
+        XCTAssertEqual(maskedDisplay(for: row, isMasked: false), .text("hello world"))
+    }
+
+    // 13. An empty preview renders the "(empty)" marker, not blank.
+    func testMaskedDisplayEmptyPreviewShowsEmptyMarker() {
+        let row = makeRow(primaryType: .text, redacted: false, preview: "")
+        XCTAssertEqual(maskedDisplay(for: row, isMasked: false), .text("(empty)"))
+    }
+
+    // 14. The masked block count is clamped to [8, 28], so it never reveals the true
+    // length of the underlying secret beyond the clamp (same guard the shipped row uses).
+    func testMaskedDisplayCountClamped() {
+        let long = makeRow(primaryType: .credential, preview: String(repeating: "a", count: 100))
+        XCTAssertEqual(maskedDisplay(for: long, isMasked: false), .masked(count: 28))
+
+        let short = makeRow(primaryType: .credential, preview: "ab")
+        XCTAssertEqual(maskedDisplay(for: short, isMasked: false), .masked(count: 8))
     }
 }
 #endif

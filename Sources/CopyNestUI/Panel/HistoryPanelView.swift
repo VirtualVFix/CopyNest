@@ -18,6 +18,23 @@ public struct HistoryPanelView: View {
     }
 
     public var body: some View {
+        // One hosting view, two layouts over the same VM. The key monitor and
+        // onAppear/onDisappear live on the outer Group so they install once for the
+        // panel's lifetime and survive a strip↔full mode flip (a re-run on every flip
+        // would tear down and re-add the monitor).
+        Group {
+            switch viewModel.displayMode {
+            case .strip:
+                QuickStripView(viewModel: viewModel)
+            case .full:
+                fullBody
+            }
+        }
+        .onAppear { viewModel.onAppear(); installKeyMonitor() }
+        .onDisappear { removeKeyMonitor() }
+    }
+
+    private var fullBody: some View {
         VStack(spacing: 0) {
             searchHeader
             Divider()
@@ -32,8 +49,6 @@ public struct HistoryPanelView: View {
         }
         .frame(width: 520, height: 560)
         .background(.regularMaterial)
-        .onAppear { viewModel.onAppear(); installKeyMonitor() }
-        .onDisappear { removeKeyMonitor() }
     }
 
     /// Local key monitor for the panel's own key events. ↩ pastes the selected row,
@@ -48,6 +63,11 @@ public struct HistoryPanelView: View {
             // non-Sendable NSEvent itself never crosses the MainActor boundary.
             let flags = event.modifierFlags
             let isOption = flags.contains(.option)
+
+            if event.keyCode == 53 { // Escape -> close the panel (advertised in Settings)
+                MainActor.assumeIsolated { viewModel.close() }
+                return nil
+            }
 
             if event.keyCode == 36 { // Return -> paste selected; ⌥↩ -> plain text
                 MainActor.assumeIsolated { viewModel.pasteSelected(asPlainText: isOption) }

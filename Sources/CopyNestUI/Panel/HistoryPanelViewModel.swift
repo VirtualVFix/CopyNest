@@ -17,9 +17,24 @@ public final class HistoryPanelViewModel: ObservableObject {
     @Published public var isMaskedForRecording: Bool = false
     @Published public var showsAccessibilityHint: Bool = false
     @Published public var cloudStatusText: String = "Synced"
+    /// Which layout the panel renders: the wide-short quick strip or the full list.
+    /// Default `.full` so a VM built without quick-strip (every test, and a
+    /// non-quick-strip user) behaves exactly as today. Set from settings on every open
+    /// (`requestOpen`) and live-snapped when the quick-strip toggle flips (see `settings`).
+    @Published public var displayMode: PanelDisplayMode = .full
     /// View settings the panel renders from. The Settings View tab and the panel's
     /// own view-options popover both edit this; changes re-render the panel live.
-    @Published public var settings: AppSettings
+    @Published public var settings: AppSettings {
+        didSet {
+            // Live-apply the quick-strip toggle: flipping it (popover or Settings) snaps
+            // the OPEN panel to/from the strip in place; the app's $displayMode sub then
+            // resizes the window. Only on a real change, so an expand-to-full this session
+            // isn't undone by an unrelated settings edit (which leaves quickStripMode alone).
+            if settings.quickStripMode != oldValue.quickStripMode {
+                displayMode = settings.quickStripMode ? .strip : .full
+            }
+        }
+    }
 
     private let query: HistoryQuery
     private let onClose: () -> Void
@@ -92,6 +107,29 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// secure onPaste path as ↩ / quick numbers; the app decrypts, places, and hides.
     public func pasteRow(id: UUID, asPlainText: Bool) {
         onPaste(id, asPlainText)
+    }
+
+    /// The mode a fresh open (from closed) should start in: strip iff quick-strip is on.
+    public func openModeForCurrentSettings() -> PanelDisplayMode {
+        settings.quickStripMode ? .strip : .full
+    }
+
+    /// Open-from-closed: pick the mode from settings. The app calls this before show, so
+    /// the panel re-derives its mode on every open rather than remembering a prior expand.
+    public func requestOpen() {
+        displayMode = openModeForCurrentSettings()
+    }
+
+    /// Strip → full expansion (the second ⌥⌘V while the strip is showing). Idempotent: a
+    /// call on an already-full panel stays `.full`.
+    public func expandToFull() {
+        displayMode = .full
+    }
+
+    /// The first ≤ 9 rows, one per quick-number key, shown as the strip's cells. Pure
+    /// slice of `rows`; the strip decides nothing from `row.preview`, only the index.
+    public var stripRows: [HistoryRow] {
+        Array(rows.prefix(QuickStripView.cellCount))
     }
 
     /// Toggle a row's pinned state. We pass only the id; the app reads the row's
@@ -173,6 +211,31 @@ public final class HistoryPanelViewModel: ObservableObject {
 /// preview-off corner; `select` is today's default. See `tapAction()`.
 public enum RowTapAction: Equatable {
     case select, paste
+}
+
+/// Which layout the panel renders. A view swap over the same VM, not a data path:
+/// both modes read the same `rows`, the same masked `preview`, the same paste path.
+public enum PanelDisplayMode: String, Equatable, Sendable {
+    case strip, full
+}
+
+/// The on-screen text for a row's preview after the one mask gate runs. `.masked`
+/// carries the block count so a caller can render `▓`; `.text` is the (already
+/// length-capped) preview or "(empty)". Lets `maskedDisplay` be unit-tested.
+public enum RowDisplayText: Equatable {
+    case masked(count: Int)
+    case text(String)
+}
+
+/// The single mask gate shared by the list row and the strip cell, so neither can
+/// leak a masked secret with its own divergent `if`. A credential (whose preview is
+/// empty because feature-01 never decrypts it), a redacted row, or recording-masked
+/// mode yields `.masked`; otherwise the preview text. Pure → unit-testable.
+public func maskedDisplay(for row: HistoryRow, isMasked: Bool) -> RowDisplayText {
+    if isMasked || row.redacted || row.primaryType == .credential {
+        return .masked(count: min(28, max(8, row.preview.count)))
+    }
+    return .text(row.preview.isEmpty ? "(empty)" : row.preview)
 }
 
 public enum CategoryFilter: String, CaseIterable, Identifiable {

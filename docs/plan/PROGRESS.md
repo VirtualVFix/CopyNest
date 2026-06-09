@@ -22,8 +22,8 @@ honoring every cross-track dependency.
 | 4.5 | infra-03 Build tooling / Makefile entry point (user-requested) | I | none | done |
 | 5 | ui-04 Row density + type indicator | U | U1 | done |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | done |
-| 7 | ui-06 Quick-strip mode | U | U1 | next |
-| 8 | ui-05 Preview pane + Space peek | U | U1, F1 | todo |
+| 7 | ui-06 Quick-strip mode | U | U1 | done* |
+| 8 | ui-05 Preview pane + Space peek | U | U1, F1 | next |
 | 9 | feature-03 FTS5 search | F | F1 | todo |
 | 10 | feature-09 OCR image text | F | F3 | todo |
 | 11 | feature-04 Masked-while-recording | F | none | todo |
@@ -401,6 +401,85 @@ Pre-seed `ai.copynest.settings.v1` and the `CopyNestDebugAllowScreenCapture` fla
 `ai.copynest.CopyNest` when driving the bundle. Building the bundle (`make project` +
 `xcodebuild ... CODE_SIGNING_ALLOWED=NO`) and running the real menu-bar agent is a stronger test
 than `swift run` (the global ⌥⌘V still needs the fully signed/installed app to confirm).
+
+### ui-06 Quick-strip mode — done* (2026-06-09)
+
+`done*` = code done, built, unit-tested (113), simplified, security-reviewed (SHIP);
+**live UI screenshot verification deferred at user request** (see caveat below).
+
+**What changed.** A second, compact panel LAYOUT: a wide-short horizontal strip of the
+9 most-recent clips, shown when `settings.quickStripMode` is on. ⌥⌘V (or the menu, both
+now route through `AppDelegate.showOrToggleStrip()`) opens the strip; ⌥⌘V again expands it
+to the full 520×560 panel (the window resizes); ⎋ closes it; ⌘1-9 / bare 1-9 / click paste
+a cell. New `Sources/CopyNestUI/Panel/QuickStripView.swift` (`QuickStripView` + `StripCell`)
+over the SAME `HistoryPanelViewModel`. The VM gained `@Published displayMode: PanelDisplayMode`
+(`.strip`/`.full`, default `.full`), `openModeForCurrentSettings()`/`requestOpen()`/`expandToFull()`,
+`stripRows` (first ≤9), and — security-critical — a FREE `maskedDisplay(for:isMasked:) ->
+RowDisplayText` gate that BOTH the list row and the strip cell now call (the old inline
+`HistoryRowView.content` `if` was refactored onto it, behavior-preserving). `PanelWindow`
+gained `setContentSize(_:anchoredTopLeft:)` + `clampOntoActiveScreen()`; `AppDelegate`
+observes `vm.$displayMode` and resizes. `installKeyMonitor` moved to the outer container so
+it (and the new ⎋→close) fire in both modes. Quick-number badge de-duped into
+`RowAppearance.QuickNumberBadge`. Settings: Quick-strip toggle un-disabled. Tests: 14 new
+cases. Suite 99 → 113, green. Detail in `ui-06-quick-strip-mode-detailed.md`.
+
+**Orchestrator decisions (locked in).**
+- **full + ⌥⌘V = re-show** (raise/focus, never close); **⎋ wired to close** (new, both modes —
+  fixes the advertised-but-unwired ⎋ affordance and suits the strip's glance-and-dismiss).
+- **Quick-strip takes effect on NEXT open**, not by snapping a live panel (`displayMode`
+  re-derives only on open via `requestOpen()`, called in BOTH the build and re-show branches
+  of `openPanel`, so a session that expanded to full re-opens as a strip; `resetForClose()`
+  omitted as redundant).
+- **N = 9 cells** (one per quick-number key). **Strip = 1040×96** (widened from the plan's 560
+  so 9 cells render side by side; see legibility caveat). **Strip cells always use the chip**
+  form (a full-height bar has no meaning in a card). **Window resize = AppDelegate observes
+  `$displayMode` + `setContentSize`, top-left anchored, screen-clamped.**
+
+**Key decisions later plans must respect.**
+- **`maskedDisplay(for:isMasked:)` is now THE shared mask gate** (free function in
+  `HistoryPanelViewModel.swift`, returns `.masked(count:)`/`.text`). ui-05's preview pane MUST
+  route its preview text through this same helper, never render `row.preview` directly. The gate
+  condition is unchanged (`isMasked || row.redacted || primaryType == .credential`).
+- **`displayMode` + the `$displayMode` resize sink + `PanelWindow.setContentSize`** are the
+  window-mode mechanism. ui-05 (master-detail preview pane) is another layout/size of the SAME
+  window — reuse this resize seam rather than inventing a second one; if it adds a third mode,
+  extend `PanelDisplayMode`.
+- The strip reuses `pasteRow(at:)` (secure, ConcealedType-stamped), `QuickNumberBadge`, and
+  `PrimaryType.indicatorColor`/`iconName`. The key monitor lives on the outer `Group` now.
+
+**Review:** `copynest-review-changes` → SHIP. Verified by reading: (a) the strip masks
+credentials (renders `▓` via the shared gate; a credential's `preview` is empty at the source
+anyway), (b) the `content` refactor is byte-for-byte behavior-preserving (mask gate unchanged),
+(c) screen-capture protection holds (same `PanelWindow`, `sharingType` untouched, no second
+window), (d) no new read/decrypt/entitlement surface. `[weak self]` resize sink, no
+double-subscription, Swift 6 clean. 113 tests green. The `maskedDisplay` gate is now a UNIT
+TEST (credential/redacted/recording all mask; block count clamped [8,28]) — stronger than
+ui-04's live-only check.
+
+**Live verification by the user + post-review fixes (2026-06-09).** The user ran the app
+themselves (preferring that over the automation pass) and reported three issues, all fixed
+before commit:
+1. **Quick-strip toggle didn't change the open panel.** It was set to apply only on the next
+   open (the original "next-open" decision). FIXED: `HistoryPanelViewModel.settings` gains a
+   `didSet` that live-snaps `displayMode` to/from `.strip` when `quickStripMode` flips (from the
+   popover or Settings); the `$displayMode` sink then resizes the open window in place. This
+   REVERSES the "takes effect on next open" decision. Locked in by 2 tests
+   (`testQuickStripToggleSnapsDisplayModeLive`, `testUnrelatedSettingsChangeDoesNotResetExpandedMode`).
+2. **Strip cards cropped at the bottom.** The frame (96pt) and the `StripCell` (80pt) were both
+   shorter than their content (header + cell ≈ 134pt; cell content ≈ 93pt). FIXED: `StripCell`
+   80 → 98, `stripSize.height` 96 → 140. Width unchanged (1040).
+3. **Panel didn't show immediately from the menu (needed extra clicks / opening Settings).**
+   Most likely a knock-on of (2) — the cropped strip didn't read as "opened", so a second click
+   `expandToFull`'d it. HARDENED: `dropFirst()` on the `$displayMode` observer so the open is
+   sized once synchronously before `show()`, with no deferred async resize racing the show from
+   the status-menu tracking run loop. **Re-verification of (3) by the user is still pending** —
+   if it persists it's a deeper `hidesOnDeactivate`/menu-tracking show issue (the status item is
+   `statusItem.menu = menu`, so the action fires during menu tracking), addressable separately.
+
+Suite 113 → 115, green. The SECURITY masking is covered (unit tests + review); remaining open
+item is the user's re-test of the three fixes (esp. #3) and a call on the 1040pt strip width.
+Driving note: both the menu and ⌥⌘V call `showOrToggleStrip`; the strip→full expand likely needs
+the global ⌥⌘V (signed bundle + Accessibility), since opening the menu bar can hide the strip.
 
 ## Live UI verification (2026-06-09)
 

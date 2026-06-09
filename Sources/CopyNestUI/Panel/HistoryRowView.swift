@@ -127,11 +127,7 @@ struct HistoryRowView: View {
     private var quickNumberBadge: some View {
         Group {
             if let quickNumber {
-                Text("\(quickNumber)")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 15, height: 15)
-                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+                QuickNumberBadge(number: quickNumber)
             } else {
                 Color.clear.frame(width: 15, height: 15)
             }
@@ -175,14 +171,16 @@ struct HistoryRowView: View {
     }
 
     @ViewBuilder private var content: some View {
-        // A credential carries an empty preview (feature-01 never decrypts it), so mask
-        // it like a redacted row instead of letting it render as "(empty)".
-        if isMasked || row.redacted || row.primaryType == .credential {
-            Text(String(repeating: "▓", count: min(28, max(8, row.preview.count))))
+        // The mask gate is the shared `maskedDisplay` helper, so the strip cell can't
+        // diverge from the row. A credential carries an empty preview (feature-01 never
+        // decrypts it), so it masks like a redacted row instead of rendering "(empty)".
+        switch maskedDisplay(for: row, isMasked: isMasked) {
+        case .masked(let count):
+            Text(String(repeating: "▓", count: count))
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(.secondary)
-        } else {
-            Text(row.preview.isEmpty ? "(empty)" : row.preview)
+        case .text(let preview):
+            Text(preview)
                 .font(.system(size: metrics.previewFontSize))
                 .lineLimit(metrics.previewLineLimit)
                 .truncationMode(.tail)

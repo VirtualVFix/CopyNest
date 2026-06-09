@@ -63,5 +63,28 @@ public final class PanelWindow: NSPanel {
     public func hide() {
         orderOut(nil)
     }
+
+    /// Resize the panel in place to `size`, keeping the TOP-LEFT corner fixed so the
+    /// panel grows/shrinks downward (the strip and the full panel share a top edge, so
+    /// the rows the user is already looking at don't jump), then clamp onto the active
+    /// screen's `visibleFrame` so a grown panel never spills off-screen. Multi-monitor
+    /// safe: clamps against the screen the panel is currently on, the same active-screen
+    /// discipline `center()` / `show(near:)` already follow.
+    public func setContentSize(_ size: NSSize, anchoredTopLeft: Bool) {
+        let topLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        super.setContentSize(size)
+        if anchoredTopLeft {
+            setFrameTopLeftPoint(topLeft)
+        }
+        clampOntoActiveScreen()
+    }
+
+    private func clampOntoActiveScreen() {
+        guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
+        var f = frame
+        f.origin.x = min(max(f.minX, visible.minX), visible.maxX - f.width)
+        f.origin.y = min(max(f.minY, visible.minY), visible.maxY - f.height)
+        setFrame(f, display: true)
+    }
 }
 #endif

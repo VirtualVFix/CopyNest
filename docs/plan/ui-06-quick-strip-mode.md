@@ -1,6 +1,6 @@
 # UI 06 · Quick-strip mode
 
-**Track:** UI  **Order:** 6  **Status:** Planned  **Depends on:** U1 (view settings)
+**Track:** UI  **Order:** 6  **Status:** Done* (2026-06-09; live UI screenshot pass deferred)  **Depends on:** U1 (view settings)
 
 ## Goal
 

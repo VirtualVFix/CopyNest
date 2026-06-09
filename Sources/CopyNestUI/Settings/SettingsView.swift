@@ -41,12 +41,12 @@ public struct SettingsView: View {
 struct ViewSettingsControls: View {
     @Binding var settings: AppSettings
     var body: some View {
-        // Row density (ui-01), Type indicator (ui-04), and Inline row actions (ui-03)
-        // are live. The rest stay disabled until their features land: preview pane
-        // (ui-05), quick-strip (ui-06). Paste-on-select's logic ships in ui-03 but its
-        // toggle (and the preview-pane toggle) stay disabled until ui-05 makes
-        // preview-off reachable; flipping them today would do nothing visible, and we
-        // don't show a switch that silently does nothing.
+        // Row density (ui-01), Type indicator (ui-04), Inline row actions (ui-03), and
+        // Quick-strip mode (ui-06) are live. Flipping Quick-strip snaps the open panel
+        // to/from the strip in place (and resizes the window). Preview pane and
+        // paste-on-select stay disabled until ui-05 makes preview-off reachable; flipping
+        // them today would do nothing visible, and we don't show a switch that silently
+        // does nothing.
         Picker("Row density", selection: $settings.rowDensity) {
             Text("Compact").tag(RowDensity.compact)
             Text("Comfortable").tag(RowDensity.comfortable)
@@ -57,9 +57,9 @@ struct ViewSettingsControls: View {
             Text("Color bar").tag(TypeIndicator.bar)
         }
         Toggle("Inline row actions", isOn: $settings.inlineActions)
+        Toggle("Quick-strip mode", isOn: $settings.quickStripMode)
         Group {
             Toggle("Show preview pane", isOn: $settings.previewPaneEnabled)
-            Toggle("Quick-strip mode", isOn: $settings.quickStripMode)
             Toggle("Paste on select", isOn: $settings.pasteOnSelect)
         }
         .disabled(true)
