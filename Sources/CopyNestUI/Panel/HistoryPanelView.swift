@@ -158,9 +158,21 @@ public struct HistoryPanelView: View {
                         isMasked: viewModel.isMaskedForRecording,
                         density: viewModel.settings.rowDensity,
                         typeIndicator: viewModel.settings.typeIndicator,
-                        quickNumber: index < 9 ? index + 1 : nil
+                        quickNumber: index < 9 ? index + 1 : nil,
+                        inlineActions: viewModel.settings.inlineActions,
+                        onPasteRow: { viewModel.pasteRow(id: row.id, asPlainText: false) },
+                        onPinRow: { viewModel.togglePin(rowID: row.id) },
+                        onDeleteRow: { viewModel.delete(rowID: row.id) }
                     )
-                    .onTapGesture { viewModel.select(row.id) }
+                    .onTapGesture {
+                        // A click on the row BODY: select today; paste-and-close only in
+                        // the paste-on-select + preview-off corner (ui-05 makes it
+                        // reachable). The inline buttons consume their own hits, so this
+                        // never fires for a Paste/Pin/Delete press.
+                        viewModel.tapAction() == .paste
+                            ? viewModel.pasteRow(id: row.id, asPlainText: false)
+                            : viewModel.select(row.id)
+                    }
                     .background(viewModel.selectedID == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
                     Divider()
                 }

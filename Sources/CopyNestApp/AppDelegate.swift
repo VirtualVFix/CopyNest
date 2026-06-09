@@ -152,7 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             settings: settings,
             onClose: { [weak self] in self?.panel?.hide() },
             onSettingsChange: { [weak self] in self?.update(settings: $0) },
-            onPaste: { [weak self] id, asPlainText in self?.paste(rowID: id, asPlainText: asPlainText) }
+            onPaste: { [weak self] id, asPlainText in self?.paste(rowID: id, asPlainText: asPlainText) },
+            onPin: { [weak self] id in self?.pin(rowID: id) },
+            onDelete: { [weak self] id in self?.delete(rowID: id) }
         )
         vm.showsAccessibilityHint = !AccessibilityPermission.isGranted
         self.panelVM = vm
@@ -177,6 +179,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 autoPasteEnabled: autoPaste
             )
             self?.panel?.hide()
+        }
+    }
+
+    /// Toggle a row's pinned flag, then refresh the open panel so the inline pin glyph
+    /// and the pinned-DESC ordering update. Reads the row's current state from the
+    /// query (single writer of truth) so the VM never has to carry the toggle. Metadata
+    /// only, no decrypt. Does not hide the panel.
+    private func pin(rowID: UUID) {
+        guard let store, let query = historyQuery else { return }
+        Task { [weak self] in
+            let current = (try? await query.isPinned(rowID)) ?? false
+            try? await store.setPinned(!current, id: rowID)
+            await self?.refreshPanelIfNeeded()
+        }
+    }
+
+    /// Delete a row and its encrypted payload (FK ON DELETE CASCADE), then refresh the
+    /// open panel. Instant and irreversible (see the plan's delete decision). Does not
+    /// hide the panel; the reload repoints the selection to the first surviving row.
+    private func delete(rowID: UUID) {
+        guard let store else { return }
+        Task { [weak self] in
+            try? await store.delete(id: rowID)
+            await self?.refreshPanelIfNeeded()
         }
     }
 

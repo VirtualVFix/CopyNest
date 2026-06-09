@@ -41,11 +41,12 @@ public struct SettingsView: View {
 struct ViewSettingsControls: View {
     @Binding var settings: AppSettings
     var body: some View {
-        // Row density (ui-01 -> row layout) and Type indicator (ui-04 -> chip vs bar)
-        // are wired today. The rest are the source of truth for their features but stay
-        // disabled until those land: preview pane (ui-05), inline actions and
-        // paste-on-select (ui-03), quick-strip (ui-06). Don't show a switch the user
-        // can flip that silently does nothing.
+        // Row density (ui-01), Type indicator (ui-04), and Inline row actions (ui-03)
+        // are live. The rest stay disabled until their features land: preview pane
+        // (ui-05), quick-strip (ui-06). Paste-on-select's logic ships in ui-03 but its
+        // toggle (and the preview-pane toggle) stay disabled until ui-05 makes
+        // preview-off reachable; flipping them today would do nothing visible, and we
+        // don't show a switch that silently does nothing.
         Picker("Row density", selection: $settings.rowDensity) {
             Text("Compact").tag(RowDensity.compact)
             Text("Comfortable").tag(RowDensity.comfortable)
@@ -55,9 +56,9 @@ struct ViewSettingsControls: View {
             Text("Icon chip").tag(TypeIndicator.chip)
             Text("Color bar").tag(TypeIndicator.bar)
         }
+        Toggle("Inline row actions", isOn: $settings.inlineActions)
         Group {
             Toggle("Show preview pane", isOn: $settings.previewPaneEnabled)
-            Toggle("Inline row actions", isOn: $settings.inlineActions)
             Toggle("Quick-strip mode", isOn: $settings.quickStripMode)
             Toggle("Paste on select", isOn: $settings.pasteOnSelect)
         }

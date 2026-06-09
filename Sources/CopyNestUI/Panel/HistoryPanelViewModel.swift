@@ -29,6 +29,12 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// Asks the app to paste a row by id (the app owns decrypt + pasteboard + ⌘V).
     /// Args: row id, and whether to paste plain text only. No-op default for tests.
     private let onPaste: (UUID, Bool) -> Void
+    /// Asks the app to pin/unpin a row. The app reads the row's current `pinned` and
+    /// writes the negation (single writer), then refreshes the panel. No-op default.
+    private let onPin: (UUID) -> Void
+    /// Asks the app to delete a row. The app owns the store write + panel refresh.
+    /// No-op default for tests.
+    private let onDelete: (UUID) -> Void
     private var cancellables: Set<AnyCancellable> = []
     private var allRows: [HistoryRow] = []
 
@@ -37,13 +43,17 @@ public final class HistoryPanelViewModel: ObservableObject {
         settings: AppSettings = .default,
         onClose: @escaping () -> Void = {},
         onSettingsChange: @escaping (AppSettings) -> Void = { _ in },
-        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in }
+        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
+        onPin: @escaping (UUID) -> Void = { _ in },
+        onDelete: @escaping (UUID) -> Void = { _ in }
     ) {
         self.query = query
         self.settings = settings
         self.onClose = onClose
         self.onSettingsChange = onSettingsChange
         self.onPaste = onPaste
+        self.onPin = onPin
+        self.onDelete = onDelete
         Publishers.CombineLatest($searchText.debounce(for: .milliseconds(120), scheduler: RunLoop.main),
                                  $activeFilter)
             .sink { [weak self] _, _ in self?.refilter() }
@@ -76,6 +86,33 @@ public final class HistoryPanelViewModel: ObservableObject {
     public func pasteRow(at index: Int, asPlainText: Bool) {
         guard rows.indices.contains(index) else { return }
         onPaste(rows[index].id, asPlainText)
+    }
+
+    /// Paste a specific row by id (the inline Paste button). Routes through the same
+    /// secure onPaste path as ↩ / quick numbers; the app decrypts, places, and hides.
+    public func pasteRow(id: UUID, asPlainText: Bool) {
+        onPaste(id, asPlainText)
+    }
+
+    /// Toggle a row's pinned state. We pass only the id; the app reads the row's
+    /// current `pinned` (single writer) and writes the negation. Does NOT close the
+    /// panel, since the user often pins several in a row.
+    public func togglePin(rowID: UUID) {
+        onPin(rowID)
+    }
+
+    /// Delete a row. Instant and irreversible (no undo); the app does the store delete
+    /// then reloads, which repoints the selection. Does NOT close the panel.
+    public func delete(rowID: UUID) {
+        onDelete(rowID)
+    }
+
+    /// What a click on the row BODY should do, given the view settings. Pastes only
+    /// when paste-on-select is on AND the preview pane is off (a body click can't both
+    /// paste and drive a master-detail preview). Otherwise it selects (today's
+    /// behavior). Pure function of `settings`, so it unit-tests without a view.
+    public func tapAction() -> RowTapAction {
+        (settings.pasteOnSelect && !settings.previewPaneEnabled) ? .paste : .select
     }
 
     public func onAppear() {
@@ -130,6 +167,12 @@ public final class HistoryPanelViewModel: ObservableObject {
             selectedID = working.first?.id
         }
     }
+}
+
+/// What a body click on a row resolves to. `paste` only in the paste-on-select +
+/// preview-off corner; `select` is today's default. See `tapAction()`.
+public enum RowTapAction: Equatable {
+    case select, paste
 }
 
 public enum CategoryFilter: String, CaseIterable, Identifiable {

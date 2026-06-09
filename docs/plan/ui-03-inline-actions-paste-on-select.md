@@ -1,6 +1,6 @@
 # UI 03 · Inline actions + paste-on-select
 
-**Track:** UI  **Order:** 3  **Status:** Planned  **Depends on:** U1 (view settings)
+**Track:** UI  **Order:** 3  **Status:** Done (2026-06-09)  **Depends on:** U1 (view settings)
 
 ## Goal
 

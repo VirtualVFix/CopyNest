@@ -16,8 +16,23 @@ struct HistoryRowView: View {
     /// 1-9 for the first nine rows (ui-02 quick numbers); nil otherwise. Reserves its
     /// slot even when nil so the type icons stay aligned down the list.
     var quickNumber: Int? = nil
+    /// ui-03: when on, the selected/hovered row grows a Paste·Pin·Delete cluster.
+    var inlineActions: Bool = false
+    /// Inline-cluster callbacks. The row passes only its `id` semantics up; it never
+    /// reads `row.preview` to act, so a masked credential row stays masked.
+    var onPasteRow: () -> Void = {}
+    var onPinRow: () -> Void = {}
+    var onDeleteRow: () -> Void = {}
+
+    @State private var isHovered = false
 
     private var metrics: RowDensityMetrics { RowDensityMetrics.forDensity(density) }
+
+    /// Reveal the inline cluster on the active row only: selected covers the keyboard
+    /// path, hovered covers a mouse user gliding the list without clicking.
+    private var showsInlineActions: Bool {
+        inlineActions && (isSelected || isHovered)
+    }
 
     /// The leading type column reserves double width when pinned so the pin marker and
     /// the glyph/bar sit side by side without shoving the preview text. Shared by the
@@ -33,11 +48,56 @@ struct HistoryRowView: View {
             typeIndicatorView
             primaryColumn
             Spacer(minLength: 0)
+            if showsInlineActions {
+                inlineActionCluster
+            }
             trailingMeta
         }
         .padding(.horizontal, 12)
         .padding(.vertical, metrics.verticalPadding)
         .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+
+    /// Paste · Pin · Delete on the active row. Each control is a concrete `.plain`
+    /// Button with `.contentShape` on its label, so it consumes its own hit and never
+    /// falls through to the list's row-body `.onTapGesture`. The cluster reads no
+    /// content: it renders fixed symbols and acts on the row id via the closures.
+    /// Kept as a separate `@ViewBuilder` so `body` stays inside the type-checker budget.
+    @ViewBuilder private var inlineActionCluster: some View {
+        HStack(spacing: 8) {
+            inlineActionButton(
+                systemName: "arrow.right.doc.on.clipboard",
+                help: "Paste",
+                action: onPasteRow
+            )
+            inlineActionButton(
+                systemName: row.pinned ? "pin.slash" : "pin",
+                help: row.pinned ? "Unpin" : "Pin",
+                action: onPinRow
+            )
+            inlineActionButton(
+                systemName: "trash",
+                help: "Delete",
+                action: onDeleteRow
+            )
+        }
+    }
+
+    private func inlineActionButton(
+        systemName: String,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(help)
     }
 
     /// `compact` reads as one visual line: the preview keeps layout priority and

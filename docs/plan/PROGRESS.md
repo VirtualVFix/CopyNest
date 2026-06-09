@@ -21,8 +21,8 @@ honoring every cross-track dependency.
 | 4 | ui-02 Quick numbers | U | none | done |
 | 4.5 | infra-03 Build tooling / Makefile entry point (user-requested) | I | none | done |
 | 5 | ui-04 Row density + type indicator | U | U1 | done |
-| 6 | ui-03 Inline actions + paste-on-select | U | U1 | next |
-| 7 | ui-06 Quick-strip mode | U | U1 | todo |
+| 6 | ui-03 Inline actions + paste-on-select | U | U1 | done |
+| 7 | ui-06 Quick-strip mode | U | U1 | next |
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | todo |
 | 9 | feature-03 FTS5 search | F | F1 | todo |
 | 10 | feature-09 OCR image text | F | F3 | todo |
@@ -327,6 +327,80 @@ compact name's `layoutPriority(-1)` is effectively inert under the parent's
 - Verification left two harmless rows in the real history (a `link` URL, 30-day TTL; an
   expired `credential`, 60-second TTL) — they age out. `cliclick` was installed via
   Homebrew during the pass (not ultimately needed).
+
+### ui-03 Inline actions + paste-on-select — done (2026-06-09)
+
+**What changed.** The selected/hovered row grows a trailing **Paste · Pin · Delete**
+cluster (gated on `settings.inlineActions`, default on), and a body click pastes-and-
+closes in the paste-on-select corner. `HistoryPanelViewModel` gained `togglePin(rowID:)`,
+`delete(rowID:)`, `pasteRow(id:asPlainText:)`, a pure `tapAction() -> RowTapAction`
+decision, and two new callbacks `onPin`/`onDelete` (mirroring `onPaste`). `AppDelegate`
+supplies them and added `pin(rowID:)` (read `query.isPinned` → `store.setPinned(!current)`
+→ refresh) and `delete(rowID:)` (`store.delete` → refresh), neither hides the panel.
+New `HistoryQuery.isPinned(_:)` (one boolean column, no decrypt). `HistoryRowView` renders
+the cluster as `.plain` Buttons with `.contentShape` so a button press consumes its own
+hit; `HistoryPanelView` routes the body tap through `tapAction()`. Settings: **Inline row
+actions** toggle un-disabled. Tests: 9 new VM/integration cases in
+`HistoryPanelViewModelTests.swift`. Suite 90 → 99, green. Detail in
+`ui-03-inline-actions-paste-on-select-detailed.md`.
+
+**Orchestrator decisions (locked in).**
+- **Delete = instant, no confirm** (genre-standard; no undo). The trash icon only shows on
+  the active row and is a precise target, so accidental deletion is unlikely.
+- **`onPin` = id-only + `HistoryQuery.isPinned`** (read-then-negate; single writer; callback
+  symmetry with `onPaste`). Considered alternatives: a Bool from the VM's in-memory row, or
+  an atomic `ClipStore.togglePinned` SQL (`SET pinned = NOT pinned`) — the latter is cleaner
+  and drops `isPinned`, but is a Core change + test-contract change; deferred as not worth it
+  for a single-writer app. Revisit if multi-window lands.
+- **Selection after delete = `.first`** (existing `refilter` behavior). Same-index-next is
+  noted as deferred polish.
+- **Reveal on selected OR hovered**; **gesture precedence** via Button-consumes-hit.
+
+**The paste-on-select split (important for ui-05).** Paste-on-select ships as LOGIC ONLY:
+`tapAction()` returns `.paste` iff `pasteOnSelect && !previewPaneEnabled`, and the body-tap
+handler honors it. But the `pasteOnSelect` and `previewPaneEnabled` Settings toggles stay
+DISABLED, because `previewPaneEnabled` is locked-on (defaults true; the pane renders in ui-05)
+so `!previewPaneEnabled` is unreachable in a shipping build — enabling either toggle now would
+be a no-op switch (the codebase forbids that). **ui-05 owns flipping both toggles live** once
+preview-off is reachable. Only **Inline row actions** went live here.
+
+**Key decisions later plans must respect.**
+- **`pin`/`delete` follow the `paste` pattern:** VM exposes a thin method → an `on*` callback →
+  AppDelegate `Task { await store-op; refreshPanelIfNeeded() }`. The store is the single writer;
+  the VM never mutates the store directly. ui-07 (row context menu) reuses these same VM methods.
+- **Delete destroys the ciphertext today** via the `payloads` FK `onDelete: .cascade` (GRDB has
+  `foreign_keys=ON` by default; verified). v0.1 is inline-only, so no orphaned blob file.
+  **Forward note:** when `.blob` storage ships (feature-10 / large files), `delete` must also
+  unlink the on-disk blob — the FK cascade only removes the DB row.
+- **Pinning exempts a row from `enforceCapacity`/`purgeExpired`/`deleteAll(preservePinned:)`**,
+  so a pinned credential survives past its TTL. Existing behavior, now reachable from the row;
+  not a new leak.
+- Inline buttons act on `row.id` only, never `row.preview`; the mask gate is untouched; inline
+  Paste routes through the same ConcealedType-stamping `onPaste` path as ↩.
+
+**Review:** `copynest-review-changes` → SHIP. All four pillars verified: delete cascades
+(ciphertext gone), mask gate intact / no content leak, inline Paste stamps ConcealedType,
+gesture precedence holds (plus defense-in-depth: paste-on-select defaults make an accidental
+secret-paste impossible today). 0 strict-concurrency warnings, 99 tests green. Nit (noted, no
+change): `inlineActions` defaults on, so the buttons appear by default — intended per the design
+doc's checked default.
+
+**Live UI verification (real SIGNED .app bundle, capture opt-in).** All 5 criteria proven:
+inline cluster on the active row only (`/tmp/copynest-btn-zoom3.png`); **Pin flips the glyph,
+moves the row to pinned-top, and keeps the panel OPEN** (gesture-precedence proof,
+`/tmp/copynest-pin-glyph.png`); **Delete removes the row and keeps the panel open**, selection
+repoints; **the cluster vanishes when Inline row actions is off** (`/tmp/copynest-inlineoff.png`);
+**paste-on-select body click closes the panel AND rewrites the clipboard to the row content**
+(pre-seeded `pasteOnSelect=true`+`previewPaneEnabled=false`). The reviewer drove inline buttons
+with `cliclick` at coordinates from capture screenshots (the AX button-walk choked on recursion);
+all throwaway test rows were deleted and settings restored to defaults.
+
+**Gotcha for the next UI pass.** The SIGNED `.app` bundle reads `UserDefaults.standard` =
+domain **`ai.copynest.CopyNest`** (not the `CopyNestApp` domain the unbundled `swift run` uses).
+Pre-seed `ai.copynest.settings.v1` and the `CopyNestDebugAllowScreenCapture` flag in
+`ai.copynest.CopyNest` when driving the bundle. Building the bundle (`make project` +
+`xcodebuild ... CODE_SIGNING_ALLOWED=NO`) and running the real menu-bar agent is a stronger test
+than `swift run` (the global ⌥⌘V still needs the fully signed/installed app to confirm).
 
 ## Live UI verification (2026-06-09)
 

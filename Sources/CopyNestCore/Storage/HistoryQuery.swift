@@ -153,6 +153,14 @@ public actor HistoryQuery {
         }
     }
 
+    /// The pinned flag for one row, for the pin-toggle path. Metadata only (one
+    /// boolean column, no payload, no decrypt). nil if the row is gone.
+    public func isPinned(_ id: UUID) async throws -> Bool? {
+        try await dbQueue.read { db in
+            try Bool.fetchOne(db, sql: "SELECT pinned FROM items WHERE id = ?", arguments: [id.uuidString])
+        }
+    }
+
     /// Mask-by-default gate. Runs before any decrypt so a secret-shaped row is never
     /// opened for preview; the masked row keeps `preview == ""` and renders as `▓▓▓`.
     private static func shouldMaskPreview(
