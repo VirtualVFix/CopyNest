@@ -58,18 +58,17 @@ public final class HistoryPanelViewModel: ObservableObject {
         onSettingsChange(new)
     }
 
+    /// A binding the panel's view-options popover edits through, so writes route via
+    /// `setSettings` (publish + propagate) rather than a raw `settings` assignment.
+    public var settingsBinding: Binding<AppSettings> {
+        Binding(get: { self.settings }, set: { self.setSettings($0) })
+    }
+
     /// Paste the currently selected row. `asPlainText` maps to ⌥↩. No-op if nothing
     /// is selected (e.g. an empty list).
     public func pasteSelected(asPlainText: Bool) {
         guard let id = selectedID else { return }
         onPaste(id, asPlainText)
-    }
-
-    /// Paste a specific row regardless of selection (used by the quick-number keys in
-    /// ui-02). Ignores an id that isn't in the current visible list.
-    public func paste(rowID: UUID, asPlainText: Bool) {
-        guard rows.contains(where: { $0.id == rowID }) else { return }
-        onPaste(rowID, asPlainText)
     }
 
     /// Paste the row at a zero-based position in the visible list (the quick-number

@@ -12,48 +12,10 @@ import GRDB
 /// for pasting, and flagging secrets `concealed` so the re-placed clipboard gets the
 /// ConcealedType marker. Mirrors the preview-test harness (in-memory store, one shared
 /// CryptoBox for the real seal -> store -> open round-trip).
-final class HistoryQueryPasteRequestTests: XCTestCase {
-    private var crypto: CryptoBox!
-    private var store: ClipStore!
-    private var query: HistoryQuery!
-
-    override func setUpWithError() throws {
-        crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
-        store = try ClipStore(databasePath: ":memory:", crypto: crypto)
-        query = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
-    }
-
-    override func tearDown() {
-        query = nil
-        store = nil
-        crypto = nil
-    }
-
-    @discardableResult
-    private func insertText(
-        _ text: String,
-        primaryType: PrimaryType = .text,
-        redacted: Bool = false,
-        labels: Set<ClassifierLabel> = [],
-        sourceBundleID: String? = nil
-    ) async throws -> UUID {
-        let bytes = Data(text.utf8)
-        let item = ClipItem(
-            contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
-            primaryType: primaryType,
-            sourceBundleID: sourceBundleID,
-            redacted: redacted,
-            byteSize: bytes.count,
-            contentHash: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }),
-            classifierLabels: labels,
-            encryption: EncryptionMetadata(keyID: crypto.keyID)
-        )
-        try await store.insert(item)
-        return item.id
-    }
+final class HistoryQueryPasteRequestTests: ClipStoreTestCase {
 
     func testPlainTextRowDecryptsToOriginalContent() async throws {
-        let id = try await insertText("paste me", sourceBundleID: "com.example.editor")
+        let id = try await insertTextItem("paste me", sourceBundleID: "com.example.editor")
         let result = try await query.pasteRequest(for: id)
         let request = try XCTUnwrap(result)
 
@@ -68,7 +30,7 @@ final class HistoryQueryPasteRequestTests: XCTestCase {
     func testCredentialRowIsConcealedButStillDecrypts() async throws {
         // A credential is pasteable (the user chose it), but must be flagged concealed
         // so the downstream write marks it ConcealedType.
-        let id = try await insertText("ghp_secrettoken", primaryType: .credential)
+        let id = try await insertTextItem("ghp_secrettoken", primaryType: .credential)
         let result = try await query.pasteRequest(for: id)
         let request = try XCTUnwrap(result)
 
@@ -77,14 +39,14 @@ final class HistoryQueryPasteRequestTests: XCTestCase {
     }
 
     func testRedactedRowIsConcealed() async throws {
-        let id = try await insertText("masked", primaryType: .text, redacted: true)
+        let id = try await insertTextItem("masked", primaryType: .text, redacted: true)
         let result = try await query.pasteRequest(for: id)
         let request = try XCTUnwrap(result)
         XCTAssertTrue(request.concealed)
     }
 
     func testCredentialShapedLabelIsConcealed() async throws {
-        let id = try await insertText("token", primaryType: .text, labels: [.githubPAT])
+        let id = try await insertTextItem("token", primaryType: .text, labels: [.githubPAT])
         let result = try await query.pasteRequest(for: id)
         let request = try XCTUnwrap(result)
         XCTAssertTrue(request.concealed)

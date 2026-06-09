@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var store: ClipStore?
     private var dbQueue: DatabaseQueue?
     private var crypto: CryptoBox?
+    private var historyQuery: HistoryQuery?
     private var panel: PanelWindow?
     private var panelVM: HistoryPanelViewModel?
     private var pasteCoordinator: PasteCoordinator?
@@ -80,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // Share the store's configured queue so HistoryQuery sees the same prepareDatabase
         // (and, once enabled, the SQLCipher key) as writers.
         self.dbQueue = store.dbQueue
+        // One query instance, reused by the panel and the paste path (same dbQueue + crypto).
+        self.historyQuery = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
 
         let classifier = Classifier()
         let coordinator = CaptureCoordinator(
@@ -112,12 +115,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         configureMenuBar()
 
-        // Settings aren't persisted across launches yet, so the login-item
-        // registration is itself the durable record of the user's choice. Read OS
-        // state INTO settings rather than forcing the default-false flag onto the OS,
-        // which would otherwise unregister an item the user asked for on the first
-        // login-launch. Also reflects a removal the user made in System Settings.
-        // (Real settings persistence is a separate gap, tracked in docs/plan/PROGRESS.md.)
+        // Settings are loaded above, but the OS login-item registration is the
+        // authoritative state for this one flag: the user can change it in System
+        // Settings independently of the app. Read OS state INTO settings to reconcile
+        // any drift, rather than forcing the stored flag onto the OS (which could
+        // unregister an item the user enabled, or miss one they removed outside the app).
         settings.launchAtLogin = loginItems.isEnabled
     }
 
@@ -144,8 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             panelVM?.onAppear()
             return
         }
-        guard let dbQueue, let crypto else { return }
-        let query = HistoryQuery(dbQueue: dbQueue, crypto: crypto)
+        guard let query = historyQuery else { return }
         let vm = HistoryPanelViewModel(
             query: query,
             settings: settings,
@@ -166,8 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// re-placed with the ConcealedType marker (set in PasteCoordinator) so it isn't
     /// re-captured. The panel hides once the paste is queued.
     private func paste(rowID: UUID, asPlainText: Bool) {
-        guard let dbQueue, let crypto, let pasteCoordinator else { return }
-        let query = HistoryQuery(dbQueue: dbQueue, crypto: crypto)
+        guard let query = historyQuery, let pasteCoordinator else { return }
         let autoPaste = settings.autoPasteEnabled
         Task { [weak self] in
             guard let request = try? await query.pasteRequest(for: rowID) else { return }

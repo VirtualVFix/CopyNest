@@ -41,19 +41,30 @@ public struct SettingsView: View {
 struct ViewSettingsControls: View {
     @Binding var settings: AppSettings
     var body: some View {
-        Toggle("Show preview pane", isOn: $settings.previewPaneEnabled)
+        // Only Row density is wired today (ui-01 -> row padding). The rest are the
+        // source of truth for their features but stay disabled until those land:
+        // preview pane (ui-05), type-indicator bar (ui-04), inline actions and
+        // paste-on-select (ui-03), quick-strip (ui-06). Don't show a switch the user
+        // can flip that silently does nothing.
         Picker("Row density", selection: $settings.rowDensity) {
             Text("Compact").tag(RowDensity.compact)
             Text("Comfortable").tag(RowDensity.comfortable)
             Text("Rich").tag(RowDensity.rich)
         }
-        Picker("Type indicator", selection: $settings.typeIndicator) {
-            Text("Icon chip").tag(TypeIndicator.chip)
-            Text("Color bar").tag(TypeIndicator.bar)
+        Group {
+            Toggle("Show preview pane", isOn: $settings.previewPaneEnabled)
+            Picker("Type indicator", selection: $settings.typeIndicator) {
+                Text("Icon chip").tag(TypeIndicator.chip)
+                Text("Color bar").tag(TypeIndicator.bar)
+            }
+            Toggle("Inline row actions", isOn: $settings.inlineActions)
+            Toggle("Quick-strip mode", isOn: $settings.quickStripMode)
+            Toggle("Paste on select", isOn: $settings.pasteOnSelect)
         }
-        Toggle("Inline row actions", isOn: $settings.inlineActions)
-        Toggle("Quick-strip mode", isOn: $settings.quickStripMode)
-        Toggle("Paste on select", isOn: $settings.pasteOnSelect)
+        .disabled(true)
+        Text("Dimmed options turn on as their features ship.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 }
 

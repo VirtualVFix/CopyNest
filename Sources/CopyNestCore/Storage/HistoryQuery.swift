@@ -27,6 +27,15 @@ public actor HistoryQuery {
     // Preview is built from the plain-text payload only; never from rtf/html/image/file UTIs.
     private static let previewUTI = PasteboardUTI.utf8PlainText
     private static let previewCharBudget = 140
+    // The UTI half of the seal AAD is constant; cache its bytes so previewText doesn't
+    // re-encode the same string on every row of a fetch.
+    private static let previewUTIBytes = Data(previewUTI.utf8)
+
+    /// Decode the stored `labels_json` blob into the typed set, tolerating malformed JSON.
+    private static func decodeLabels(_ json: String) -> Set<ClassifierLabel> {
+        let raw = (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+        return Set(raw.compactMap(ClassifierLabel.init(rawValue:)))
+    }
 
     public init(dbQueue: DatabaseQueue, crypto: CryptoBox) {
         self.dbQueue = dbQueue
@@ -65,11 +74,9 @@ public actor HistoryQuery {
                 // A row whose primary key won't parse is corrupt; skip it rather than
                 // minting a fresh UUID, which would surface as a phantom item every fetch.
                 guard let id = UUID(uuidString: row["id"]) else { return nil }
-                let labelsJSON: String = row["labels_json"] ?? "[]"
-                let decodedLabels = (try? JSONDecoder().decode([String].self, from: Data(labelsJSON.utf8))) ?? []
                 let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
                 let redacted: Bool = row["redacted"]
-                let labels = Set(decodedLabels.compactMap(ClassifierLabel.init(rawValue:)))
+                let labels = Self.decodeLabels(row["labels_json"] ?? "[]")
 
                 let preview = Self.previewText(
                     db: db,
@@ -112,11 +119,7 @@ public actor HistoryQuery {
 
             let primaryType = PrimaryType(rawValue: itemRow["primary_type"]) ?? .other
             let redacted: Bool = itemRow["redacted"]
-            let labelsJSON: String = itemRow["labels_json"] ?? "[]"
-            let labels = Set(
-                ((try? JSONDecoder().decode([String].self, from: Data(labelsJSON.utf8))) ?? [])
-                    .compactMap(ClassifierLabel.init(rawValue:))
-            )
+            let labels = Self.decodeLabels(itemRow["labels_json"] ?? "[]")
             let concealed = Self.shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels)
 
             let payloadRows = try Row.fetchAll(
@@ -126,6 +129,7 @@ public actor HistoryQuery {
             )
             var formats: [PasteRequest.Format] = []
             var plainText: String?
+            let idBytes = Data(id.uuidString.utf8) // constant across this item's payloads
             for prow in payloadRows {
                 let uti: String = prow["uti"]
                 guard
@@ -133,7 +137,7 @@ public actor HistoryQuery {
                     let nonce = prow["nonce"] as Data?,
                     let tag = prow["tag"] as Data?
                 else { continue } // external blob refs carry no inline ciphertext
-                let aad = Data(id.uuidString.utf8) + Data(uti.utf8)
+                let aad = idBytes + Data(uti.utf8)
                 let sealed = SealedPayload(ciphertext: ciphertext, nonce: nonce, tag: tag, keyID: crypto.keyID)
                 guard let data = try? crypto.open(sealed, aad: aad) else { continue }
                 formats.append(PasteRequest.Format(uti: uti, data: data))
@@ -193,7 +197,7 @@ public actor HistoryQuery {
         else { return "" }
 
         // AAD must byte-match what ClipStore.insert sealed (id + UTI), or AES.GCM.open throws.
-        let aad = Data(itemID.uuidString.utf8) + Data(previewUTI.utf8)
+        let aad = Data(itemID.uuidString.utf8) + previewUTIBytes
         let sealed = SealedPayload(ciphertext: ciphertext, nonce: nonce, tag: tag, keyID: crypto.keyID)
         guard
             let plaintext = try? crypto.open(sealed, aad: aad),

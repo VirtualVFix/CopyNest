@@ -65,6 +65,8 @@ public struct HistoryPanelView: View {
                         return true
                     }
                     if bare && viewModel.searchText.isEmpty {
+                        // Bare digit carries no modifier, so always a full-format paste
+                        // (the plain-text variant is ⌥⌘-digit, handled above).
                         viewModel.pasteRow(at: digit - 1, asPlainText: false)
                         return true
                     }
@@ -122,10 +124,7 @@ public struct HistoryPanelView: View {
     /// change here re-renders the panel immediately and propagates to the app.
     private var viewOptionsPopover: some View {
         Form {
-            ViewSettingsControls(settings: Binding(
-                get: { viewModel.settings },
-                set: { viewModel.setSettings($0) }
-            ))
+            ViewSettingsControls(settings: viewModel.settingsBinding)
         }
         .padding(12)
         .frame(width: 280)

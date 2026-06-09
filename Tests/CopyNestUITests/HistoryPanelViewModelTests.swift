@@ -87,16 +87,6 @@ final class HistoryPanelViewModelTests: XCTestCase {
         XCTAssertFalse(fired)
     }
 
-    // paste(rowID:) (used by ui-02 quick numbers) ignores an id not in the visible list.
-    func testPasteRowIDIgnoresUnknownID() throws {
-        var fired = false
-        let vm = try makeViewModel(onPaste: { _, _ in fired = true })
-
-        vm.paste(rowID: UUID(), asPlainText: false) // rows is empty
-
-        XCTAssertFalse(fired)
-    }
-
     private func makeRow() -> HistoryRow {
         HistoryRow(
             id: UUID(), primaryType: .text, sourceBundleID: nil, sourceAppName: nil,

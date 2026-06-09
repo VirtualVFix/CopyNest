@@ -12,56 +12,7 @@ import GRDB
 /// The central security invariant under test: a secret-shaped row is NEVER decrypted
 /// for preview. The helpers are `private static`, so every case drives the public
 /// `recent(...)` surface and asserts on `row.preview`.
-final class HistoryQueryPreviewTests: XCTestCase {
-    /// One CryptoBox shared between the store (seals) and the query (opens). The shared
-    /// key is what lets `open` succeed; a fresh box per side would fail to decrypt.
-    private var crypto: CryptoBox!
-    private var store: ClipStore!
-    private var query: HistoryQuery!
-
-    override func setUpWithError() throws {
-        crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
-        // ":memory:" keeps the round-trip real (seal -> store -> open) while never
-        // letting plaintext touch disk during the test.
-        store = try ClipStore(databasePath: ":memory:", crypto: crypto)
-        query = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
-    }
-
-    override func tearDown() {
-        query = nil
-        store = nil
-        crypto = nil
-    }
-
-    // MARK: - Helpers
-
-    /// Inserts a single-payload text item. `content_hash` is UNIQUE, so each call gets a
-    /// distinct random hash; otherwise INSERT OR REPLACE would collapse rows.
-    @discardableResult
-    private func insertTextItem(
-        _ text: String,
-        primaryType: PrimaryType = .text,
-        redacted: Bool = false,
-        labels: Set<ClassifierLabel> = []
-    ) async throws -> UUID {
-        let bytes = Data(text.utf8)
-        let item = ClipItem(
-            contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
-            primaryType: primaryType,
-            redacted: redacted,
-            byteSize: bytes.count,
-            contentHash: Self.randomHash(),
-            classifierLabels: labels,
-            encryption: EncryptionMetadata(keyID: crypto.keyID)
-        )
-        try await store.insert(item)
-        return item.id
-    }
-
-    private static func randomHash() -> Data {
-        Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
-    }
-
+final class HistoryQueryPreviewTests: ClipStoreTestCase {
     /// The lone row from a freshly inserted single item.
     private func soleRow() async throws -> HistoryRow {
         let rows = try await query.recent()
