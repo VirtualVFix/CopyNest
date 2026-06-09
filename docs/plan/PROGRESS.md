@@ -17,6 +17,7 @@ honoring every cross-track dependency.
 | 2 | feature-02 Global hotkey + LaunchAgent | F | none | done |
 | 2.5 | infra-01 Settings persistence (inserted) | I | none | done |
 | 3 | ui-01 View settings foundation | U | none | done* |
+| 3.5 | infra-02 Panel paste wiring (inserted) | I | none | done |
 | 4 | ui-02 Quick numbers | U | none | next |
 | 5 | ui-04 Row density + type indicator | U | U1 | todo |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | todo |
@@ -183,6 +184,36 @@ already wired. Don't re-add the fields; consume them.
 the open panel. Edit it from the popover via `setSettings` (publishes + propagates);
 push external changes via direct `panelVM?.settings =` assignment (no propagate).
 
+### infra-02 Panel paste wiring (inserted) — done (2026-06-09)
+
+**What changed.** Wired the panel to the shipped paste engine. New
+`HistoryQuery.pasteRequest(for:)` decrypts a row's full inline content into a
+`PasteRequest` (formats + plainText + `concealed` + source). `PasteCoordinator`
+refactored to take that request, with an injectable `NSPasteboard` (testable) and the
+nspasteboard.org markers: `ConcealedType` for secrets, `source` for attribution. The
+view model gets `pasteSelected(asPlainText:)` and `paste(rowID:asPlainText:)` plus an
+`onPaste` callback; `AppDelegate.paste(rowID:asPlainText:)` decrypts via the query,
+calls the coordinator, and hides the panel. The panel installs a `PanelWindow`-scoped
+local key monitor: ↩ pastes the selected row, ⌥↩ pastes plain text. Tests:
+`PasteCoordinatorTests` (5, incl. the concealed-marker proof), `HistoryQueryPasteRequestTests`
+(5), 3 VM paste tests. Suite 65 → 78, green.
+
+**Security decisions later plans must respect.**
+- **Re-placing a secret stamps `ConcealedType`** so our own poller (and other managers)
+  skip it. This is the safeguard that makes pasting a credential safe. Any future paste
+  path MUST keep it. The `concealed` flag reuses the preview mask predicate
+  (credential / redacted / isCredentialShape), so the two stay consistent.
+- Pasting decrypts the row's FULL content (not the preview). In-memory only, never
+  logged or persisted.
+- **Touch-ID-gated credential paste is deferred to feature-05** (which owns Touch ID).
+  Today a credential pastes on ↩ like any row, just marked concealed.
+- The local key monitor is the shared mechanism ui-02 extends for ⌘1-9 / bare 1-9; it
+  reads Sendable primitives off the NSEvent before hopping to the MainActor.
+
+**UI verification:** the paste path's real proof is pasting into another app (needs the
+running signed app + Accessibility). Deferred to the batched live UI pass; unit tests
+cover the decrypt, the concealed marker, and the VM contract.
+
 ## Discovered cross-cutting gaps (need their own plans)
 
 Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
@@ -192,6 +223,18 @@ Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
   through UserDefaults, loaded at the top of `bootstrap()` and saved on every
   `update(settings:)`. As a side effect, watched folders now survive relaunch too
   (their security-scoped bookmarks were equally in-memory-only before).
+- **The panel cannot paste anything (paste path not wired).** The paste *engine*
+  ships (`PasteCoordinator` writes the pasteboard + `AutoPaster` synthesizes ⌘V), but
+  nothing connects panel selection to it: no Return-to-paste, no paste method on the
+  view model, and `pasteCoordinator` is used only for `rememberActiveApp()`. The
+  footer and Settings advertise ↩ / ⌥↩ / ⌘1-9 but none work. ui-02 (quick numbers)
+  and ui-03 (paste-on-select) both depend on this. Inserted as **infra-02** before
+  ui-02. Security-critical: pasting a row decrypts its FULL content (not just the
+  preview) and writes it to the system pasteboard / synthesizes a keystroke, so a
+  credential paste MUST set `org.nspasteboard.ConcealedType` (CLAUDE.md §6) so other
+  managers and CopyNest's own poller don't re-capture the plaintext, and should set
+  `org.nspasteboard.source`. Touch-ID-gated credential paste is deferred to feature-05
+  (which owns Touch ID).
 - **Pre-existing Swift 6 warnings** in `AppDelegate.restoreAccessoryPolicyWhenSettingsCloses`
   (`token` captured mutably in a `@Sendable` closure). Not from these plans; clean
   up when feature-05 (lock/panic) next touches AppDelegate.

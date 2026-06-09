@@ -25,12 +25,13 @@ final class HistoryPanelViewModelTests: XCTestCase {
 
     private func makeViewModel(
         settings: AppSettings = .default,
-        onSettingsChange: @escaping (AppSettings) -> Void = { _ in }
+        onSettingsChange: @escaping (AppSettings) -> Void = { _ in },
+        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in }
     ) throws -> HistoryPanelViewModel {
         let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
         let store = try ClipStore(databasePath: ":memory:", crypto: crypto)
         let query = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
-        return HistoryPanelViewModel(query: query, settings: settings, onSettingsChange: onSettingsChange)
+        return HistoryPanelViewModel(query: query, settings: settings, onSettingsChange: onSettingsChange, onPaste: onPaste)
     }
 
     // setSettings is what the panel's view-options popover calls. It must update the
@@ -61,6 +62,39 @@ final class HistoryPanelViewModelTests: XCTestCase {
 
         XCTAssertEqual(vm.settings.rowDensity, .rich)
         XCTAssertFalse(callbackFired)
+    }
+
+    // infra-02: ↩ pastes the selected row; ⌥↩ passes asPlainText through.
+    func testPasteSelectedInvokesCallbackWithSelectionAndMode() throws {
+        var captured: (UUID, Bool)?
+        let vm = try makeViewModel(onPaste: { captured = ($0, $1) })
+        let id = UUID()
+        vm.selectedID = id
+
+        vm.pasteSelected(asPlainText: true)
+
+        XCTAssertEqual(captured?.0, id)
+        XCTAssertEqual(captured?.1, true)
+    }
+
+    func testPasteSelectedIsNoOpWithoutSelection() throws {
+        var fired = false
+        let vm = try makeViewModel(onPaste: { _, _ in fired = true })
+        vm.selectedID = nil
+
+        vm.pasteSelected(asPlainText: false)
+
+        XCTAssertFalse(fired)
+    }
+
+    // paste(rowID:) (used by ui-02 quick numbers) ignores an id not in the visible list.
+    func testPasteRowIDIgnoresUnknownID() throws {
+        var fired = false
+        let vm = try makeViewModel(onPaste: { _, _ in fired = true })
+
+        vm.paste(rowID: UUID(), asPlainText: false) // rows is empty
+
+        XCTAssertFalse(fired)
     }
 }
 #endif

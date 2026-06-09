@@ -150,7 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             query: query,
             settings: settings,
             onClose: { [weak self] in self?.panel?.hide() },
-            onSettingsChange: { [weak self] in self?.update(settings: $0) }
+            onSettingsChange: { [weak self] in self?.update(settings: $0) },
+            onPaste: { [weak self] id, asPlainText in self?.paste(rowID: id, asPlainText: asPlainText) }
         )
         vm.showsAccessibilityHint = !AccessibilityPermission.isGranted
         self.panelVM = vm
@@ -158,6 +159,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.panel = window
         pasteCoordinator?.rememberActiveApp()
         window.show()
+    }
+
+    /// Decrypt a row's full content and paste it: rewrite the system clipboard and, if
+    /// auto-paste is on, synthesize ⌘V into the previously focused app. A credential is
+    /// re-placed with the ConcealedType marker (set in PasteCoordinator) so it isn't
+    /// re-captured. The panel hides once the paste is queued.
+    private func paste(rowID: UUID, asPlainText: Bool) {
+        guard let dbQueue, let crypto, let pasteCoordinator else { return }
+        let query = HistoryQuery(dbQueue: dbQueue, crypto: crypto)
+        let autoPaste = settings.autoPasteEnabled
+        Task { [weak self] in
+            guard let request = try? await query.pasteRequest(for: rowID) else { return }
+            _ = await pasteCoordinator.paste(
+                request,
+                mode: asPlainText ? .plainTextOnly : .fullFormats,
+                autoPasteEnabled: autoPaste
+            )
+            self?.panel?.hide()
+        }
     }
 
     private func refreshPanelIfNeeded() async {

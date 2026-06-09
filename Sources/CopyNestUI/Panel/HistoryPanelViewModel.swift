@@ -26,6 +26,9 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// Propagates a popover edit back to the app's single source of truth (persist +
     /// fan out). Defaulted to a no-op so tests can build a view model without it.
     private let onSettingsChange: (AppSettings) -> Void
+    /// Asks the app to paste a row by id (the app owns decrypt + pasteboard + ⌘V).
+    /// Args: row id, and whether to paste plain text only. No-op default for tests.
+    private let onPaste: (UUID, Bool) -> Void
     private var cancellables: Set<AnyCancellable> = []
     private var allRows: [HistoryRow] = []
 
@@ -33,12 +36,14 @@ public final class HistoryPanelViewModel: ObservableObject {
         query: HistoryQuery,
         settings: AppSettings = .default,
         onClose: @escaping () -> Void = {},
-        onSettingsChange: @escaping (AppSettings) -> Void = { _ in }
+        onSettingsChange: @escaping (AppSettings) -> Void = { _ in },
+        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in }
     ) {
         self.query = query
         self.settings = settings
         self.onClose = onClose
         self.onSettingsChange = onSettingsChange
+        self.onPaste = onPaste
         Publishers.CombineLatest($searchText.debounce(for: .milliseconds(120), scheduler: RunLoop.main),
                                  $activeFilter)
             .sink { [weak self] _, _ in self?.refilter() }
@@ -51,6 +56,20 @@ public final class HistoryPanelViewModel: ObservableObject {
     public func setSettings(_ new: AppSettings) {
         settings = new
         onSettingsChange(new)
+    }
+
+    /// Paste the currently selected row. `asPlainText` maps to ⌥↩. No-op if nothing
+    /// is selected (e.g. an empty list).
+    public func pasteSelected(asPlainText: Bool) {
+        guard let id = selectedID else { return }
+        onPaste(id, asPlainText)
+    }
+
+    /// Paste a specific row regardless of selection (used by the quick-number keys in
+    /// ui-02). Ignores an id that isn't in the current visible list.
+    public func paste(rowID: UUID, asPlainText: Bool) {
+        guard rows.contains(where: { $0.id == rowID }) else { return }
+        onPaste(rowID, asPlainText)
     }
 
     public func onAppear() {

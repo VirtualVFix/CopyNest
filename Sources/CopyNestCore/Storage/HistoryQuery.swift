@@ -97,6 +97,58 @@ public actor HistoryQuery {
         }
     }
 
+    /// Decrypts a row's full content for pasting. Unlike the preview, this returns the
+    /// actual bytes of every inline payload so the caller can place them on the
+    /// pasteboard. `concealed` uses the same secret predicate as the preview gate, so a
+    /// re-placed credential is marked ConcealedType downstream. Returns nil if the row
+    /// is gone or has no decryptable inline payload.
+    public func pasteRequest(for id: UUID) async throws -> PasteRequest? {
+        try await dbQueue.read { db in
+            guard let itemRow = try Row.fetchOne(
+                db,
+                sql: "SELECT primary_type, source_bundle_id, redacted, labels_json FROM items WHERE id = ?",
+                arguments: [id.uuidString]
+            ) else { return nil }
+
+            let primaryType = PrimaryType(rawValue: itemRow["primary_type"]) ?? .other
+            let redacted: Bool = itemRow["redacted"]
+            let labelsJSON: String = itemRow["labels_json"] ?? "[]"
+            let labels = Set(
+                ((try? JSONDecoder().decode([String].self, from: Data(labelsJSON.utf8))) ?? [])
+                    .compactMap(ClassifierLabel.init(rawValue:))
+            )
+            let concealed = Self.shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels)
+
+            let payloadRows = try Row.fetchAll(
+                db,
+                sql: "SELECT uti, ciphertext, nonce, tag FROM payloads WHERE item_id = ?",
+                arguments: [id.uuidString]
+            )
+            var formats: [PasteRequest.Format] = []
+            var plainText: String?
+            for prow in payloadRows {
+                let uti: String = prow["uti"]
+                guard
+                    let ciphertext = prow["ciphertext"] as Data?,
+                    let nonce = prow["nonce"] as Data?,
+                    let tag = prow["tag"] as Data?
+                else { continue } // external blob refs carry no inline ciphertext
+                let aad = Data(id.uuidString.utf8) + Data(uti.utf8)
+                let sealed = SealedPayload(ciphertext: ciphertext, nonce: nonce, tag: tag, keyID: crypto.keyID)
+                guard let data = try? crypto.open(sealed, aad: aad) else { continue }
+                formats.append(PasteRequest.Format(uti: uti, data: data))
+                if uti == Self.previewUTI { plainText = String(data: data, encoding: .utf8) }
+            }
+            guard !formats.isEmpty else { return nil }
+            return PasteRequest(
+                formats: formats,
+                plainText: plainText,
+                concealed: concealed,
+                sourceBundleID: itemRow["source_bundle_id"]
+            )
+        }
+    }
+
     /// Mask-by-default gate. Runs before any decrypt so a secret-shaped row is never
     /// opened for preview; the masked row keeps `preview == ""` and renders as `▓▓▓`.
     private static func shouldMaskPreview(

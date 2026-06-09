@@ -5,11 +5,13 @@
 
 #if canImport(SwiftUI)
 import SwiftUI
+import AppKit
 import CopyNestCore
 
 public struct HistoryPanelView: View {
     @ObservedObject var viewModel: HistoryPanelViewModel
     @State private var showViewOptions = false
+    @State private var keyMonitor: Any?
 
     public init(viewModel: HistoryPanelViewModel) {
         self.viewModel = viewModel
@@ -30,7 +32,31 @@ public struct HistoryPanelView: View {
         }
         .frame(width: 520, height: 560)
         .background(.regularMaterial)
-        .onAppear { viewModel.onAppear() }
+        .onAppear { viewModel.onAppear(); installKeyMonitor() }
+        .onDisappear { removeKeyMonitor() }
+    }
+
+    /// Local key monitor for the panel's own key events. ↩ pastes the selected row,
+    /// ⌥↩ pastes it as plain text. Scoped to `PanelWindow` so it never fires for the
+    /// Settings window, and installed once (guarded) for the panel's lifetime.
+    /// ui-02 extends this with the ⌘1-9 / bare-1-9 quick-number keys.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Read the Sendable primitives off the event before hopping isolation; the
+            // non-Sendable NSEvent itself never crosses the MainActor boundary.
+            guard event.window is PanelWindow, event.keyCode == 36 else { return event } // 36 = Return
+            let asPlainText = event.modifierFlags.contains(.option)
+            MainActor.assumeIsolated { viewModel.pasteSelected(asPlainText: asPlainText) }
+            return nil // consume so the keystroke doesn't reach the search field
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
     }
 
     private var searchHeader: some View {
