@@ -157,6 +157,7 @@ public struct HistoryPanelView: View {
                         isSelected: viewModel.selectedID == row.id,
                         isMasked: viewModel.isMaskedForRecording,
                         density: viewModel.settings.rowDensity,
+                        typeIndicator: viewModel.settings.typeIndicator,
                         quickNumber: index < 9 ? index + 1 : nil
                     )
                     .onTapGesture { viewModel.select(row.id) }

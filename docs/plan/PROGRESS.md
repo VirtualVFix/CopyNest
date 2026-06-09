@@ -20,8 +20,8 @@ honoring every cross-track dependency.
 | 3.5 | infra-02 Panel paste wiring (inserted) | I | none | done |
 | 4 | ui-02 Quick numbers | U | none | done |
 | 4.5 | infra-03 Build tooling / Makefile entry point (user-requested) | I | none | done |
-| 5 | ui-04 Row density + type indicator | U | U1 | next |
-| 6 | ui-03 Inline actions + paste-on-select | U | U1 | todo |
+| 5 | ui-04 Row density + type indicator | U | U1 | done |
+| 6 | ui-03 Inline actions + paste-on-select | U | U1 | next |
 | 7 | ui-06 Quick-strip mode | U | U1 | todo |
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | todo |
 | 9 | feature-03 FTS5 search | F | F1 | todo |
@@ -254,6 +254,79 @@ ignored, `env.example` tracked, signing logic and `.env` export confirmed.
 
 Note: `make xcbuild` kept as an alias for `app` so the `copynest-ui-automation`
 skill's references still work.
+
+### ui-04 Row density + type indicator — done (2026-06-09)
+
+**What changed.** The single density→padding knob from ui-01 became three real row
+layouts, and the shipped icon chip gained a color-bar alternative. New
+`Sources/CopyNestUI/Panel/RowAppearance.swift` holds two extracted, unit-testable
+helpers: `RowDensityMetrics.forDensity(_:)` (per-mode padding/font/lineLimit/slot/
+single-line flag) and a shared `extension PrimaryType { indicatorColor; iconName }`.
+`HistoryRowView` applies the full metrics and branches its leading element on
+`typeIndicator`; `HistoryPanelView` threads `settings.typeIndicator` into the row
+(mirrors the existing `density:` wiring); `SettingsView` un-disabled the Type
+indicator picker. Tests: `Tests/CopyNestUITests/RowAppearanceTests.swift` (11 cases).
+Suite 79 → 90 XCTest, green. Detail in `ui-04-row-density-type-indicator-detailed.md`.
+
+**Orchestrator design decisions (locked in).**
+- **Bar = bar-only.** In `typeIndicator == .bar` the colored SF Symbol is dropped; a
+  3pt full-height `Capsule` in `primaryType.indicatorColor` carries the type signal
+  (pin marker kept). `chip` is unchanged. Both branches read the one `indicatorColor`
+  accessor, so chip and bar can't drift (the testable invariant).
+- **Compact = a true single line.** Overrode the plan's "lineLimit(1) is enough":
+  compact renders preview + condensed `source · time` on ONE line (preview holds
+  layout priority and truncates first). `comfortable`/`rich` keep the two-line stack.
+- **`comfortable` is byte-identical to the old look** (padding 10 / font 13 /
+  lineLimit 2). Masked `▓` glyph stays fixed 13pt in every density (security branch
+  left static).
+
+**Key decisions later plans must respect.**
+- **`PrimaryType.indicatorColor` / `iconName` are now the one per-type appearance
+  source** (`Panel/RowAppearance.swift`, `internal`). ui-05 (preview pane), ui-07 (row
+  menu), ui-08 (menu-bar) should reuse `indicatorColor` instead of re-deriving a color
+  map. It lives in `CopyNestUI` because `Color` is SwiftUI; a non-UI consumer would
+  need a core-side abstraction first.
+- **The mask gate is shared by both layouts.** `HistoryRowView.content` is embedded in
+  both the compact single-line `HStack` and the stacked `VStack`, so the
+  `isMasked || redacted || primaryType == .credential → ▓` gate covers every density
+  and both indicator modes. Any NEW row layout must keep routing preview through
+  `content`, never render `row.preview` directly.
+- **No new read/decrypt surface.** `rich` only grows padding/typography/slot; it does
+  NOT load image thumbnails (that needs a blob/decrypt path — deferred to ui-05 / a
+  future plan). Don't add `NSImage(contentsOf:)`/payload reads to the row.
+- `RowDensityMetrics.forDensity(_:)` is the home for per-density numbers; a 4th density
+  would extend the switch (guarded by `testMetricsForDensityCoversAllCases`).
+
+**Review:** `copynest-review-changes` → SHIP. Mask gate intact and unbypassed in all
+modes; no new read/decrypt/blob/entitlement surface; build + 90 tests green. Two
+non-blocking nits left as-is: `testIndicatorColorIsStablePerType` asserts `x == x`
+(trivially true, harmless, the real guard is `testKnownTypeColorsMatchSpec`); and the
+compact name's `layoutPriority(-1)` is effectively inert under the parent's
+`fixedSize` (cosmetic, confirmed a non-issue in the live pass).
+
+**Live UI verification (real screenshots, capture opt-in).** Both done-criteria proven:
+- Density re-lays live — compact ~13 single-line rows vs rich ~6 tall larger-type rows
+  (`/tmp/cn-compact.png`, `/tmp/cn-comfortable.png`, `/tmp/cn-rich.png`).
+- Bar colors match chip colors — link=blue, credential=red, text=gray in both modes
+  (`/tmp/cn-bar-link-zoom2.png` vs `/tmp/cn-chip-link-zoom.png`). Purple-code /
+  pink-image / indigo-color weren't demonstrable (no such rows in the store); covered
+  by the shared code path + unit tests.
+- Credential masking confirmed LIVE this pass (the store now has credential rows): ▓
+  masked block, never preview, red lock chip / red bar + red TTL. Compact inlined
+  metadata is clean (no orphan separator dot).
+
+**Gotchas for the next UI pass.**
+- The view-options **popover** picker and the Settings View-tab pop-ups are AX-present
+  but flaky to click-drive (windows lose key focus via `hidesOnDeactivate`, and opening
+  the popover writes the setting back, clobbering a seeded value). Reliable method:
+  **pre-seed `AppSettings` JSON in UserDefaults** under `ai.copynest.settings.v1` in the
+  `CopyNestApp` domain, then launch — `bootstrap()` loads it, exercising the real render.
+- First launch of a freshly built binary stalls on a non-scriptable Keychain
+  SecurityAgent "Always Allow" prompt (the ad-hoc cdhash isn't in the master-key ACL).
+  With the login keychain unlocked it goes through on first approval and is remembered.
+- Verification left two harmless rows in the real history (a `link` URL, 30-day TTL; an
+  expired `credential`, 60-second TTL) — they age out. `cliclick` was installed via
+  Homebrew during the pass (not ultimately needed).
 
 ## Live UI verification (2026-06-09)
 

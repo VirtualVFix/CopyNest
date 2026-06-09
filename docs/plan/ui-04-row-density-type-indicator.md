@@ -1,6 +1,6 @@
 # UI 04 · Row density + type indicator
 
-**Track:** UI  **Order:** 4  **Status:** Planned  **Depends on:** U1 (view settings)
+**Track:** UI  **Order:** 4  **Status:** Done (2026-06-09)  **Depends on:** U1 (view settings)
 
 ## Goal
 

@@ -1,0 +1,67 @@
+// CopyNest: secure clipboard manager for macOS.
+// Copyright (C) 2026 CopyNest.
+// Licensed under the GNU GPL v3 or later; see the LICENSE file.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#if canImport(SwiftUI)
+import SwiftUI
+import CopyNestCore
+
+/// Per-density layout numbers, pulled out of the SwiftUI body so they are unit-testable.
+/// `comfortable` is the shipped look and must not change.
+struct RowDensityMetrics: Equatable {
+    let verticalPadding: CGFloat
+    let previewFontSize: CGFloat
+    let previewLineLimit: Int
+    let typeSlotSize: CGFloat   // square side of the leading type icon / bar height anchor
+    let isSingleLine: Bool      // compact collapses to one line (metadata trails the preview)
+
+    static func forDensity(_ density: RowDensity) -> RowDensityMetrics {
+        switch density {
+        case .compact:
+            return RowDensityMetrics(
+                verticalPadding: 5, previewFontSize: 12, previewLineLimit: 1,
+                typeSlotSize: 16, isSingleLine: true
+            )
+        case .comfortable:
+            return RowDensityMetrics(
+                verticalPadding: 10, previewFontSize: 13, previewLineLimit: 2,
+                typeSlotSize: 18, isSingleLine: false
+            )
+        case .rich:
+            return RowDensityMetrics(
+                verticalPadding: 16, previewFontSize: 15, previewLineLimit: 3,
+                typeSlotSize: 24, isSingleLine: false
+            )
+        }
+    }
+}
+
+extension PrimaryType {
+    /// The one per-type color. The icon chip and the color bar BOTH read this, so the
+    /// bar can never drift from the chip (ui-04 done-criterion).
+    var indicatorColor: Color {
+        switch self {
+        case .credential: return .red
+        case .link: return .blue
+        case .code: return .purple
+        case .image: return .pink
+        case .color: return .indigo
+        default: return .secondary
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .text: return "text.alignleft"
+        case .link: return "link"
+        case .image: return "photo"
+        case .file: return "doc"
+        case .color: return "paintpalette"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .credential: return "lock.fill"
+        case .other: return "doc.text"
+        }
+    }
+}
+#endif
