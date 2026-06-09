@@ -15,6 +15,7 @@ honoring every cross-track dependency.
 |---|---|---|---|---|
 | 1 | feature-01 Decrypted row preview | F | none | done |
 | 2 | feature-02 Global hotkey + LaunchAgent | F | none | done |
+| 2.5 | infra-01 Settings persistence (inserted) | I | none | done |
 | 3 | ui-01 View settings foundation | U | none | next |
 | 4 | ui-02 Quick numbers | U | none | todo |
 | 5 | ui-04 Row density + type indicator | U | U1 | todo |
@@ -120,20 +121,39 @@ CopyNest relaunches; and confirm ⌥⌘V opens the panel while another app is fr
 Automated UI review deferred — UI automation can't perform a logout/login, and the
 hotkey criterion predates this plan.
 
+### infra-01 Settings persistence (inserted) — done (2026-06-09)
+
+**What changed.** New `Sources/CopyNestCore/Storage/SettingsStore.swift`: JSON-encodes
+`AppSettings` to UserDefaults (`save`/`load`), degrades to `.default` on missing or
+corrupt data, key suffixed `.v1` for future schema bumps. `AppDelegate` loads at the
+top of `bootstrap()` (before poller/coordinator/watcher are built) and saves in
+`update(settings:)`. Tests: `Tests/CopyNestCoreTests/SettingsStoreTests.swift` (5).
+Suite 56 → 61, green.
+
+**Why inline, not subagents.** Done directly after the 6-hour subagent hang, to keep
+momentum and avoid re-triggering it on a small, well-scoped change. Reviewed inline
+against the security checklist.
+
+**Decision / context for later plans.**
+- No secrets persisted: config + security-scoped bookmarks only. Master key stays in
+  Keychain; clip content stays in the encrypted store. Don't add clipboard content or
+  keys to `AppSettings`/this store.
+- ui-01 and the later view-toggle plans can now rely on settings sticking.
+- Side effect: watched folders persist now too (previously lost on relaunch).
+- Minor: the bootstrap login-item hydration writes `settings.launchAtLogin` in memory
+  without re-saving, so a login item removed externally is reflected in the UI but the
+  stored flag updates only on the next user-driven save. Self-correcting; not worth a
+  bootstrap write.
+
 ## Discovered cross-cutting gaps (need their own plans)
 
 Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
 
-- **Settings are not persisted across launches.** `AppDelegate.settings` is an
-  in-memory `@Published` defaulting to `AppSettings.default`; nothing loads/saves it
-  (no UserDefaults/file round-trip; only `ScreenCapturePolicy`'s debug flag uses
-  UserDefaults). So every user change (TTLs, denied apps, auto-paste, max items,
-  watched folders, launchAtLogin) silently resets on relaunch. feature-02 works
-  around it for the login item via OS-state hydration, but this needs a real
-  persistence layer (a small `SettingsStore` writing `AppSettings` JSON to
-  Application Support or UserDefaults, loaded in `bootstrap()`). Recommend a
-  dedicated plan before the View-settings UI work (ui-01) so those toggles actually
-  stick.
+- **Settings are not persisted across launches.** RESOLVED by infra-01 (the user
+  chose to fix it before ui-01). `SettingsStore` now round-trips `AppSettings` JSON
+  through UserDefaults, loaded at the top of `bootstrap()` and saved on every
+  `update(settings:)`. As a side effect, watched folders now survive relaunch too
+  (their security-scoped bookmarks were equally in-memory-only before).
 - **Pre-existing Swift 6 warnings** in `AppDelegate.restoreAccessoryPolicyWhenSettingsCloses`
   (`token` captured mutably in a `@Sendable` closure). Not from these plans; clean
   up when feature-05 (lock/panic) next touches AppDelegate.

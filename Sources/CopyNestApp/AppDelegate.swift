@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var screenshotWatcher: ScreenshotWatcher?
     private var paused: Bool = false
     private let loginItems = LoginItemController(manager: SMAppServiceLoginItemManager())
+    private let settingsStore = SettingsStore()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // LSUIElement equivalent.
@@ -44,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     func update(settings: AppSettings) {
         let previousLaunchAtLogin = self.settings.launchAtLogin
         self.settings = settings
+        settingsStore.save(settings)
         Task { await poller?.updateSettings(settings) }
         Task { await coordinator?.updateSettings(settings) }
         Task { await screenshotWatcher?.updateSettings(settings) }
@@ -55,6 +57,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func bootstrap() throws {
+        // Load persisted settings before building anything that reads them, so the
+        // poller, coordinator, and watcher start from the user's saved values rather
+        // than the in-memory defaults. The login-item flag is re-hydrated from OS
+        // state below, since that registration can drift from the stored flag.
+        self.settings = settingsStore.load()
+
         let keyStore = KeychainMasterKeyStore()
         let (key, keyID) = try keyStore.loadOrCreate()
         let crypto = CryptoBox(key: key, keyID: keyID)

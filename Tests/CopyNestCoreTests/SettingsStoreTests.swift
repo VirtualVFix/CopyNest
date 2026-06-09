@@ -1,0 +1,75 @@
+// CopyNest: secure clipboard manager for macOS.
+// Copyright (C) 2026 CopyNest.
+// Licensed under the GNU GPL v3 or later; see the LICENSE file.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+@testable import CopyNestCore
+
+final class SettingsStoreTests: XCTestCase {
+    /// Each test gets a throwaway UserDefaults domain so nothing touches the real app
+    /// defaults or leaks between tests.
+    private func makeStore() -> (SettingsStore, UserDefaults, String) {
+        let suiteName = "test.copynest.settings.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let store = SettingsStore(defaults: defaults, key: "settings")
+        // Capture only the Sendable suite name; clearing the domain by name on the
+        // shared instance avoids sending the non-Sendable `defaults` into the block.
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        return (store, defaults, "settings")
+    }
+
+    func testLoadWithNoStoredDataReturnsDefault() {
+        let (store, _, _) = makeStore()
+        XCTAssertEqual(store.load(), .default)
+    }
+
+    func testSaveThenLoadRoundTrips() {
+        let (store, _, _) = makeStore()
+        var settings = AppSettings.default
+        settings.maxItems = 999
+        settings.launchAtLogin = true
+        settings.autoPasteEnabled = false
+        settings.deniedBundleIDs = ["com.example.app"]
+        settings.watchedFolders = [WatchedFolder(displayName: "Shots", bookmarkData: Data([1, 2, 3, 4]))]
+
+        store.save(settings)
+
+        XCTAssertEqual(store.load(), settings)
+    }
+
+    func testSaveOverwritesPreviousValue() {
+        let (store, _, _) = makeStore()
+        var first = AppSettings.default
+        first.maxItems = 100
+        store.save(first)
+
+        var second = AppSettings.default
+        second.maxItems = 200
+        store.save(second)
+
+        XCTAssertEqual(store.load().maxItems, 200)
+    }
+
+    func testLoadWithCorruptDataReturnsDefault() {
+        let (store, defaults, key) = makeStore()
+        defaults.set(Data("not json".utf8), forKey: key)
+
+        // Must degrade, not crash or throw.
+        XCTAssertEqual(store.load(), .default)
+    }
+
+    /// A blob written by an older build that lacks newer fields must decode field by
+    /// field, taking defaults for anything absent. This is the back-compat contract
+    /// every future settings field depends on, exercised through the store.
+    func testLoadDecodesPartialJSONWithPerFieldDefaults() {
+        let (store, defaults, key) = makeStore()
+        defaults.set(Data(#"{"maxItems": 4242}"#.utf8), forKey: key)
+
+        let loaded = store.load()
+        XCTAssertEqual(loaded.maxItems, 4242)
+        XCTAssertEqual(loaded.autoPasteEnabled, AppSettings.default.autoPasteEnabled)
+        XCTAssertEqual(loaded.launchAtLogin, AppSettings.default.launchAtLogin)
+        XCTAssertEqual(loaded.categoryTTLs, AppSettings.default.categoryTTLs)
+    }
+}
