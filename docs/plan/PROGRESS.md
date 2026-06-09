@@ -16,9 +16,9 @@ honoring every cross-track dependency.
 | 1 | feature-01 Decrypted row preview | F | none | done |
 | 2 | feature-02 Global hotkey + LaunchAgent | F | none | done |
 | 2.5 | infra-01 Settings persistence (inserted) | I | none | done |
-| 3 | ui-01 View settings foundation | U | none | done* |
+| 3 | ui-01 View settings foundation | U | none | done |
 | 3.5 | infra-02 Panel paste wiring (inserted) | I | none | done |
-| 4 | ui-02 Quick numbers | U | none | done* |
+| 4 | ui-02 Quick numbers | U | none | done |
 | 5 | ui-04 Row density + type indicator | U | U1 | next |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | todo |
 | 7 | ui-06 Quick-strip mode | U | U1 | todo |
@@ -235,6 +235,36 @@ home for panel keybindings (↩, ⌥↩, ⌘1-9, bare 1-9). ui-07 (⌘.) and any
 extend it there. Quick-number paste reuses infra-02's secure path, so a quick-pasted
 credential still gets the ConcealedType marker.
 
+## Live UI verification (2026-06-09)
+
+Ran the real app via `copynest-ui-automation` (unbundled debug build with the
+screen-capture opt-in env var, against the real 16-item history). Drove it with
+osascript/System Events + screencapture + AX-tree reads. Confirmed live:
+
+- **feature-01** preview: rows render real decrypted snippets ("hotkey keycode test",
+  "verification clip bravo 42", an "(empty)" row for a no-text clip). Working.
+- **ui-02** quick numbers: every row shows its 1-9 index badge; footer is the single
+  collapsed line. Working.
+- **ui-01** view-options popover: opens from the header slider button with all six
+  controls and correct live values (preview pane on, density Comfortable, indicator
+  Icon chip, inline actions on, quick-strip off, paste-on-select off). Working.
+- Panel opens via the menu-bar status item; category pills, source attribution
+  ("Code"/"Google Chrome"), relative time, TTL, and byte size all render.
+
+Not pixel-demoed (acceptable, covered otherwise):
+- Density LIVE re-render: the popover picker isn't drivable with built-in AX (would
+  need cliclick/peekaboo, not installed). The control is wired and the re-render is
+  unit-tested (`setSettings`).
+- Credential masking (▓▓▓): the test history has no credential clip; unit-tested in
+  feature-01 with a real `ghp_` token.
+- Actual paste into another app: intrusive to drive; unit-tested.
+
+Gotchas for the next UI pass: the panel's `hidesOnDeactivate=true` means a pixel
+screencapture must keep CopyNest frontmost in the same pass; the AX-tree read is the
+reliable fallback. The ⌥⌘V global hotkey did NOT fire under the unbundled `swift run`
+(it works as a menu key-equivalent; needs the signed .app to confirm the system-wide
+hotkey). Opening via the status item works.
+
 ## Discovered cross-cutting gaps (need their own plans)
 
 Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
@@ -256,6 +286,11 @@ Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
   managers and CopyNest's own poller don't re-capture the plaintext, and should set
   `org.nspasteboard.source`. Touch-ID-gated credential paste is deferred to feature-05
   (which owns Touch ID).
+- **Menu-bar header count is stale.** The status menu shows "CopyNest · 0 items" even
+  with 16 in the DB. `MenuBarController.updateState(itemCount:)` is only called from
+  `togglePause` (with 0); nothing feeds it the real history count on launch or after a
+  capture. Found during the live UI pass. Natural fix lands with ui-08 (menu-bar icon
+  states + rich popover), which reworks the menu; note it there.
 - **Pre-existing Swift 6 warnings** in `AppDelegate.restoreAccessoryPolicyWhenSettingsCloses`
   (`token` captured mutably in a `@Sendable` closure). Not from these plans; clean
   up when feature-05 (lock/panic) next touches AppDelegate.
