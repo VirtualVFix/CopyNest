@@ -61,19 +61,23 @@ For each plan (feature or UI), in dependency order:
 4. **Test.** Spawn a subagent that uses the `copynest-writing-tests` skill to add
    tests with strong coverage of the new behaviour, especially security-relevant
    paths. Run `swift test` and confirm it's green.
-5. **Review.** Spawn a subagent that uses the `copynest-review-changes` skill on
+5. **Simplify.** Run the `/simplify` skill over the diff to clean it up for reuse,
+   simplification, efficiency, and altitude before review. Apply its fixes (it does
+   quality only, not correctness bugs), then re-run `swift test`. Doing this first
+   keeps the review focused on correctness and security, not cleanup.
+6. **Review.** Spawn a subagent that uses the `copynest-review-changes` skill on
    the diff. It returns findings ranked by severity, security first.
-6. **Triage and fix.** Decide which findings are valid. Tell a fix subagent what to
+7. **Triage and fix.** Decide which findings are valid. Tell a fix subagent what to
    address and what to reject, with reasons. Re-review if the fixes are large.
-7. **UI review** (UI plans, or features that change UI). Spawn a subagent that uses
+8. **UI review** (UI plans, or features that change UI). Spawn a subagent that uses
    the `copynest-ui-automation` skill to build, launch, drive the new UI, and
    screenshot it for visual confirmation. The history panel is excluded from
    screen capture by default; enable the debug capture flag or inspect the
    accessibility tree (the skill explains both).
-8. **Summarize.** Update the progress ledger: what changed, key decisions, anything
+9. **Summarize.** Update the progress ledger: what changed, key decisions, anything
    later plans depend on. Mark the plan finished.
-9. **Commit.** Write a clear, scoped commit message explaining the why.
-   Security-sensitive changes get their own focused commit (per `CLAUDE.md` §8).
+10. **Commit.** Write a clear, scoped commit message explaining the why.
+    Security-sensitive changes get their own focused commit (per `CLAUDE.md` §8).
 
 ## Loop
 
