@@ -17,19 +17,40 @@ public final class HistoryPanelViewModel: ObservableObject {
     @Published public var isMaskedForRecording: Bool = false
     @Published public var showsAccessibilityHint: Bool = false
     @Published public var cloudStatusText: String = "Synced"
+    /// View settings the panel renders from. The Settings View tab and the panel's
+    /// own view-options popover both edit this; changes re-render the panel live.
+    @Published public var settings: AppSettings
 
     private let query: HistoryQuery
     private let onClose: () -> Void
+    /// Propagates a popover edit back to the app's single source of truth (persist +
+    /// fan out). Defaulted to a no-op so tests can build a view model without it.
+    private let onSettingsChange: (AppSettings) -> Void
     private var cancellables: Set<AnyCancellable> = []
     private var allRows: [HistoryRow] = []
 
-    public init(query: HistoryQuery, onClose: @escaping () -> Void = {}) {
+    public init(
+        query: HistoryQuery,
+        settings: AppSettings = .default,
+        onClose: @escaping () -> Void = {},
+        onSettingsChange: @escaping (AppSettings) -> Void = { _ in }
+    ) {
         self.query = query
+        self.settings = settings
         self.onClose = onClose
+        self.onSettingsChange = onSettingsChange
         Publishers.CombineLatest($searchText.debounce(for: .milliseconds(120), scheduler: RunLoop.main),
                                  $activeFilter)
             .sink { [weak self] _, _ in self?.refilter() }
             .store(in: &cancellables)
+    }
+
+    /// Apply a view-settings change made in the panel popover: update the published
+    /// value (re-renders the panel) and propagate to the app for persistence + sync
+    /// with the Settings window. Use this for popover edits, not a direct assignment.
+    public func setSettings(_ new: AppSettings) {
+        settings = new
+        onSettingsChange(new)
     }
 
     public func onAppear() {

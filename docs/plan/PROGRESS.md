@@ -16,8 +16,8 @@ honoring every cross-track dependency.
 | 1 | feature-01 Decrypted row preview | F | none | done |
 | 2 | feature-02 Global hotkey + LaunchAgent | F | none | done |
 | 2.5 | infra-01 Settings persistence (inserted) | I | none | done |
-| 3 | ui-01 View settings foundation | U | none | next |
-| 4 | ui-02 Quick numbers | U | none | todo |
+| 3 | ui-01 View settings foundation | U | none | done* |
+| 4 | ui-02 Quick numbers | U | none | next |
 | 5 | ui-04 Row density + type indicator | U | U1 | todo |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | todo |
 | 7 | ui-06 Quick-strip mode | U | U1 | todo |
@@ -144,6 +144,44 @@ against the security checklist.
   without re-saving, so a login item removed externally is reflected in the UI but the
   stored flag updates only on the next user-driven save. Self-correcting; not worth a
   bootstrap write.
+
+### ui-01 View settings foundation — done* (2026-06-09)
+
+`done*` = code done, built, unit-tested, inline-reviewed; live UI screenshot
+verification pending (see UI-automation decision below).
+
+**What changed.**
+- `AppSettings` gains six view fields + two enums (`RowDensity`, `TypeIndicator`)
+  in `Settings.swift`: `previewPaneEnabled` (true), `rowDensity` (.comfortable),
+  `typeIndicator` (.chip), `inlineActions` (true), `quickStripMode` (false),
+  `pasteOnSelect` (false). Non-breaking field-addition pattern, persisted via infra-01.
+- `HistoryPanelViewModel` holds `@Published var settings` + `setSettings(_:)` which
+  publishes and propagates via an `onSettingsChange` callback. Non-breaking init
+  (new params defaulted).
+- `SettingsView`: new **View** tab. `ViewSettingsControls` (shared view) renders the
+  six controls and is used verbatim by both the View tab and the panel popover, so
+  they can't drift.
+- `HistoryPanelView`: a view-options button (slider icon) in the search header opens
+  a popover with `ViewSettingsControls`, bound through `setSettings`. Header buttons
+  extracted to dodge a Swift type-check timeout.
+- `HistoryRowView`: takes `density`, applies it to vertical padding (the proof-of-
+  reactivity consumer).
+- `AppDelegate`: `openPanel` seeds the VM with `settings` + an `onSettingsChange`
+  that routes to `update(settings:)`; `update` pushes `panelVM?.settings` directly
+  (no callback loop) so a Settings-window change reflects in an open panel live.
+- Tests: 2 VM (`setSettings` propagates; direct assignment doesn't loop) + 2 settings
+  (view-field round-trip/back-compat; enum rawValue stability). Suite 61 → 65, green.
+
+**Scope boundary (important for the next UI plans).** ui-01 is the *foundation* plus
+ONE visible consumer (`rowDensity` → row padding). The other five controls persist and
+sync but have no visible panel effect yet; their behaviors land in their own plans:
+preview pane → ui-05, inline actions + paste-on-select → ui-03, full density layouts +
+type-indicator color bar → ui-04, quick strip → ui-06. Each reads the field ui-01
+already wired. Don't re-add the fields; consume them.
+
+**Sync model later plans rely on.** The panel VM's `settings` is the live source for
+the open panel. Edit it from the popover via `setSettings` (publishes + propagates);
+push external changes via direct `panelVM?.settings =` assignment (no propagate).
 
 ## Discovered cross-cutting gaps (need their own plans)
 

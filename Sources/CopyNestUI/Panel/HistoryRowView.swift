@@ -11,6 +11,7 @@ struct HistoryRowView: View {
     let row: HistoryRow
     let isSelected: Bool
     let isMasked: Bool
+    var density: RowDensity = .comfortable
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -24,7 +25,7 @@ struct HistoryRowView: View {
             trailingMeta
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, density.verticalPadding)
         .contentShape(Rectangle())
     }
 
@@ -113,6 +114,19 @@ enum ByteSizeFormat {
         f.countStyle = .file
         return f
     }()
+}
+
+private extension RowDensity {
+    /// ui-01 wires density to row spacing only; ui-04 extends it to full layouts
+    /// (font sizes, line limits, the rich multi-line row). `comfortable` keeps the
+    /// pre-ui-01 padding so the default look is unchanged.
+    var verticalPadding: CGFloat {
+        switch self {
+        case .compact: return 5
+        case .comfortable: return 10
+        case .rich: return 16
+        }
+    }
 }
 
 private extension PrimaryType {

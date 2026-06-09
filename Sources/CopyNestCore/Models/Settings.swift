@@ -25,6 +25,16 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var watchedFolders: [WatchedFolder]
     public var launchAtLogin: Bool
 
+    // View settings (ui-01): one source of truth for what the panel lets the user
+    // tune. The panel reads these reactively; the Settings View tab and the panel
+    // popover both write the same fields.
+    public var previewPaneEnabled: Bool
+    public var rowDensity: RowDensity
+    public var typeIndicator: TypeIndicator
+    public var inlineActions: Bool
+    public var quickStripMode: Bool
+    public var pasteOnSelect: Bool
+
     public static let defaultDeniedBundleIDs: Set<String> = [
         "com.agilebits.onepassword7",
         "com.agilebits.onepassword-osx-helper",
@@ -55,6 +65,12 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.screenshotAutoCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotAutoCaptureEnabled) ?? fallback.screenshotAutoCaptureEnabled
         self.watchedFolders = try c.decodeIfPresent([WatchedFolder].self, forKey: .watchedFolders) ?? fallback.watchedFolders
         self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? fallback.launchAtLogin
+        self.previewPaneEnabled = try c.decodeIfPresent(Bool.self, forKey: .previewPaneEnabled) ?? fallback.previewPaneEnabled
+        self.rowDensity = try c.decodeIfPresent(RowDensity.self, forKey: .rowDensity) ?? fallback.rowDensity
+        self.typeIndicator = try c.decodeIfPresent(TypeIndicator.self, forKey: .typeIndicator) ?? fallback.typeIndicator
+        self.inlineActions = try c.decodeIfPresent(Bool.self, forKey: .inlineActions) ?? fallback.inlineActions
+        self.quickStripMode = try c.decodeIfPresent(Bool.self, forKey: .quickStripMode) ?? fallback.quickStripMode
+        self.pasteOnSelect = try c.decodeIfPresent(Bool.self, forKey: .pasteOnSelect) ?? fallback.pasteOnSelect
     }
 
     public init(
@@ -75,7 +91,13 @@ public struct AppSettings: Codable, Hashable, Sendable {
         pollingBoostSeconds: TimeInterval,
         screenshotAutoCaptureEnabled: Bool,
         watchedFolders: [WatchedFolder],
-        launchAtLogin: Bool = false      // appended, defaulted -> keeps the positional init source-compatible
+        launchAtLogin: Bool = false,      // appended, defaulted -> keeps the positional init source-compatible
+        previewPaneEnabled: Bool = true,
+        rowDensity: RowDensity = .comfortable,
+        typeIndicator: TypeIndicator = .chip,
+        inlineActions: Bool = true,
+        quickStripMode: Bool = false,
+        pasteOnSelect: Bool = false
     ) {
         self.maxItems = maxItems
         self.maxImageBytes = maxImageBytes
@@ -95,6 +117,12 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.screenshotAutoCaptureEnabled = screenshotAutoCaptureEnabled
         self.watchedFolders = watchedFolders
         self.launchAtLogin = launchAtLogin
+        self.previewPaneEnabled = previewPaneEnabled
+        self.rowDensity = rowDensity
+        self.typeIndicator = typeIndicator
+        self.inlineActions = inlineActions
+        self.quickStripMode = quickStripMode
+        self.pasteOnSelect = pasteOnSelect
     }
 
     public static let `default` = AppSettings(
@@ -126,8 +154,26 @@ public struct AppSettings: Codable, Hashable, Sendable {
         watchedFolders: [],
         // Consent-first: never install a login item the user didn't ask for (CLAUDE.md §1/§6).
         // It's a one-toggle opt-in in General settings instead.
-        launchAtLogin: false
+        launchAtLogin: false,
+        previewPaneEnabled: true,
+        rowDensity: .comfortable,
+        typeIndicator: .chip,
+        inlineActions: true,
+        quickStripMode: false,
+        pasteOnSelect: false
     )
+}
+
+/// Row height/spacing in the history panel. ui-01 wires this to row padding; the
+/// full per-density layouts live in ui-04.
+public enum RowDensity: String, Codable, Hashable, Sendable, CaseIterable {
+    case compact, comfortable, rich
+}
+
+/// How a row signals its category: an icon chip (shipped) or a leading color bar
+/// (ui-04). The field is the source of truth; ui-04 renders the bar variant.
+public enum TypeIndicator: String, Codable, Hashable, Sendable, CaseIterable {
+    case chip, bar
 }
 
 public enum TTLOption: Codable, Hashable, Sendable {

@@ -9,6 +9,7 @@ import CopyNestCore
 
 public struct HistoryPanelView: View {
     @ObservedObject var viewModel: HistoryPanelViewModel
+    @State private var showViewOptions = false
 
     public init(viewModel: HistoryPanelViewModel) {
         self.viewModel = viewModel
@@ -42,15 +43,42 @@ public struct HistoryPanelView: View {
             Text("⌥⌘V")
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.tertiary)
-            Button {
-                viewModel.close()
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.borderless)
+            viewOptionsButton
+            closeButton
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    private var viewOptionsButton: some View {
+        Button { showViewOptions.toggle() } label: {
+            Image(systemName: "slider.horizontal.3")
+        }
+        .buttonStyle(.borderless)
+        .help("View options")
+        .popover(isPresented: $showViewOptions, arrowEdge: .top) {
+            viewOptionsPopover
+        }
+    }
+
+    private var closeButton: some View {
+        Button { viewModel.close() } label: {
+            Image(systemName: "xmark")
+        }
+        .buttonStyle(.borderless)
+    }
+
+    /// Same controls as the Settings View tab, writing through the view model so a
+    /// change here re-renders the panel immediately and propagates to the app.
+    private var viewOptionsPopover: some View {
+        Form {
+            ViewSettingsControls(settings: Binding(
+                get: { viewModel.settings },
+                set: { viewModel.setSettings($0) }
+            ))
+        }
+        .padding(12)
+        .frame(width: 280)
     }
 
     private var categoryPills: some View {
@@ -78,7 +106,8 @@ public struct HistoryPanelView: View {
                     HistoryRowView(
                         row: row,
                         isSelected: viewModel.selectedID == row.id,
-                        isMasked: viewModel.isMaskedForRecording
+                        isMasked: viewModel.isMaskedForRecording,
+                        density: viewModel.settings.rowDensity
                     )
                     .onTapGesture { viewModel.select(row.id) }
                     .background(viewModel.selectedID == row.id ? Color.accentColor.opacity(0.12) : Color.clear)

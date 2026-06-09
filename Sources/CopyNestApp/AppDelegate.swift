@@ -46,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let previousLaunchAtLogin = self.settings.launchAtLogin
         self.settings = settings
         settingsStore.save(settings)
+        // Reflect a Settings-window change in an open panel live (and re-affirm a
+        // popover change harmlessly). Setting it directly, not via setSettings, so
+        // this push doesn't loop back through onSettingsChange.
+        panelVM?.settings = settings
         Task { await poller?.updateSettings(settings) }
         Task { await coordinator?.updateSettings(settings) }
         Task { await screenshotWatcher?.updateSettings(settings) }
@@ -142,7 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
         guard let dbQueue, let crypto else { return }
         let query = HistoryQuery(dbQueue: dbQueue, crypto: crypto)
-        let vm = HistoryPanelViewModel(query: query) { [weak self] in self?.panel?.hide() }
+        let vm = HistoryPanelViewModel(
+            query: query,
+            settings: settings,
+            onClose: { [weak self] in self?.panel?.hide() },
+            onSettingsChange: { [weak self] in self?.update(settings: $0) }
+        )
         vm.showsAccessibilityHint = !AccessibilityPermission.isGranted
         self.panelVM = vm
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))

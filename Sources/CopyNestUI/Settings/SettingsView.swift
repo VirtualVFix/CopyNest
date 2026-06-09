@@ -19,6 +19,8 @@ public struct SettingsView: View {
         TabView {
             GeneralTab(settings: $settings)
                 .tabItem { Label("General", systemImage: "gearshape") }
+            ViewTab(settings: $settings)
+                .tabItem { Label("View", systemImage: "slider.horizontal.3") }
             CaptureTab(settings: $settings)
                 .tabItem { Label("Capture", systemImage: "doc.on.clipboard") }
             SecurityTab(settings: $settings)
@@ -30,6 +32,43 @@ public struct SettingsView: View {
         }
         .frame(width: 580, height: 480)
         .padding(20)
+    }
+}
+
+/// The view-settings controls, shared verbatim between the Settings View tab and the
+/// panel's view-options popover so the two surfaces can never drift. Both bind to the
+/// same `AppSettings`; the popover's binding routes writes through the panel view model.
+struct ViewSettingsControls: View {
+    @Binding var settings: AppSettings
+    var body: some View {
+        Toggle("Show preview pane", isOn: $settings.previewPaneEnabled)
+        Picker("Row density", selection: $settings.rowDensity) {
+            Text("Compact").tag(RowDensity.compact)
+            Text("Comfortable").tag(RowDensity.comfortable)
+            Text("Rich").tag(RowDensity.rich)
+        }
+        Picker("Type indicator", selection: $settings.typeIndicator) {
+            Text("Icon chip").tag(TypeIndicator.chip)
+            Text("Color bar").tag(TypeIndicator.bar)
+        }
+        Toggle("Inline row actions", isOn: $settings.inlineActions)
+        Toggle("Quick-strip mode", isOn: $settings.quickStripMode)
+        Toggle("Paste on select", isOn: $settings.pasteOnSelect)
+    }
+}
+
+private struct ViewTab: View {
+    @Binding var settings: AppSettings
+    var body: some View {
+        Form {
+            Section {
+                ViewSettingsControls(settings: $settings)
+            } footer: {
+                Text("The same controls are in the panel's view-options popover; both stay in sync.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 

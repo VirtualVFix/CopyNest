@@ -72,4 +72,35 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(loaded.launchAtLogin, AppSettings.default.launchAtLogin)
         XCTAssertEqual(loaded.categoryTTLs, AppSettings.default.categoryTTLs)
     }
+
+    // ui-01 view fields persist, and a blob written before they existed loads the
+    // view defaults rather than nil/garbage.
+    func testViewSettingsRoundTripAndBackCompat() {
+        let (store, defaults, key) = makeStore()
+        var s = AppSettings.default
+        s.previewPaneEnabled = false
+        s.rowDensity = .rich
+        s.typeIndicator = .bar
+        s.inlineActions = false
+        s.quickStripMode = true
+        s.pasteOnSelect = true
+        store.save(s)
+        XCTAssertEqual(store.load(), s)
+
+        defaults.set(Data(#"{"maxItems": 25}"#.utf8), forKey: key)
+        let loaded = store.load()
+        XCTAssertTrue(loaded.previewPaneEnabled)
+        XCTAssertEqual(loaded.rowDensity, .comfortable)
+        XCTAssertEqual(loaded.typeIndicator, .chip)
+        XCTAssertTrue(loaded.inlineActions)
+        XCTAssertFalse(loaded.quickStripMode)
+        XCTAssertFalse(loaded.pasteOnSelect)
+    }
+
+    // These rawValues land in persisted JSON, so reordering or renaming a case would
+    // silently break old blobs. Pin them.
+    func testViewEnumRawValuesAreStable() {
+        XCTAssertEqual(RowDensity.allCases.map(\.rawValue), ["compact", "comfortable", "rich"])
+        XCTAssertEqual(TypeIndicator.allCases.map(\.rawValue), ["chip", "bar"])
+    }
 }
