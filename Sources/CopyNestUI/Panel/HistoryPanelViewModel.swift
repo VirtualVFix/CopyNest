@@ -153,12 +153,40 @@ public final class HistoryPanelViewModel: ObservableObject {
         (settings.pasteOnSelect && !settings.previewPaneEnabled) ? .paste : .select
     }
 
+    /// Reflect the outcome of an auto-paste attempt in the one-key-paste hint. `.notPermitted`
+    /// (Accessibility missing) turns the hint on so the user learns why nothing pasted; a
+    /// `.posted` success clears it. `.disabled` (auto-paste off) and `.eventCreationFailed`
+    /// leave the hint as-is: neither is an Accessibility-grant problem.
+    public func notePasteResult(_ result: AutoPasteResult) {
+        switch result {
+        case .notPermitted: showsAccessibilityHint = true
+        case .posted: showsAccessibilityHint = false
+        case .disabled, .eventCreationFailed: break
+        }
+    }
+
     public func onAppear() {
         Task { await reload() }
     }
 
     public func select(_ id: UUID) {
         selectedID = id
+    }
+
+    /// Move the selection by `offset` within the currently navigable rows, clamped to the
+    /// ends (no wrap). The navigable set follows the layout: the full list navigates all
+    /// `rows`, the strip navigates only its visible cells (`stripRows`, the first ≤9) so the
+    /// selection can't run off into rows the strip doesn't render. No-op on an empty set;
+    /// lands on the first item when nothing is selected yet. Pure → unit-tested.
+    public func moveSelection(by offset: Int) {
+        let navigable = displayMode == .strip ? stripRows : rows
+        guard !navigable.isEmpty else { return }
+        guard let current = navigable.firstIndex(where: { $0.id == selectedID }) else {
+            selectedID = navigable.first?.id
+            return
+        }
+        let target = min(max(current + offset, 0), navigable.count - 1)
+        selectedID = navigable[target].id
     }
 
     public func close() {

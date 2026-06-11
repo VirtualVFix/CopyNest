@@ -42,6 +42,9 @@ public actor PasteboardPoller {
     private var lastChangeCount: Int
     private var task: Task<Void, Never>?
     private var boostedUntil: Date?
+    /// changeCounts produced by CopyNest's own paste write, to advance past without ticking
+    /// so we never re-capture what we just re-placed. Pruned as the count moves past them.
+    private var skipChangeCounts: Set<Int> = []
 
     public init(snapshot: PasteboardSnapshotting = SystemPasteboardSnapshot(), settings: AppSettings = .default) {
         self.snapshot = snapshot
@@ -69,6 +72,15 @@ public actor PasteboardPoller {
         boostedUntil = Date().addingTimeInterval(settings.pollingBoostSeconds)
     }
 
+    /// Mark a changeCount as CopyNest's own paste write so the next poll advances past it
+    /// without ticking. Registered before the synthesized ⌘V, so it wins the race with the
+    /// poll timer in practice. Pruning happens in the poll loop, so a paste made while
+    /// capture is paused leaves an entry until polling resumes — bounded by pastes-while-
+    /// paused and cleared on the first resumed tick (everything `<= current` is dropped).
+    public func skipChangeCount(_ count: Int) {
+        skipChangeCounts.insert(count)
+    }
+
     private func currentHz() -> Double {
         if let until = boostedUntil, until > Date() {
             return settings.pollingBoostHz
@@ -84,6 +96,14 @@ public actor PasteboardPoller {
             let current = snapshot.changeCount
             if current != lastChangeCount {
                 lastChangeCount = current
+                let selfWrite = skipChangeCounts.remove(current) != nil
+                // changeCount is monotonic; drop any markers we've now moved past so the set
+                // can't grow when a self-write is overtaken by a real copy before the poll.
+                // Guarded because the set is empty on the overwhelming majority of ticks.
+                if !skipChangeCounts.isEmpty {
+                    skipChangeCounts = skipChangeCounts.filter { $0 > current }
+                }
+                if selfWrite { continue }
                 await tick(snapshot)
             }
         }

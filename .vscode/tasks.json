@@ -61,39 +61,39 @@
       "problemMatcher": ["$swiftc"],
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
-    {
-      "type": "shell",
-      "label": "make: app (.app debug)",
-      "detail": "make app -- build the .app via Xcode (Debug; signed if DEVELOPMENT_TEAM set)",
-      "command": "make",
-      "args": ["app"],
-      "group": "build",
-      "problemMatcher": ["$swiftc"]
-    },
-    {
-      "type": "shell",
-      "label": "make: app-release (.app release)",
-      "detail": "make app-release -- build the .app via Xcode (Release)",
-      "command": "make",
-      "args": ["app-release"],
-      "group": "build",
-      "problemMatcher": ["$swiftc"]
-    },
-    {
-      "type": "shell",
-      "label": "make: project (generate .xcodeproj)",
-      "detail": "make project -- regenerate CopyNest.xcodeproj from project.yml",
-      "command": "make",
-      "args": ["project"],
-      "problemMatcher": []
-    },
-    {
-      "type": "shell",
-      "label": "make: clean",
-      "detail": "make clean -- remove .build and the generated Xcode project",
-      "command": "make",
-      "args": ["clean"],
-      "problemMatcher": []
-    }
+    // {
+    //   "type": "shell",
+    //   "label": "make: app (.app debug)",
+    //   "detail": "make app -- build the .app via Xcode (Debug; signed if DEVELOPMENT_TEAM set)",
+    //   "command": "make",
+    //   "args": ["app"],
+    //   "group": "build",
+    //   "problemMatcher": ["$swiftc"]
+    // },
+    // {
+    //   "type": "shell",
+    //   "label": "make: app-release (.app release)",
+    //   "detail": "make app-release -- build the .app via Xcode (Release)",
+    //   "command": "make",
+    //   "args": ["app-release"],
+    //   "group": "build",
+    //   "problemMatcher": ["$swiftc"]
+    // },
+    // {
+    //   "type": "shell",
+    //   "label": "make: project (generate .xcodeproj)",
+    //   "detail": "make project -- regenerate CopyNest.xcodeproj from project.yml",
+    //   "command": "make",
+    //   "args": ["project"],
+    //   "problemMatcher": []
+    // },
+    // {
+    //   "type": "shell",
+    //   "label": "make: clean",
+    //   "detail": "make clean -- remove .build and the generated Xcode project",
+    //   "command": "make",
+    //   "args": ["clean"],
+    //   "problemMatcher": []
+    // }
   ]
 }

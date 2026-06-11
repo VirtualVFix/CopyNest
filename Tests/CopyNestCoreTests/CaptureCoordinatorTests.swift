@@ -89,6 +89,34 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertEqual(inserted, 1, "second identical copy must dedupe, not re-insert")
         XCTAssertEqual(skipped.last, .duplicate)
     }
+
+    func testStoreInsertFailureIsHandledNotSkipped() async {
+        // A failing store write is logged (error type only) and swallowed: it must not crash
+        // and must NOT fire onSkip, which is reserved for policy skips (marker/denied/etc.),
+        // not infrastructure failure. The empty-catch this replaced hid the failure entirely.
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("boom".utf8)])
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: ThrowingStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertNil(skipped.last, "a store failure is not a skip reason")
+    }
+}
+
+private struct FakeStoreError: Error {}
+
+private actor ThrowingStore: ClipStoring {
+    func insert(_ item: ClipItem) async throws { throw FakeStoreError() }
+    func recentHash() async -> Data? { nil }
+    func touchLastSeen(hash: Data) async throws {}
+    func enforceCapacity(maxItems: Int) async throws {}
 }
 
 private final class FakePasteboard: PasteboardSnapshotting, @unchecked Sendable {

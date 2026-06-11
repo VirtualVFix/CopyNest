@@ -176,6 +176,67 @@ final class HistoryPanelViewModelTests: XCTestCase {
         XCTAssertFalse(fired)
     }
 
+    // MARK: - Arrow-key selection navigation
+
+    func testMoveSelectionDownAdvancesAndClampsAtLast() throws {
+        let vm = try makeViewModel()
+        let r0 = makeRow(); let r1 = makeRow()
+        vm.rows = [r0, r1]
+        vm.selectedID = r0.id
+
+        vm.moveSelection(by: 1)
+        XCTAssertEqual(vm.selectedID, r1.id)
+
+        vm.moveSelection(by: 1) // already last -> clamp, no wrap
+        XCTAssertEqual(vm.selectedID, r1.id)
+    }
+
+    func testMoveSelectionUpRetreatsAndClampsAtFirst() throws {
+        let vm = try makeViewModel()
+        let r0 = makeRow(); let r1 = makeRow()
+        vm.rows = [r0, r1]
+        vm.selectedID = r1.id
+
+        vm.moveSelection(by: -1)
+        XCTAssertEqual(vm.selectedID, r0.id)
+
+        vm.moveSelection(by: -1) // already first -> clamp, no wrap
+        XCTAssertEqual(vm.selectedID, r0.id)
+    }
+
+    func testMoveSelectionWithNoSelectionLandsOnFirst() throws {
+        let vm = try makeViewModel()
+        let r0 = makeRow(); let r1 = makeRow()
+        vm.rows = [r0, r1]
+        vm.selectedID = nil
+
+        vm.moveSelection(by: 1)
+        XCTAssertEqual(vm.selectedID, r0.id)
+    }
+
+    func testMoveSelectionOnEmptyListIsNoOp() throws {
+        let vm = try makeViewModel()
+        vm.rows = []
+        vm.selectedID = nil
+
+        vm.moveSelection(by: 1)
+        XCTAssertNil(vm.selectedID)
+    }
+
+    func testMoveSelectionInStripClampsToVisibleCells() throws {
+        let vm = try makeViewModel()
+        let rows = (0..<12).map { _ in makeRow() }
+        vm.rows = rows
+        vm.displayMode = .strip
+        vm.selectedID = rows.first?.id
+
+        // The strip shows only the first `cellCount` rows; navigation must not run past them
+        // into rows the strip doesn't render.
+        for _ in 0..<20 { vm.moveSelection(by: 1) }
+
+        XCTAssertEqual(vm.selectedID, rows[QuickStripView.cellCount - 1].id)
+    }
+
     // MARK: - ui-03: inline actions + paste-on-select
 
     // 1. The Pin button reaches the app with the right row id, exactly once.
@@ -483,6 +544,29 @@ final class HistoryPanelViewModelTests: XCTestCase {
 
         let short = makeRow(primaryType: .credential, preview: "ab")
         XCTAssertEqual(maskedDisplay(for: short, isMasked: false), .masked(count: 8))
+    }
+
+    // MARK: - Auto-paste result -> Accessibility hint
+
+    func testNotPermittedTurnsOnAccessibilityHint() throws {
+        let vm = try makeViewModel()
+        vm.showsAccessibilityHint = false
+        vm.notePasteResult(.notPermitted)
+        XCTAssertTrue(vm.showsAccessibilityHint, "a missing Accessibility grant must surface the hint")
+    }
+
+    func testPostedClearsAccessibilityHint() throws {
+        let vm = try makeViewModel()
+        vm.showsAccessibilityHint = true
+        vm.notePasteResult(.posted)
+        XCTAssertFalse(vm.showsAccessibilityHint)
+    }
+
+    func testDisabledLeavesAccessibilityHintUnchanged() throws {
+        let vm = try makeViewModel()
+        vm.showsAccessibilityHint = true
+        vm.notePasteResult(.disabled)
+        XCTAssertTrue(vm.showsAccessibilityHint, "auto-paste being off is not an Accessibility problem")
     }
 }
 #endif

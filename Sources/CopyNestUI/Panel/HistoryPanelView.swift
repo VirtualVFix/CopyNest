@@ -74,6 +74,16 @@ public struct HistoryPanelView: View {
                 return nil
             }
 
+            // Arrow navigation, axis matched to the layout: ↑/↓ in the full list, ←/→ in the
+            // quick strip (ArrowNavigation maps the keycode per mode; nil = not our axis).
+            let navigated = MainActor.assumeIsolated { () -> Bool in
+                guard let offset = ArrowNavigation.selectionOffset(keyCode: event.keyCode, mode: viewModel.displayMode)
+                else { return false }
+                viewModel.moveSelection(by: offset)
+                return true
+            }
+            if navigated { return nil }
+
             // Quick numbers: ⌘1-9 always; bare 1-9 only when search is empty (so a digit
             // can still start a search). Both paste the Nth visible row.
             if let digit = event.charactersIgnoringModifiers.flatMap({ Int($0) }), (1...9).contains(digit) {
@@ -169,33 +179,42 @@ public struct HistoryPanelView: View {
     }
 
     private var rowList: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(viewModel.rows.enumerated()), id: \.element.id) { index, row in
-                    HistoryRowView(
-                        row: row,
-                        isSelected: viewModel.selectedID == row.id,
-                        isMasked: viewModel.isMaskedForRecording,
-                        density: viewModel.settings.rowDensity,
-                        typeIndicator: viewModel.settings.typeIndicator,
-                        quickNumber: index < 9 ? index + 1 : nil,
-                        inlineActions: viewModel.settings.inlineActions,
-                        onPasteRow: { viewModel.pasteRow(id: row.id, asPlainText: false) },
-                        onPinRow: { viewModel.togglePin(rowID: row.id) },
-                        onDeleteRow: { viewModel.delete(rowID: row.id) }
-                    )
-                    .onTapGesture {
-                        // A click on the row BODY: select today; paste-and-close only in
-                        // the paste-on-select + preview-off corner (ui-05 makes it
-                        // reachable). The inline buttons consume their own hits, so this
-                        // never fires for a Paste/Pin/Delete press.
-                        viewModel.tapAction() == .paste
-                            ? viewModel.pasteRow(id: row.id, asPlainText: false)
-                            : viewModel.select(row.id)
+        // ScrollViewReader so ↑/↓ keyboard navigation can keep the selected row on screen
+        // (the selection can otherwise move out of view in a long list).
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(viewModel.rows.enumerated()), id: \.element.id) { index, row in
+                        HistoryRowView(
+                            row: row,
+                            isSelected: viewModel.selectedID == row.id,
+                            isMasked: viewModel.isMaskedForRecording,
+                            density: viewModel.settings.rowDensity,
+                            typeIndicator: viewModel.settings.typeIndicator,
+                            quickNumber: index < 9 ? index + 1 : nil,
+                            inlineActions: viewModel.settings.inlineActions,
+                            onPasteRow: { viewModel.pasteRow(id: row.id, asPlainText: false) },
+                            onPinRow: { viewModel.togglePin(rowID: row.id) },
+                            onDeleteRow: { viewModel.delete(rowID: row.id) }
+                        )
+                        .onTapGesture {
+                            // A click on the row BODY: select today; paste-and-close only in
+                            // the paste-on-select + preview-off corner (ui-05 makes it
+                            // reachable). The inline buttons consume their own hits, so this
+                            // never fires for a Paste/Pin/Delete press.
+                            viewModel.tapAction() == .paste
+                                ? viewModel.pasteRow(id: row.id, asPlainText: false)
+                                : viewModel.select(row.id)
+                        }
+                        .background(viewModel.selectedID == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
+                        .id(row.id)
+                        Divider()
                     }
-                    .background(viewModel.selectedID == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
-                    Divider()
                 }
+            }
+            .onChange(of: viewModel.selectedID) { _, id in
+                guard let id else { return }
+                withAnimation(.easeInOut(duration: 0.12)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
     }

@@ -22,8 +22,9 @@ honoring every cross-track dependency.
 | 4.5 | infra-03 Build tooling / Makefile entry point (user-requested) | I | none | done |
 | 5 | ui-04 Row density + type indicator | U | U1 | done |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | done |
-| 7 | ui-06 Quick-strip mode | U | U1 | done* |
-| 8 | ui-05 Preview pane + Space peek | U | U1, F1 | next |
+| 7 | ui-06 Quick-strip mode | U | U1 | done |
+| 7.6 | fix-01 Panel show / hotkey / paste / capture (inserted) | X | U6, I2 | implemented* |
+| 8 | ui-05 Preview pane + Space peek | U | U1, F1 | in progress |
 | 9 | feature-03 FTS5 search | F | F1 | todo |
 | 10 | feature-09 OCR image text | F | F3 | todo |
 | 11 | feature-04 Masked-while-recording | F | none | todo |
@@ -481,6 +482,66 @@ item is the user's re-test of the three fixes (esp. #3) and a call on the 1040pt
 Driving note: both the menu and ⌥⌘V call `showOrToggleStrip`; the strip→full expand likely needs
 the global ⌥⌘V (signed bundle + Accessibility), since opening the menu bar can hide the strip.
 
+### fix-01 Panel show / hotkey / paste / capture — implemented* (2026-06-11)
+
+`implemented*` = code done, built, unit-tested (133), user live pass pending. Resolves the
+three user-reported regressions and the open ui-06 item #3 (panel not showing immediately).
+
+**Root causes found (code read + live machine state).**
+- **Panel ghosting / shows only with Settings, hotkey "dead".** `PanelWindow.hidesOnDeactivate`
+  was `true`. CopyNest is `.accessory` showing a `.nonactivatingPanel`, so it's almost always
+  inactive; once Settings/About activated the app and it deactivated, AppKit captured the panel
+  into its hide-on-deactivate set, `makeKeyAndOrderFront` while inactive stopped surfacing it,
+  and it re-appeared on the next activation (i.e. with Settings). This is the deeper issue ui-06
+  flagged as pending.
+- **"Needs several calls".** Leftover defaults from the ui-06 automation session
+  (`{"quickStripMode":true}`, plus `CopyNestDebugAllowScreenCapture=1`) made ⌥⌘V open the strip;
+  a second press expanded it. Cleaned from the user's `ai.copynest.CopyNest` domain; quick-strip
+  off by default again.
+- **Paste lands in the wrong app.** `rememberActiveApp()` ran only on the panel's first creation,
+  so later pastes re-activated a stale app before ⌘V.
+- **Paste silently no-ops.** `AutoPasteResult` was discarded; a missing Accessibility grant gave
+  no feedback (common with dev-build TCC churn).
+- **Capture had no observability.** `onSkip` nil and `store.insert` errors swallowed in an empty
+  catch — a skip or failure was invisible. No static capture defect found; DB mtime matched the
+  test-session evening (consistent with "app wasn't running").
+
+**What changed.**
+- `PanelWindow`: `hidesOnDeactivate = false`; `resignKey()` closes on click-away, gated by
+  `keyWindowBelongsToPanel` (pure `ancestryContains` core) so the view-options popover (a child
+  window) doesn't dismiss the panel.
+- New pure `PanelShowPolicy.steps(isVisible:mode:)`: every invocation re-targets paste, every
+  visible one re-raises. `showOrToggleStrip` interprets it (the visible-strip branch now raises,
+  not just resizes). `openPanel` re-show refreshes the Accessibility hint.
+- `PasteCoordinator.rememberActiveApp`: injectable `frontmost`; ignores our own pid so a
+  CopyNest-frontmost moment (Settings up) doesn't clobber the real target.
+- `HistoryPanelViewModel.notePasteResult` + `AppDelegate.paste`: `.notPermitted` keeps the panel
+  open with the hint and prompts for Accessibility once per session; else hide as before.
+- Capture observability: privacy-safe `onSkip` log (reason + UTI types only) and an error-TYPE
+  log in the catch. Never clipboard content (CLAUDE.md §6 telemetry).
+- Self-recapture skip: `PasteCoordinator` reports its write's changeCount to
+  `PasteboardPoller.skipChangeCount`, so a pasted older clip isn't re-captured as a duplicate.
+
+**Arrow-key selection (found in the user's live pass).** The panel's key monitor never
+handled arrows, though `ui-design.md` specs "keyboard-first… move with arrows". Added
+`HistoryPanelViewModel.moveSelection(by:)` (clamped, no wrap, lands on first when nothing
+selected) and a pure `ArrowNavigation.selectionOffset(keyCode:mode:)` that matches the axis
+to the layout — ↑/↓ in the full list, ←/→ in the quick strip. `moveSelection` clamps to the
+navigable set (all rows in full, the visible cells in strip), and the full list is wrapped
+in a `ScrollViewReader` so the selection stays visible. +8 tests.
+
+**Tests.** +26 (115 → 141): `PanelDismissalTests` (ancestry walk + window-flag lock),
+`PanelShowPolicyTests` (the matrix + arrow-axis mapping), `PasteCoordinatorTests` (paste targeting
+incl. own-pid guard), `HistoryPanelViewModelTests` (`notePasteResult` + `moveSelection`), `CaptureCoordinatorTests`
+(throwing store doesn't crash/skip), `PasteboardPollerTests` (skipChangeCount). Note: `addChildWindow`
+segfaults under `swift test`, so the ancestry test uses a fake node tree, not real windows.
+
+**Skill hardening.** `copynest-ui-automation` gained a defaults snapshot/restore teardown so a
+live pass can't leave `quickStripMode`/debug flags in the user's real domain again; its stale
+`hidesOnDeactivate` guidance was updated (the panel now closes on click-away).
+
+Detail in `fix-01-panel-show-paste-capture.md`. Branch `claude/fix-01-panel-show-paste-capture`.
+
 ## Live UI verification (2026-06-09)
 
 Ran the real app via `copynest-ui-automation` (unbundled debug build with the
@@ -505,11 +566,14 @@ Not pixel-demoed (acceptable, covered otherwise):
   feature-01 with a real `ghp_` token.
 - Actual paste into another app: intrusive to drive; unit-tested.
 
-Gotchas for the next UI pass: the panel's `hidesOnDeactivate=true` means a pixel
-screencapture must keep CopyNest frontmost in the same pass; the AX-tree read is the
-reliable fallback. The ⌥⌘V global hotkey did NOT fire under the unbundled `swift run`
-(it works as a menu key-equivalent; needs the signed .app to confirm the system-wide
-hotkey). Opening via the status item works.
+Gotchas for the next UI pass: ~~the panel's `hidesOnDeactivate=true` means a pixel
+screencapture must keep CopyNest frontmost in the same pass~~ (UPDATED by fix-01:
+`hidesOnDeactivate` is now `false` and the panel closes on click-away/resign-key, so a
+screencapture pass must still keep the panel key — clicking elsewhere now dismisses it —
+but the ghosting that needed the workaround is gone; AX-tree read remains the reliable
+fallback). The ⌥⌘V global hotkey did NOT fire under the unbundled `swift run` (it works as
+a menu key-equivalent; needs the signed .app to confirm the system-wide hotkey). Opening
+via the status item works.
 
 ## Discovered cross-cutting gaps (need their own plans)
 

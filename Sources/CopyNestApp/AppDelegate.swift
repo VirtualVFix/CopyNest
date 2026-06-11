@@ -33,6 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var recordingDetector: ScreenRecordingDetector?
     private var screenshotWatcher: ScreenshotWatcher?
     private var paused: Bool = false
+    /// Set once we've shown the Accessibility prompt this launch, so a string of failed
+    /// auto-pastes doesn't pop the system dialog repeatedly.
+    private var promptedAccessibilityThisSession: Bool = false
     private let loginItems = LoginItemController(manager: SMAppServiceLoginItemManager())
     private let settingsStore = SettingsStore()
 
@@ -88,6 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.historyQuery = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
 
         let classifier = Classifier()
+        // The coordinator logs skips and store failures itself (reason + UTI types only,
+        // never content); `log stream --predicate 'category == "capture"'` shows why a copy
+        // wasn't stored. onSkip stays nil here (it's the test/metrics hook, not the logger).
         let coordinator = CaptureCoordinator(
             settings: settings,
             store: store,
@@ -106,7 +112,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.poller = poller
         startPolling(poller, coordinator: coordinator)
 
-        self.pasteCoordinator = PasteCoordinator()
+        // Report each paste write's changeCount to the poller so our own re-place isn't
+        // re-captured as a duplicate top row.
+        self.pasteCoordinator = PasteCoordinator(
+            onPasteboardWrite: { [weak poller] count in await poller?.skipChangeCount(count) }
+        )
 
         let recordingDetector = ScreenRecordingDetector()
         recordingDetector.start()
@@ -147,17 +157,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// The ⌥⌘V / menu matrix. Closed → open at the settings-default mode. Visible strip
     /// → expand to full (the $displayMode sub resizes the window). Visible full → re-show
     /// (raise/focus), never close: ⌥⌘V is "show me my clipboard", and close has the X,
-    /// click-away, the menu, and now ⎋.
+    /// click-away, the menu, and now ⎋. The step list comes from the pure `PanelShowPolicy`
+    /// so "every invocation re-targets paste and re-raises" is unit-locked.
     private func showOrToggleStrip() {
-        if panel?.isVisible == true, let vm = panelVM {
-            if vm.displayMode == .strip {
-                vm.expandToFull()
-            } else {
-                panel?.show()
+        let visible = panel?.isVisible == true
+        for step in PanelShowPolicy.steps(isVisible: visible, mode: panelVM?.displayMode ?? .full) {
+            switch step {
+            case .rememberPasteTarget: pasteCoordinator?.rememberActiveApp()
+            case .openFromClosed: openPanel()
+            case .expandToFull: panelVM?.expandToFull()
+            case .raise: panel?.show()
             }
-            return
         }
-        openPanel()
     }
 
     private func sizeWindow(for mode: PanelDisplayMode) {
@@ -175,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             // Re-derive the mode from settings on every open-from-hidden, then size the
             // window to it BEFORE show so a quick-strip user sees the strip each fresh open
             // (the panel is built once and retained, so this re-show branch must re-pick).
+            // Re-check Accessibility each open: a dev rebuild can revoke it (TCC identity
+            // churn), so the one-key-paste hint must reflect the current grant, not the
+            // value captured when the panel was first built.
+            panelVM?.showsAccessibilityHint = !AccessibilityPermission.isGranted
             panelVM?.requestOpen()
             sizeWindowToMode()
             panel.show()
@@ -209,7 +224,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] mode in self?.sizeWindow(for: mode) }
-        pasteCoordinator?.rememberActiveApp()
+        // The paste target is snapshotted by showOrToggleStrip's rememberPasteTarget step
+        // before this runs (and before the window takes key), so it isn't repeated here.
         sizeWindowToMode()
         window.show()
     }
@@ -217,19 +233,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// Decrypt a row's full content and paste it: rewrite the system clipboard and, if
     /// auto-paste is on, synthesize ⌘V into the previously focused app. A credential is
     /// re-placed with the ConcealedType marker (set in PasteCoordinator) so it isn't
-    /// re-captured. The panel hides once the paste is queued.
+    /// re-captured. The panel hides once the paste is queued, EXCEPT when auto-paste needs
+    /// the Accessibility grant we don't have: then it stays open showing the hint (a hint on
+    /// a hidden panel is useless) and we prompt for the grant once per session.
     private func paste(rowID: UUID, asPlainText: Bool) {
         guard let query = historyQuery, let pasteCoordinator else { return }
         let autoPaste = settings.autoPasteEnabled
         Task { [weak self] in
             guard let request = try? await query.pasteRequest(for: rowID) else { return }
-            _ = await pasteCoordinator.paste(
+            let result = await pasteCoordinator.paste(
                 request,
                 mode: asPlainText ? .plainTextOnly : .fullFormats,
                 autoPasteEnabled: autoPaste
             )
-            self?.panel?.hide()
+            guard let self else { return }
+            self.panelVM?.notePasteResult(result)
+            if result == .notPermitted {
+                self.promptForAccessibilityOnce()
+            } else {
+                self.panel?.hide()
+            }
         }
+    }
+
+    /// Show the system Accessibility prompt at most once per launch. Auto-paste needs the
+    /// grant to synthesize ⌘V; we ask the first time it's actually missing rather than
+    /// nagging at launch.
+    private func promptForAccessibilityOnce() {
+        guard !promptedAccessibilityThisSession else { return }
+        promptedAccessibilityThisSession = true
+        AccessibilityPermission.prompt()
     }
 
     /// Toggle a row's pinned flag, then refresh the open panel so the inline pin glyph

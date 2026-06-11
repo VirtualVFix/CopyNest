@@ -46,27 +46,53 @@ public final class PasteCoordinator {
     }
 
     private let pasteboard: NSPasteboard
-    private var capturedActiveApp: NSRunningApplication?
+    private let frontmost: () -> NSRunningApplication?
+    private let onPasteboardWrite: (Int) async -> Void
+    /// Internal getter (private setter) so the paste-targeting tests can assert which app
+    /// was remembered without a live workspace.
+    private(set) var capturedActiveApp: NSRunningApplication?
 
-    /// `pasteboard` is injectable so tests can assert against a private pasteboard
-    /// instead of mutating the user's real clipboard.
-    public init(pasteboard: NSPasteboard = .general) {
+    /// `pasteboard` and `frontmost` are injectable so tests can assert against a private
+    /// pasteboard and a stubbed frontmost app instead of mutating the user's real clipboard
+    /// or depending on the live workspace. `onPasteboardWrite` reports the changeCount our
+    /// own write produced so the poller can skip re-capturing it (default no-op for tests).
+    public init(
+        pasteboard: NSPasteboard = .general,
+        frontmost: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
+        onPasteboardWrite: @escaping (Int) async -> Void = { _ in }
+    ) {
         self.pasteboard = pasteboard
+        self.frontmost = frontmost
+        self.onPasteboardWrite = onPasteboardWrite
     }
 
+    /// Snapshot the app to paste back into. Ignore ourselves: when CopyNest is frontmost
+    /// (e.g. the Settings window is up) re-remembering would clobber the real target with
+    /// our own process, so a later ⌘V would fire into CopyNest. Keeping the previous target
+    /// is the safe choice.
     public func rememberActiveApp() {
-        capturedActiveApp = NSWorkspace.shared.frontmostApplication
+        guard let app = frontmost(),
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        capturedActiveApp = app
     }
 
     public func paste(_ request: PasteRequest, mode: Mode, autoPasteEnabled: Bool) async -> AutoPasteResult {
-        writeToPasteboard(request, mode: mode)
+        let writtenChangeCount = writeToPasteboard(request, mode: mode)
+        // Tell the poller to skip this changeCount BEFORE the keystroke so our own re-place
+        // isn't re-captured as a new top row (it would otherwise dedupe only against the most
+        // recent item, so a pasted OLDER clip reappears as a duplicate).
+        await onPasteboardWrite(writtenChangeCount)
         guard autoPasteEnabled else { return .disabled }
         await restoreActiveApp()
         try? await Task.sleep(nanoseconds: 60_000_000) // 60 ms: let focus settle (§4.5).
         return AutoPaster.sendCommandV()
     }
 
-    func writeToPasteboard(_ request: PasteRequest, mode: Mode) {
+    /// Writes the request to the pasteboard and returns the resulting `changeCount` (the
+    /// value the poller will observe), so a caller can mark it as a self-write to skip.
+    @discardableResult
+    func writeToPasteboard(_ request: PasteRequest, mode: Mode) -> Int {
         pasteboard.clearContents()
 
         switch mode {
@@ -89,6 +115,7 @@ public final class PasteCoordinator {
         if let source = request.sourceBundleID {
             pasteboard.setString(source, forType: NSPasteboard.PasteboardType(PasteboardMarker.source.rawValue))
         }
+        return pasteboard.changeCount
     }
 
     private func restoreActiveApp() async {

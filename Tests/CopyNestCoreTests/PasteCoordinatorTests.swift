@@ -105,5 +105,44 @@ final class PasteCoordinatorTests: XCTestCase {
         let source = NSPasteboard.PasteboardType(PasteboardMarker.source.rawValue)
         XCTAssertEqual(pb.string(forType: source), "com.example.app")
     }
+
+    // MARK: - Paste targeting (which app receives the synthesized ⌘V)
+
+    /// Any running app other than this test process, to stand in for the app the user was
+    /// in before opening the panel. Skips on the rare environment with no other app.
+    private func someOtherApp() throws -> NSRunningApplication {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        guard let other = NSWorkspace.shared.runningApplications.first(where: { $0.processIdentifier != ownPID })
+        else { throw XCTSkip("no other running app to stand in for a paste target") }
+        return other
+    }
+
+    func testRemembersFrontmostApp() throws {
+        let other = try someOtherApp()
+        let coordinator = PasteCoordinator(pasteboard: makePasteboard(), frontmost: { other })
+        coordinator.rememberActiveApp()
+        XCTAssertEqual(coordinator.capturedActiveApp?.processIdentifier, other.processIdentifier)
+    }
+
+    func testOwnProcessFrontmostDoesNotClobberPreviousTarget() throws {
+        let other = try someOtherApp()
+        var current: NSRunningApplication? = other
+        let coordinator = PasteCoordinator(pasteboard: makePasteboard(), frontmost: { current })
+        coordinator.rememberActiveApp()                 // user was in `other`
+        current = .current                              // CopyNest itself is now frontmost (Settings up)
+        coordinator.rememberActiveApp()
+        XCTAssertEqual(coordinator.capturedActiveApp?.processIdentifier, other.processIdentifier,
+                       "remembering ourselves would send the next ⌘V into CopyNest")
+    }
+
+    func testNilFrontmostKeepsPreviousTarget() throws {
+        let other = try someOtherApp()
+        var current: NSRunningApplication? = other
+        let coordinator = PasteCoordinator(pasteboard: makePasteboard(), frontmost: { current })
+        coordinator.rememberActiveApp()
+        current = nil
+        coordinator.rememberActiveApp()
+        XCTAssertEqual(coordinator.capturedActiveApp?.processIdentifier, other.processIdentifier)
+    }
 }
 #endif

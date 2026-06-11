@@ -23,7 +23,14 @@ public final class PanelWindow: NSPanel {
         )
         self.isFloatingPanel = true
         self.level = .floating
-        self.hidesOnDeactivate = true
+        // NOT hidesOnDeactivate: this is an accessory app showing a non-activating panel,
+        // so the app is almost always "inactive". hidesOnDeactivate would drop the panel
+        // into AppKit's hidden-by-deactivate set once anything (Settings/About) activates
+        // the app and it deactivates again; the panel then refuses to surface on
+        // makeKeyAndOrderFront while inactive and re-appears on the next activation (i.e.
+        // ghosting in alongside the Settings window). Click-away close is done explicitly
+        // in resignKey() instead.
+        self.hidesOnDeactivate = false
         self.titleVisibility = .hidden
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = true
@@ -62,6 +69,43 @@ public final class PanelWindow: NSPanel {
 
     public func hide() {
         orderOut(nil)
+    }
+
+    /// Click-away / focus-loss close. We replace the dropped `hidesOnDeactivate` with an
+    /// explicit dismiss: when the panel loses key status and key did NOT move to one of the
+    /// panel's own child windows, close it. The check is deferred a turn because the
+    /// key-window handoff isn't settled while `resignKey()` runs (NSApp.keyWindow can still
+    /// read the old value or nil), which would misfire.
+    public override func resignKey() {
+        super.resignKey()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isVisible else { return }
+            if !Self.keyWindowBelongsToPanel(NSApp.keyWindow, panel: self) {
+                self.hide()
+            }
+        }
+    }
+
+    /// True when `keyWindow` is the panel itself or one of its descendant child windows.
+    /// The view-options popover (HistoryPanelView) opens as a child window of the panel and
+    /// takes key, which would otherwise read as a click-away and dismiss the panel; walking
+    /// the `parent` chain back to the panel keeps it open while the popover is up.
+    static func keyWindowBelongsToPanel(_ keyWindow: NSWindow?, panel: NSWindow) -> Bool {
+        ancestryContains(panel, from: keyWindow) { $0.parent }
+    }
+
+    /// Generic upward walk: does following `parent` from `start` reach `target`? Pulled out
+    /// of the NSWindow specifics so the popover-stays-open logic unit-tests without building
+    /// a real window hierarchy (`addChildWindow` is unstable under `swift test`).
+    static func ancestryContains<Node: AnyObject>(
+        _ target: Node, from start: Node?, parent: (Node) -> Node?
+    ) -> Bool {
+        var node = start
+        while let current = node {
+            if current === target { return true }
+            node = parent(current)
+        }
+        return false
     }
 
     /// Resize the panel in place to `size`, keeping the TOP-LEFT corner fixed so the

@@ -7,6 +7,7 @@
 import AppKit
 import Foundation
 import CryptoKit
+import os
 import UniformTypeIdentifiers
 
 public protocol ClipStoring: Sendable {
@@ -43,6 +44,8 @@ public struct SealedPayload: Hashable, Sendable {
 }
 
 public actor CaptureCoordinator {
+    private static let log = Logger(subsystem: "ai.copynest.CopyNest", category: "capture")
+
     public enum SkipReason: String, Sendable {
         case concealedMarker
         case transientMarker
@@ -85,19 +88,19 @@ public actor CaptureCoordinator {
         let types = snapshot.types()
 
         if let skip = markerSkipReason(in: types) {
-            onSkip?(skip, types)
+            noteSkip(skip, types)
             return
         }
 
         if let bundleID = sourceBundleID, settings.deniedBundleIDs.contains(bundleID) {
-            onSkip?(.deniedSource, types)
+            noteSkip(.deniedSource, types)
             return
         }
 
         let text = snapshot.string(forType: PasteboardUTI.utf8PlainText)
         let outcome = classifier.classify(text: text, types: types)
         if outcome.rule == .drop {
-            onSkip?(.classifierDrop, types)
+            noteSkip(.classifierDrop, types)
             return
         }
 
@@ -111,11 +114,11 @@ public actor CaptureCoordinator {
 
             if isImageUTI(type) {
                 if payload.count > settings.maxImageBytes {
-                    onSkip?(.oversizedImage, [type])
+                    noteSkip(.oversizedImage, [type])
                     return
                 }
             } else if payload.count > settings.maxInlineTextBytes {
-                onSkip?(.oversizedText, [type])
+                noteSkip(.oversizedText, [type])
                 return
             }
 
@@ -126,7 +129,7 @@ public actor CaptureCoordinator {
         }
 
         if refs.isEmpty {
-            onSkip?(.empty, types)
+            noteSkip(.empty, types)
             return
         }
 
@@ -140,7 +143,7 @@ public actor CaptureCoordinator {
         let hashDigest = crypto.mac(hashInput)
         if await store.recentHash() == hashDigest {
             try? await store.touchLastSeen(hash: hashDigest)
-            onSkip?(.duplicate, types)
+            noteSkip(.duplicate, types)
             return
         }
 
@@ -172,8 +175,20 @@ public actor CaptureCoordinator {
             try await store.insert(item)
             try await store.enforceCapacity(maxItems: settings.maxItems)
         } catch {
-            // Errors flow through OSLog elsewhere; never surface payload data.
+            // A store write failed (disk full, read-only, crypto/key trouble): a copy is
+            // silently lost otherwise. Log the error TYPE only, never `localizedDescription`
+            // (a GRDB message can embed the SQL and bound arguments, i.e. payload). For the
+            // SQLite result code, ClipStore (which owns GRDB) is the place to add it.
+            Self.log.error("store.insert failed: \(String(describing: type(of: error)), privacy: .public)")
         }
+    }
+
+    /// Log a skip (reason + UTI types only, never content — CLAUDE.md §6 telemetry) and
+    /// forward to the optional external hook. Logging lives here, where the skip decision is
+    /// made, so callers don't each have to wire a logger.
+    private func noteSkip(_ reason: SkipReason, _ types: [String]) {
+        Self.log.info("skip \(reason.rawValue, privacy: .public): \(types.joined(separator: ","), privacy: .public)")
+        onSkip?(reason, types)
     }
 
     private func markerSkipReason(in types: [String]) -> SkipReason? {

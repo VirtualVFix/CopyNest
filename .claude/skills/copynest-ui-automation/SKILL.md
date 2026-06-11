@@ -98,15 +98,17 @@ release build:
 ```bash
 osascript <<'EOF'
 tell application "System Events" to tell process "CopyNest"
-  set frontmost to true   -- panel has hidesOnDeactivate=true; keep it key or it vanishes
+  set frontmost to true   -- panel closes on click-away; keep it key or it vanishes
   get entire contents of window 1
 end tell
 EOF
 ```
 
-Note `hidesOnDeactivate = true`: the panel dismisses the instant CopyNest loses
-key focus, so any capture/inspection must keep it frontmost (the `set frontmost
-to true` above) in the same scripting pass.
+Note: the panel closes on click-away (it overrides `resignKey()` to dismiss when key
+moves to a window that isn't the panel or its own popover). `hidesOnDeactivate` is
+`false` now, so the old "ghosts back in with Settings" behavior is gone — but any
+capture/inspection must still keep the panel key (the `set frontmost to true` above),
+because clicking elsewhere now dismisses it on purpose.
 
 ## The core loop
 
@@ -187,6 +189,28 @@ If you set the capture flag via `defaults` (not just a launch arg), also clear i
 `defaults delete ai.copynest.CopyNest CopyNestDebugAllowScreenCapture`. A launch
 argument (`open ... --args`) is process-scoped, so quitting is enough. Confirm the
 process is gone, then write your report.
+
+### Never leave state in the user's real defaults
+
+CopyNest reads its settings from the `ai.copynest.CopyNest` domain (and `CopyNestApp`
+for an unbundled `swift run`). A persistent `defaults write` here is the user's real
+configuration — a past pass left `{"quickStripMode":true}` and the debug capture flag
+behind, which silently changed how ⌥⌘V behaved for the user. Don't do that.
+
+- **Prefer process-scoped seeding.** Pass settings as launch args (`open … --args -Key
+  Value`) or env vars; they vanish when the process quits. This is the default.
+- **If you must `defaults write`, snapshot and restore.** Before the first write, back up
+  the domain; restore it on exit, including on failure or early return:
+
+```bash
+defaults export ai.copynest.CopyNest /tmp/cn-defaults-backup.plist 2>/dev/null
+# ... run the pass ...
+defaults import ai.copynest.CopyNest /tmp/cn-defaults-backup.plist   # in teardown, always
+```
+
+- **Always** clear the debug capture flag in teardown (it weakens screen-capture
+  protection): `defaults delete ai.copynest.CopyNest CopyNestDebugAllowScreenCapture`.
+- Check the unbundled `CopyNestApp` domain too if you ran `swift run`.
 
 ## Reporting back
 
