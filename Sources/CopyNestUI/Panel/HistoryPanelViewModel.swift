@@ -69,9 +69,13 @@ public final class HistoryPanelViewModel: ObservableObject {
         self.onPaste = onPaste
         self.onPin = onPin
         self.onDelete = onDelete
+        // Use the values the publishers deliver, never self.searchText / self.activeFilter.
+        // @Published fires in willSet, so reading the property back here returns the OLD
+        // value and the list lags one change behind (the category-pill "needs two clicks"
+        // bug). searchText hid it only because its debounce defers the read past willSet.
         Publishers.CombineLatest($searchText.debounce(for: .milliseconds(120), scheduler: RunLoop.main),
                                  $activeFilter)
-            .sink { [weak self] _, _ in self?.refilter() }
+            .sink { [weak self] search, filter in self?.refilter(searchText: search, filter: filter) }
             .store(in: &cancellables)
     }
 
@@ -213,9 +217,15 @@ public final class HistoryPanelViewModel: ObservableObject {
         }
     }
 
+    /// Called from `reload()` (async, so the properties have settled) and from the
+    /// Combine sink (which passes the delivered values to dodge the willSet staleness).
     private func refilter() {
+        refilter(searchText: searchText, filter: activeFilter)
+    }
+
+    private func refilter(searchText: String, filter: CategoryFilter) {
         var working = allRows
-        if let type = activeFilter.primaryType {
+        if let type = filter.primaryType {
             working = working.filter { $0.primaryType == type }
         }
         let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

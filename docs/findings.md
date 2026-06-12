@@ -1,0 +1,71 @@
+# Findings
+
+Non-obvious things learned while working on CopyNest: tradeoffs, gotchas, and
+"watch out for this" notes that aren't bugs and don't belong in a plan. Add a dated
+entry when you discover something a future change would otherwise trip over. Keep
+the security lens: if a finding touches clipboard data, say so.
+
+## Findings
+
+### `@Published` fires in willSet: never re-read the property in its own Combine sink (2026-06-12)
+
+`@Published` publishes the new value in the property's `willSet`, before the stored
+property is updated. So a subscriber that reads `self.theProperty` synchronously gets
+the OLD value. This bit the category filter: a `CombineLatest(...).sink { _, _ in self.refilter() }`
+where `refilter()` read `self.activeFilter` filtered by the previous value, so the
+list lagged one click. See [`fixes.md`](fixes.md) for the full fix.
+
+Rules of thumb:
+- In a sink subscribed to `$x`, use the value the publisher delivers
+  (`sink { x in ... }`), not `self.x`.
+- A `.debounce` / `.receive(on:)` between the publisher and the sink hides this bug,
+  because the deferred delivery happens after `willSet` completes. That's why the
+  debounced `searchText` worked while the un-debounced `activeFilter` didn't. Don't
+  rely on that accident.
+- Test the live publisher path, not just the method it calls. The filtering logic was
+  tested through `reload()` (which reads settled values), so the willSet bug slipped
+  through. The regression test primes the pipeline, then changes the input once.
+
+Files: `Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift`.
+
+Security: none. Pure view-model state timing.
+
+### Relative-time strings are static now, not live (2026-06-12)
+
+`Text(date, style: .relative)` is a live timeline view: SwiftUI re-renders it on a
+timer so "2 minutes ago" updates on its own. The new `RelativeTimeFormat.age` /
+`.remaining` return a plain `String` computed once at render time. So row times no
+longer tick. They refresh only when the view re-renders: the panel reopens, the list
+refilters, or the selection moves.
+
+This is fine for the ⌥⌘V panel because it's ephemeral (opens, you act, it closes).
+If a long-lived surface ever needs the time to tick (a pinned always-on strip, say),
+wrap the `Text` in a `TimelineView(.periodic(...))` and recompute inside it. Don't
+reach for a per-row `Date()` timer.
+
+Files: `Sources/CopyNestCore/Models/RelativeTimeFormat.swift`,
+`Sources/CopyNestUI/Panel/HistoryRowView.swift`,
+`Sources/CopyNestUI/Panel/QuickStripView.swift`.
+
+Security: none. Formatter only reads timestamps, never clipboard content.
+
+### Selection styling lives in three places (2026-06-12)
+
+There is no single "selected row" style. The blue treatment is spread across:
+- the 3pt left accent bar, `HistoryRowView.selectionIndicator` (removed 2026-06-12),
+- the row background tint `Color.accentColor.opacity(0.12)` in `HistoryPanelView`,
+- the quick-strip cell border/background `Color.accentColor.opacity(0.5)` in
+  `QuickStripView`.
+
+Anyone changing how selection looks has to touch all three or they drift. The state
+itself is clean (`HistoryPanelViewModel.selectedID` → `isSelected` per row); only the
+rendering is scattered. Worth centralizing into one modifier if selection styling
+changes again.
+
+### No shared time/duration formatter existed before (2026-06-12)
+
+Until 2026-06-12 every time display used SwiftUI's built-in `.relative` style inline;
+there was no shared helper. `RelativeTimeFormat` (CopyNestCore) is now the one place
+that owns the format and the "ago" vs bare-countdown distinction. Route any new time
+display through it instead of adding another inline formatter, so the panel doesn't
+drift back to mixed styles.

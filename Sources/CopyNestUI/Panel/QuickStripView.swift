@@ -136,7 +136,7 @@ private struct StripCell: View {
                 Text("·")
                     .foregroundStyle(.tertiary)
             }
-            Text(row.capturedAt, style: .relative)
+            Text(RelativeTimeFormat.age(of: row.capturedAt))
                 .lineLimit(1)
         }
         .font(.system(size: 10))

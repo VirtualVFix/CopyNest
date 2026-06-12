@@ -89,6 +89,47 @@ final class HistoryPanelViewModelTests: XCTestCase {
         return item.id
     }
 
+    /// Inserts an image item so a filter test has a non-text `primaryType` to select.
+    @discardableResult
+    private func insertImageItem(
+        into store: ClipStore,
+        crypto: CryptoBox
+    ) async throws -> UUID {
+        let bytes = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: .image,
+            byteSize: bytes.count,
+            contentHash: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }),
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        return item.id
+    }
+
+    // Regression: a single category-pill click must apply the filter on the FIRST click,
+    // not lag one behind. The bug was that the CombineLatest sink re-read self.activeFilter,
+    // which @Published updates in willSet AFTER the publisher fires, so refilter saw the
+    // previous value. searchText escaped it only because its .debounce defers the read.
+    func testCategoryFilterAppliesOnFirstChange() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore()
+        try await insertTextItem("a note", into: store, crypto: crypto)
+        try await insertImageItem(into: store, crypto: crypto)
+        await vm.reload()
+        XCTAssertEqual(vm.rows.count, 2)
+
+        // Prime the CombineLatest pipeline the way an open panel is: let the debounced
+        // searchText emit its initial "" (RunLoop.main) while the filter is still .all.
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(vm.rows.count, 2, "priming with the .all filter keeps both rows")
+
+        // One pill click.
+        vm.activeFilter = .image
+
+        XCTAssertEqual(vm.rows.count, 1, "filter must apply on the first change, not lag a click")
+        XCTAssertEqual(vm.rows.first?.primaryType, .image)
+    }
+
     // setSettings is what the panel's view-options popover calls. It must update the
     // published value (so the open panel re-renders) AND propagate to the app (so the
     // change persists and the Settings window reflects it) -- the "stay in sync" contract.

@@ -114,7 +114,6 @@ Conventions used in the sketches below:
 
 - `█` = filled accent / selection highlight.
 - `░` = secondary surface.
-- `▌` = focus indicator on left edge of selected row.
 - `•` = bullet / separator dot.
 - `␥` = panic hotkey-style glyph (placeholder).
 
@@ -182,7 +181,7 @@ pills, a scrollable row list, and the contextual footer.
 
 **Reality:** row content **preview text is not decrypted yet** (the `preview`
 field is always empty in v0.1), and the credential ⌘R reveal is not wired (see
-§6.5 / §9). The TTL "expires in" countdown renders from the stored expiry.
+§6.5 / §9). The TTL countdown renders from the stored expiry.
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -190,22 +189,22 @@ field is always empty in v0.1), and the credential ⌘R reveal is not wired (see
 ├──────────────────────────────────────────────────────────┤
 │  All  ·  Text  ·  Links  ·  Images  ·  Code  ·  Secrets  │  ← category pills
 ├──────────────────────────────────────────────────────────┤
-│▌[T]  "Hey team. Pushed the fix for the rate-limiter…"    │  ← SELECTED (▌ marker)
-│      Slack          ·  2 min ago        ·  324 B  ·  ↩ │
+│ [T]  "Hey team. Pushed the fix for the rate-limiter…"    │  ← SELECTED (background tint)
+│      Slack          ·  2m ago           ·  324 B  ·  ↩ │
 ├──────────────────────────────────────────────────────────┤
 │ [L]  https://github.com/virtualvfix/CopyNest/pull/42     │
-│      Firefox        ·  4 min ago        ·  48 B          │
+│      Firefox        ·  4m ago           ·  48 B          │
 ├──────────────────────────────────────────────────────────┤
 │ [I]  ┌──────┐                                            │
 │      │░░░░░░│  IMG_2841.png · 1024 × 768 · 412 KB        │
-│      │░░░░░░│  Screenshot     ·  11 min ago              │
+│      │░░░░░░│  Screenshot     ·  11m ago                 │
 │      └──────┘                                            │
 ├──────────────────────────────────────────────────────────┤
 │ [S]  •••••••••••••••••• (credential, 24 chars)           │
-│      1Password      ·  18 min ago  ·  expires in 42s     │
+│      1Password      ·  18m ago  ·  324 B  ·  ⏱ 42s      │
 ├──────────────────────────────────────────────────────────┤
 │ [pin] [C]  `git rebase -i HEAD~5`                        │
-│            Terminal       ·  yesterday    ·  pinned      │
+│            Terminal       ·  1d ago       ·  pinned      │
 ├──────────────────────────────────────────────────────────┤
 │ [#]  #FF6B35                                             │
 │      Figma          ·  2d ago           ·  swatch        │
@@ -218,7 +217,8 @@ field is always empty in v0.1), and the credential ⌘R reveal is not wired (see
 **Notes on the row design:**
 - Left column: type tag. `[T]` text, `[L]` link, `[I]` image, `[S]` secret/credential, `[C]` code, `[#]` color, `[F]` file.
 - Pinned items get an extra `[pin]` tag before the type tag.
-- Right column shows source app icon + name, relative time, and either size or TTL countdown.
+- Second line shows source app name, relative time, byte size, and the TTL countdown when the item has one (size and TTL coexist). Times are coarse single units: `Ns ago` / `Nm ago` / `Nh ago` / `Nd ago` for capture time, and a bare `Ns` / `Nm` / `Nh` / `Nd` for the TTL countdown (buckets 1-59s, 1-59m, 1-23h, 1-99d).
+- The selected row is marked by a faint accent background tint, not a left-edge bar.
 - The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes.
 - Image rows include an inline thumbnail (max 64 × 64 pt) with EXIF stripped.
 
@@ -240,14 +240,14 @@ over decrypted content + OCR text is PLANNED (see `design.md` §0.5).
 ├──────────────────────────────────────────────────────────┤
 │  All (3)  ·  Text (2)  ·  Code (1)                       │  ← live counts
 ├──────────────────────────────────────────────────────────┤
-│▌[T]  "pushed the fix for the **rate-limit**er retry…"    │  ← match highlighted **bold**
-│      Slack          ·  2 min ago                         │
+│ [T]  "pushed the fix for the **rate-limit**er retry…"    │  ← match highlighted **bold**
+│      Slack          ·  2m ago                            │
 ├──────────────────────────────────────────────────────────┤
 │ [C]  `RATE_LIMIT_PER_MIN = 60`                           │
 │      VS Code        ·  3h ago                            │
 ├──────────────────────────────────────────────────────────┤
 │ [T]  "ratelimiter.go: drop the leaky-bucket, use…"       │
-│      VS Code        ·  yesterday                         │
+│      VS Code        ·  1d ago                            │
 └──────────────────────────────────────────────────────────┘
 │  ↩ paste  ·  ⌘F clear search  ·  ⎋ close panel           │
 └──────────────────────────────────────────────────────────┘
@@ -268,7 +268,7 @@ Press **Space** on any row to expand a preview without leaving the panel:
 ┌──────────────────────────────────────────────────────────┐
 │  [search]  Search history…                       ⌥⌘V X   │
 ├──────────────────────────────────────────────────────────┤
-│▌[T]  "Hey team. Pushed the fix for the rate-limiter…"    │
+│ [T]  "Hey team. Pushed the fix for the rate-limiter…"    │
 ├──────────────────────────────────────────────────────────┤
 │  ┌────────────────────────────────────────────────────┐  │
 │  │  Hey team. Pushed the fix for the rate-limiter     │  │
@@ -334,15 +334,15 @@ masked mode automatically:
 ├──────────────────────────────────────────────────────────┤
 │  Recording detected. Contents hidden.                    │
 ├──────────────────────────────────────────────────────────┤
-│▌[T]  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ (text · 324 B)       │
-│      Slack          ·  2 min ago                         │
+│ [T]  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ (text · 324 B)       │
+│      Slack          ·  2m ago                            │
 ├──────────────────────────────────────────────────────────┤
 │ [L]  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ (link)                       │
-│      Firefox        ·  4 min ago                         │
+│      Firefox        ·  4m ago                            │
 ├──────────────────────────────────────────────────────────┤
 │ [I]  ┌──────┐                                            │
 │      │ ▓▓▓▓ │  Hidden while recording                    │
-│      └──────┘  Screenshot   ·  11 min ago                │
+│      └──────┘  Screenshot   ·  11m ago                   │
 └──────────────────────────────────────────────────────────┘
 │  Press Touch ID to reveal an item                        │
 └──────────────────────────────────────────────────────────┘
@@ -676,8 +676,8 @@ Inline reveal for a single credential row (panel itself stays unlocked):
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│▌[S]  •••••••••••••••••• (credential, 24 chars)           │
-│      1Password      ·  18 min ago  ·  expires in 42s     │
+│ [S]  •••••••••••••••••• (credential, 24 chars)           │
+│      1Password      ·  18m ago  ·  ⏱ 42s                │
 │      ┌────────────────────────────────────────────────┐  │
 │      │  Touch ID to reveal this item                  │  │
 │      │  [ Cancel ]                        [ Reveal ]  │  │
@@ -703,7 +703,7 @@ or from the app icon:
 │  ──────────────        │
 │  Search…               │
 │  ──────────────        │
-│ ▌[T] "Hey team. pus…"  │
+│  [T] "Hey team. pus…"  │
 │  ──────────────        │
 │  [L] github.com/…/42   │
 │  ──────────────        │
@@ -771,7 +771,7 @@ numbers, minimal chrome), two are View settings (inline actions, quick strip).
 ┌──────────────────────────────────────────────────────────┐
 │  [search]  Search history…                       ⌥⌘V X   │
 ├──────────────────────────────────────────────────────────┤
-│ 1 ▌[T]  "Hey team. Pushed the fix for the rate-limiter…" │  ← 1–9 index on first nine rows
+│ 1  [T]  "Hey team. Pushed the fix for the rate-limiter…" │  ← 1–9 index on first nine rows
 │ 2  [L]  github.com/virtualvfix/CopyNest/pull/42          │
 │ 3  [C]  `git rebase -i HEAD~5`                           │
 └──────────────────────────────────────────────────────────┘
