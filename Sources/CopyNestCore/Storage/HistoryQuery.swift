@@ -42,7 +42,18 @@ public actor HistoryQuery {
         self.crypto = crypto
     }
 
-    public func recent(limit: Int = 200, filter: PrimaryType? = nil, search: String? = nil) async throws -> [HistoryRow] {
+    /// Expiry visibility gate, shared by both content-returning queries (`recent`,
+    /// `pasteRequest`) so they can't drift. Pinned rows are exempt: pinning means "keep
+    /// past TTL" (ui-03). `>= now` mirrors purgeExpired's `< now` so filter and purge
+    /// never disagree at the boundary. Binds one argument: `now.timeIntervalSince1970`.
+    private static let notExpiredCondition = "(pinned = 1 OR expires_at IS NULL OR expires_at >= ?)"
+
+    public func recent(
+        limit: Int = 200,
+        filter: PrimaryType? = nil,
+        search: String? = nil,
+        now: Date = Date()
+    ) async throws -> [HistoryRow] {
         try await dbQueue.read { db in
             var sql = """
                 SELECT items.id, primary_type, source_bundle_id, source_app_name,
@@ -50,7 +61,9 @@ public actor HistoryQuery {
                   FROM items
             """
             var args: [DatabaseValueConvertible] = []
-            var conditions: [String] = []
+            // Hide expired rows at the query so they can't be seen even before a purge runs.
+            var conditions: [String] = [Self.notExpiredCondition]
+            args.append(now.timeIntervalSince1970)
             if let filter {
                 conditions.append("primary_type = ?")
                 args.append(filter.rawValue)
@@ -63,9 +76,7 @@ public actor HistoryQuery {
                 args.append(like)
                 args.append(like)
             }
-            if !conditions.isEmpty {
-                sql += " WHERE " + conditions.joined(separator: " AND ")
-            }
+            sql += " WHERE " + conditions.joined(separator: " AND ")
             sql += " ORDER BY pinned DESC, captured_at DESC LIMIT ?"
             args.append(limit)
 
@@ -109,12 +120,17 @@ public actor HistoryQuery {
     /// pasteboard. `concealed` uses the same secret predicate as the preview gate, so a
     /// re-placed credential is marked ConcealedType downstream. Returns nil if the row
     /// is gone or has no decryptable inline payload.
-    public func pasteRequest(for id: UUID) async throws -> PasteRequest? {
+    public func pasteRequest(for id: UUID, now: Date = Date()) async throws -> PasteRequest? {
         try await dbQueue.read { db in
+            // Same expiry gate as recent(): a row that expired while the panel sat open
+            // must not be decryptable for paste.
             guard let itemRow = try Row.fetchOne(
                 db,
-                sql: "SELECT primary_type, source_bundle_id, redacted, labels_json FROM items WHERE id = ?",
-                arguments: [id.uuidString]
+                sql: """
+                    SELECT primary_type, source_bundle_id, redacted, labels_json FROM items
+                     WHERE id = ? AND \(Self.notExpiredCondition)
+                    """,
+                arguments: [id.uuidString, now.timeIntervalSince1970]
             ) else { return nil }
 
             let primaryType = PrimaryType(rawValue: itemRow["primary_type"]) ?? .other

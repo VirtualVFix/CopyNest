@@ -15,6 +15,7 @@ public protocol ClipStoring: Sendable {
     func recentHash() async -> Data?
     func touchLastSeen(hash: Data) async throws
     func enforceCapacity(maxItems: Int) async throws
+    func purgeExpired(now: Date) async throws
 }
 
 public protocol ClassifierProtocol: Sendable {
@@ -173,13 +174,16 @@ public actor CaptureCoordinator {
 
         do {
             try await store.insert(item)
+            // Purge before capacity: an expired row must not occupy a slot and evict a
+            // live row. Capture is the high-frequency purge cadence; panel-open is the other.
+            try await store.purgeExpired(now: Date())
             try await store.enforceCapacity(maxItems: settings.maxItems)
         } catch {
             // A store write failed (disk full, read-only, crypto/key trouble): a copy is
             // silently lost otherwise. Log the error TYPE only, never `localizedDescription`
             // (a GRDB message can embed the SQL and bound arguments, i.e. payload). For the
             // SQLite result code, ClipStore (which owns GRDB) is the place to add it.
-            Self.log.error("store.insert failed: \(String(describing: type(of: error)), privacy: .public)")
+            Self.log.error("store write failed: \(String(describing: type(of: error)), privacy: .public)")
         }
     }
 

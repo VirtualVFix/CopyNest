@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// Resizes the window when the panel's display mode flips (strip ↔ full). The app
     /// owns the window, so the app maps a mode to an `NSSize`; the VM/View stay window-free.
     private var displayModeObserver: AnyCancellable?
+    /// Mirrors ScreenRecordingDetector.isRecording into the panel VM's mask flag.
+    private var recordingMaskObserver: AnyCancellable?
     private var pasteCoordinator: PasteCoordinator?
     private var recordingDetector: ScreenRecordingDetector?
     private var screenshotWatcher: ScreenshotWatcher?
@@ -182,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func openPanel() {
+        purgeExpiredClips()
         if let panel {
             // Re-derive the mode from settings on every open-from-hidden, then size the
             // window to it BEFORE show so a quick-strip user sees the strip each fresh open
@@ -224,6 +227,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] mode in self?.sizeWindow(for: mode) }
+        // Mask rows while a screen recording is live. No dropFirst: @Published replays the
+        // current value on subscription, so a panel built mid-recording starts masked
+        // instead of flashing plaintext for a frame.
+        recordingMaskObserver = recordingDetector?.$isRecording
+            .removeDuplicates()
+            .sink { [weak self] isRecording in
+                self?.panelVM?.isMaskedForRecording = isRecording
+            }
         // The paste target is snapshotted by showOrToggleStrip's rememberPasteTarget step
         // before this runs (and before the window takes key), so it isn't repeated here.
         sizeWindowToMode()
@@ -286,6 +297,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         Task { [weak self] in
             try? await store.delete(id: rowID)
             await self?.refreshPanelIfNeeded()
+        }
+    }
+
+    /// Delete expired rows when the panel opens. recent()'s expiry filter is the
+    /// visibility gate, so no panel refresh is needed here (onAppear reloads on every
+    /// open anyway); this is the on-disk deletion cadence that removes the ciphertext.
+    private func purgeExpiredClips() {
+        guard let store else { return }
+        Task {
+            try? await store.purgeExpired(now: Date())
         }
     }
 

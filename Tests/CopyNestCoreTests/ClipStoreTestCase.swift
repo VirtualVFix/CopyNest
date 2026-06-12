@@ -37,13 +37,17 @@ class ClipStoreTestCase: XCTestCase {
         primaryType: PrimaryType = .text,
         redacted: Bool = false,
         labels: Set<ClassifierLabel> = [],
-        sourceBundleID: String? = nil
+        sourceBundleID: String? = nil,
+        expiresAt: Date? = nil,
+        pinned: Bool = false
     ) async throws -> UUID {
         let bytes = Data(text.utf8)
         let item = ClipItem(
             contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
             primaryType: primaryType,
             sourceBundleID: sourceBundleID,
+            expiresAt: expiresAt,
+            pinned: pinned,
             redacted: redacted,
             byteSize: bytes.count,
             contentHash: Self.randomHash(),

@@ -256,5 +256,6 @@ private actor FakeStore: ClipStoring {
     func recentHash() async -> Data? { lastHash }
     func touchLastSeen(hash: Data) async throws {}
     func enforceCapacity(maxItems: Int) async throws {}
+    func purgeExpired(now: Date) async throws {}
 }
 #endif

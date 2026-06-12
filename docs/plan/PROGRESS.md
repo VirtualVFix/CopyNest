@@ -24,6 +24,7 @@ honoring every cross-track dependency.
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | done |
 | 7 | ui-06 Quick-strip mode | U | U1 | done |
 | 7.6 | fix-01 Panel show / hotkey / paste / capture (inserted) | X | U6, I2 | implemented* |
+| 7.7 | fix-02 TTL enforcement / recording mask / doc sync (inserted) | X | none | implemented* |
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | in progress |
 | 9 | feature-03 FTS5 search | F | F1 | todo |
 | 10 | feature-09 OCR image text | F | F3 | todo |
@@ -541,6 +542,69 @@ live pass can't leave `quickStripMode`/debug flags in the user's real domain aga
 `hidesOnDeactivate` guidance was updated (the panel now closes on click-away).
 
 Detail in `fix-01-panel-show-paste-capture.md`. Branch `claude/fix-01-panel-show-paste-capture`.
+
+### fix-02 TTL enforcement / recording mask / doc sync — implemented* (2026-06-13)
+
+`implemented*` = code done, built, unit-tested (159), simplified, security-reviewed
+(SHIP); user live pass of the recording mask pending. Born from a repo audit
+(code vs docs vs this ledger) that found two security gaps and a stale doc chain.
+
+**What changed.**
+- **TTL is now enforced** (it was dead code: `purgeExpired` had zero callers and no
+  query filtered `expires_at`, so a 60-second credential sat visible and pasteable
+  forever). Three layers: `ClipStoring` gained `purgeExpired(now:)` and
+  `CaptureCoordinator` calls it between `insert` and `enforceCapacity` (purge FIRST
+  so an expired row can't hold a capacity slot and evict a live one — order-locked
+  by `testSuccessfulCaptureRunsPurgeThenCapacity`); `HistoryQuery.recent(now:)` and
+  `pasteRequest(for:now:)` share one `notExpiredCondition` predicate
+  (`pinned = 1 OR expires_at IS NULL OR expires_at >= ?`) hiding expired unpinned
+  rows the instant they expire; `AppDelegate.openPanel()` fires a background
+  `purgeExpiredClips()` (no refresh — onAppear reloads on every open; the query
+  gate is the visibility guarantee, the purge is the ciphertext-deletion cadence).
+- **Recording mask engages.** One Combine sink in the panel-creation branch binds
+  `recordingDetector.$isRecording` → `panelVM.isMaskedForRecording` (no `dropFirst`,
+  so a panel built mid-recording starts masked; both `@MainActor`, delivery stays
+  synchronous on main). The banner + `maskedDisplay` gate were already built/tested.
+- **Marker skips are now proven, not assumed.** New `ContentReadRecordingPasteboard`
+  permits `types()` but records every content accessor; the concealed test asserts
+  zero reads and a new sibling covers transient/auto-generated. Verified by mutation:
+  moving the marker check below a content read fails all three tests.
+- **Doc chain synced** (was frozen pre-2026-06-09): `design.md` §0 macOS-floor claim
+  (Package floor is 15, not 14), §0.5 Shipped/Stubbed/UX-surfaces lists;
+  `ui-design.md` hotkey caveat + 8 stale statuses; `feature-implementation.md`
+  status sheet; README "What's in v0.1" (it over-claimed "masked recording mode" and
+  "TTL" as Done before they worked); CLAUDE.md §2 docs/ tree + §6 expiry bullet.
+
+**Key decisions / invariants later plans must respect.**
+- **`HistoryQuery.notExpiredCondition` is the one expiry predicate.** Any new
+  content-returning query against `items` must include it (and bind `now`). Its `>=`
+  deliberately mirrors `purgeExpired`'s `<` so filter and purge can never disagree
+  at the boundary (`testRowExpiringExactlyNowIsStillVisible`).
+- **Pinned rows survive TTL everywhere** (visibility, purge, capacity — the ui-03
+  rule). Consequence, confirmed intentional: pinning a stale expired row that's
+  still rendered resurrects it; pin is an explicit user keep.
+- **Purge cadences:** every successful capture (before `enforceCapacity`) and every
+  panel open. No background timer — an idle app retains expired ciphertext until the
+  next cadence; rows are never visible or pasteable meanwhile. Revisit (timer or
+  `items_expires_at_idx` in an append-only migration) only if profiling demands.
+- `recent()` always has a WHERE clause now; the old `conditions.isEmpty` check is gone.
+
+**Review (engineering + security, both SHIP).** Reviewer independently re-ran the
+mutation proof and the suite. Tracked follow-ups, not blockers: (a) a row that
+expires while the panel sits open stays rendered until the next reload and Paste
+on it silently no-ops (`pasteRequest` → nil) — consider feeding that into
+`notePasteResult` or dropping the row when its TTL badge hits zero; (b)
+`purgeExpiredClips()` swallows errors (`try?`, matches pin/delete) — the capture
+cadence logs failures (`store write failed`, type-only) so purge failure is
+observable there.
+
+**Verification.** `swift build` + `swift test` green: 159 tests (149 → 159: 8
+`HistoryQueryExpiryTests` incl. ciphertext-cascade-on-purge, 1 purge-order, 1
+marker no-read). **Manual acceptance pending (user):** copy a credential → masked
+row with 60s TTL → gone after expiry + reopen; pinned row survives TTL; QuickTime
+recording → rows mask + banner, stop → restore. The mask needs the live app; the
+detector is heuristic (CGWindowList + app-name hints), so prefer QuickTime for
+the check.
 
 ## Live UI verification (2026-06-09)
 
