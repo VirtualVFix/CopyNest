@@ -25,6 +25,7 @@ honoring every cross-track dependency.
 | 7 | ui-06 Quick-strip mode | U | U1 | done |
 | 7.6 | fix-01 Panel show / hotkey / paste / capture (inserted) | X | U6, I2 | implemented* |
 | 7.7 | fix-02 TTL enforcement / recording mask / doc sync (inserted) | X | none | implemented* |
+| 7.8 | fix-03 Expired-row UX in open panel + purge logging (inserted) | X | 7.7 | todo |
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | in progress |
 | 9 | feature-03 FTS5 search | F | F1 | todo |
 | 10 | feature-09 OCR image text | F | F3 | todo |
