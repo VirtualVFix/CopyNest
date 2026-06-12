@@ -37,7 +37,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 2 | [Quick numbers + minimal chrome](ui-02-quick-numbers.md) | Done | none |
 | 3 | [Inline actions + paste-on-select](ui-03-inline-actions-paste-on-select.md) | Done | U1 |
 | 4 | [Row density + type indicator](ui-04-row-density-type-indicator.md) | Done | U1 |
-| 5 | [Preview pane + Space peek](ui-05-preview-pane-peek.md) | In progress | U1, F1 |
+| 5 | [Preview pane + Space peek](ui-05-preview-pane-peek.md) | Done (user live pass pending) | U1, F1 |
 | 6 | [Quick-strip mode](ui-06-quick-strip-mode.md) | Done | U1 |
 | 7 | [Row action context menu](ui-07-row-action-menu.md) | Planned | none |
 | 8 | [Menu-bar icon states + rich popover](ui-08-menubar-icon-popover.md) | Planned | none |

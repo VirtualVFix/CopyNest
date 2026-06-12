@@ -21,7 +21,26 @@ public final class HistoryPanelViewModel: ObservableObject {
     @Published public var searchText: String = ""
     @Published public var activeFilter: CategoryFilter = .all
     @Published public var rows: [HistoryRow] = []
-    @Published public var selectedID: UUID?
+    @Published public var selectedID: UUID? {
+        didSet {
+            // Skip no-op re-assignments (refilter re-affirming the same selection, a
+            // click on the already-selected row) so they don't close an open peek or
+            // restart an in-flight detail load.
+            guard oldValue != selectedID else { return }
+            // Arrowing or clicking away closes a peek: Space is an explicit reveal each
+            // time (the decided UX). One seam covers every selection writer.
+            peekedID = nil
+            refreshDetailForSelection()
+        }
+    }
+    /// The row whose in-list peek is open (pane-off Space surface), or nil. Always nil or
+    /// equal to `selectedID`: the `selectedID` didSet clears it on any real change, and
+    /// `togglePeek` only ever sets it to the current selection.
+    @Published public var peekedID: UUID?
+    /// The loaded detail for the pane (or the open peek). In-memory plaintext for a
+    /// non-secret row; nil when nothing is selected, the pane is off with no peek, or the
+    /// selected row went away. Every close/flip/expiry path nils it.
+    @Published public var detail: ItemDetail?
     @Published public var isMaskedForRecording: Bool = false
     @Published public var showsAccessibilityHint: Bool = false
     @Published public var cloudStatusText: String = "Synced"
@@ -40,6 +59,14 @@ public final class HistoryPanelViewModel: ObservableObject {
             // isn't undone by an unrelated settings edit (which leaves quickStripMode alone).
             if settings.quickStripMode != oldValue.quickStripMode {
                 displayMode = settings.quickStripMode ? .strip : .full
+            }
+            // Live-apply the preview-pane toggle: the pane replaces (or removes) the peek
+            // surface, and the detail follows. Guarded on a real change so the
+            // update(settings:) push the app does on every settings write is a no-op
+            // unless the flag actually flipped.
+            if settings.previewPaneEnabled != oldValue.previewPaneEnabled {
+                peekedID = nil
+                refreshDetailForSelection()
             }
         }
     }
@@ -74,6 +101,9 @@ public final class HistoryPanelViewModel: ObservableObject {
     private let onDelete: (UUID) -> Void
     private var cancellables: Set<AnyCancellable> = []
     private var allRows: [HistoryRow] = []
+    /// In-flight detail load. Internal, not private, so tests `await detailTask?.value`
+    /// for determinism instead of sleeping (the fix-03 rule: no sleeps, no timeouts).
+    var detailTask: Task<Void, Never>?
 
     /// `now` and `scheduleReload` are a pair: production uses the real clock for both
     /// (`{ Date() }` + `systemExpiryScheduler`), tests inject both (a mutable clock + a
@@ -205,6 +235,54 @@ public final class HistoryPanelViewModel: ObservableObject {
 
     public func select(_ id: UUID) {
         selectedID = id
+    }
+
+    /// Space. Peek is the pane-off surface: with the pane on, the detail is already
+    /// visible, so this is a no-op. Opening loads the detail; closing drops it (no
+    /// plaintext lingers in the published value behind a closed peek).
+    public func togglePeek() {
+        guard !settings.previewPaneEnabled else { return }
+        if let id = peekedID, id == selectedID {
+            peekedID = nil
+            clearDetail()
+            return
+        }
+        guard let id = selectedID else { return }   // empty list -> no-op
+        peekedID = id
+        loadDetail(for: id)
+    }
+
+    /// Drop any loaded detail and cancel an in-flight load, so no decrypted text sits in a
+    /// published property nothing renders. Does NOT touch `peekedID`: the seam and
+    /// `togglePeek` own that flag and clear it before they get here.
+    private func clearDetail() {
+        detailTask?.cancel()
+        detail = nil
+    }
+
+    /// Pane on: (re)load the detail for the current selection. Pane off (and no peek,
+    /// which the callers guarantee): drop it.
+    private func refreshDetailForSelection() {
+        guard settings.previewPaneEnabled, let id = selectedID else {
+            clearDetail()
+            return
+        }
+        loadDetail(for: id)
+    }
+
+    func loadDetail(for id: UUID) {
+        detailTask?.cancel()
+        detailTask = Task { [weak self] in
+            guard let self else { return }
+            // Same injected clock as reload() -> recent(now:), so the expiry gate and
+            // the schedule derivation can never disagree about "now" (fix-03 rule).
+            let loaded = try? await self.query.fullPreview(for: id, now: self.now())
+            // Discard a stale result: the selection may have moved while the actor read
+            // ran. Without this, a slow load for row A could land after the user arrowed
+            // to row B and show A's content under B's highlight.
+            guard !Task.isCancelled, self.selectedID == id else { return }
+            self.detail = loaded
+        }
     }
 
     /// Move the selection by `offset` within the currently navigable rows, clamped to the
@@ -350,6 +428,19 @@ public func maskedDisplay(for row: HistoryRow, isMasked: Bool) -> RowDisplayText
         return .masked(count: min(28, max(8, row.preview.count)))
     }
     return .text(row.preview.isEmpty ? "(empty)" : row.preview)
+}
+
+/// The detail counterpart of `maskedDisplay`: one routing for the pane and the peek,
+/// so neither can leak with its own `if`. A masked body (the Core gate fired before
+/// decrypt, so there is no content here at all) or recording-masked mode renders blocks.
+/// The count is a CONSTANT: the detail must not leak any length signal for a secret (the
+/// row clamps on its snippet; the detail has none to clamp on).
+public func detailDisplay(for detail: ItemDetail, isMasked: Bool) -> RowDisplayText {
+    if isMasked { return .masked(count: 12) }
+    switch detail.body {
+    case .masked: return .masked(count: 12)
+    case .text(let text): return .text(text.isEmpty ? "(empty)" : text)
+    }
 }
 
 public enum CategoryFilter: String, CaseIterable, Identifiable {

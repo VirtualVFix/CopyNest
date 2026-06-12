@@ -43,12 +43,31 @@ public struct HistoryPanelView: View {
             if viewModel.isMaskedForRecording {
                 MaskedRecordingBanner()
             }
-            rowList
+            listArea
             Divider()
             footer
         }
-        .frame(width: 520, height: 560)
+        // The window width is the single-source pair (ui-06): full alone, or full + the
+        // pane. The hosted frame and the AppKit window size read the same constants.
+        .frame(width: paneOn ? QuickStripView.fullWithPaneSize.width : QuickStripView.fullSize.width,
+               height: QuickStripView.fullSize.height)
         .background(.regularMaterial)
+    }
+
+    private var paneOn: Bool { viewModel.settings.previewPaneEnabled }
+
+    /// Pane on: the list and the detail pane side by side. Pane off: the list alone (the
+    /// peek renders inline inside `rowList`).
+    @ViewBuilder private var listArea: some View {
+        if paneOn {
+            HStack(spacing: 0) {
+                rowList
+                Divider()
+                DetailPaneView(detail: viewModel.detail, isMaskedForRecording: viewModel.isMaskedForRecording)
+            }
+        } else {
+            rowList
+        }
     }
 
     /// Local key monitor for the panel's own key events. ↩ pastes the selected row,
@@ -83,6 +102,16 @@ public struct HistoryPanelView: View {
                 return true
             }
             if navigated { return nil }
+
+            if event.keyCode == 49 { // Space -> peek; never steals a space mid-search
+                let handled = MainActor.assumeIsolated { () -> Bool in
+                    guard viewModel.displayMode == .full, viewModel.searchText.isEmpty
+                    else { return false }                  // typing a query: Space types a space
+                    viewModel.togglePeek()                 // no-ops when the pane is on
+                    return true
+                }
+                if handled { return nil }
+            }
 
             // Quick numbers: ⌘1-9 always; bare 1-9 only when search is empty (so a digit
             // can still start a search). Both paste the Nth visible row.
@@ -209,6 +238,19 @@ public struct HistoryPanelView: View {
                         .background(viewModel.selectedID == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
                         .id(row.id)
                         Divider()
+                        // Pane-off Space peek: the same DetailPaneView, inline under its
+                        // row. The detail?.id == row.id guard is belt-and-braces so a
+                        // stale detail can never render under the wrong row.
+                        if viewModel.peekedID == row.id, viewModel.detail?.id == row.id {
+                            DetailPaneView(
+                                detail: viewModel.detail,
+                                isMaskedForRecording: viewModel.isMaskedForRecording,
+                                fixedPaneWidth: false
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.secondary.opacity(0.06))
+                            Divider()
+                        }
                     }
                 }
             }

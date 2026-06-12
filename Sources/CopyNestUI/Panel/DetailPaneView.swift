@@ -1,0 +1,150 @@
+// CopyNest: secure clipboard manager for macOS.
+// Copyright (C) 2026 CopyNest.
+// Licensed under the GNU GPL v3 or later; see the LICENSE file.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#if canImport(SwiftUI)
+import SwiftUI
+import CopyNestCore
+
+/// The master-detail right column (pane on) and the in-list peek body (pane off) both
+/// render through this view. It reads NO content of its own and runs NO query: it shows
+/// whatever `RowDisplayText` the `detailDisplay` shim returns (so a secret is the lock +
+/// blocks, never plaintext) over a metadata block. nil detail -> a "No selection"
+/// placeholder.
+struct DetailPaneView: View {
+    let detail: ItemDetail?
+    /// Recording mask: when true the body masks regardless of type, exactly as the rows do.
+    let isMaskedForRecording: Bool
+    /// The master-detail column pins to `paneWidth`; the in-list peek (pane off) spans the
+    /// single-column list, so it leaves the width to its container.
+    var fixedPaneWidth: Bool = true
+
+    var body: some View {
+        Group {
+            if let detail {
+                content(for: detail)
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: fixedPaneWidth ? QuickStripView.paneWidth : nil)
+    }
+
+    private var placeholder: some View {
+        VStack {
+            Spacer()
+            Text("No selection")
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func content(for detail: ItemDetail) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            bodyArea(for: detail)
+            Divider()
+                .padding(.vertical, 8)
+            DetailMetadataView(detail: detail)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The body routes ONLY through `detailDisplay` (the one mask gate); a masked body
+    /// gets the lock + caption, never `detail.body` directly.
+    @ViewBuilder private func bodyArea(for detail: ItemDetail) -> some View {
+        switch detailDisplay(for: detail, isMasked: isMaskedForRecording) {
+        case .masked(let count):
+            maskedBody(count: count)
+        case .text(let text):
+            textBody(text)
+        }
+    }
+
+    private func maskedBody(count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "lock.fill")
+                Text("Hidden (credential)")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(.secondary)
+            Text(String(repeating: "▓", count: count))
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func textBody(_ text: String) -> some View {
+        ScrollView {
+            Text(text)
+                .font(.system(size: 13))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The provenance block under the body: byte size, the format/UTI list, source app +
+/// bundle, captured time (absolute), and TTL. Pulled out so `DetailPaneView.body` stays
+/// inside the type-checker budget (ui-01's lesson).
+private struct DetailMetadataView: View {
+    let detail: ItemDetail
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(byteSizeLine)
+            if !formatLine.isEmpty {
+                Text(formatLine)
+            }
+            if let source = sourceLine {
+                Text(source)
+            }
+            Text(capturedLine)
+            if let expiresAt = detail.expiresAt {
+                Text("TTL \(RelativeTimeFormat.remaining(until: expiresAt))")
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var byteSizeLine: String {
+        ByteSizeFormat.row.string(fromByteCount: Int64(detail.byteSize))
+    }
+
+    private var formatLine: String {
+        detail.formats.map(\.uti).joined(separator: " + ")
+    }
+
+    private var sourceLine: String? {
+        switch (detail.sourceAppName, detail.sourceBundleID) {
+        case let (name?, bundle?): return "\(name) (\(bundle))"
+        case let (name?, nil): return name
+        case let (nil, bundle?): return bundle
+        case (nil, nil): return nil
+        }
+    }
+
+    private var capturedLine: String {
+        DetailPaneView.capturedFormatter.string(from: detail.capturedAt)
+    }
+}
+
+extension DetailPaneView {
+    /// Absolute capture time, e.g. "2026-05-16 14:32:08". Static so it isn't re-allocated
+    /// per render; `DateFormatter` is expensive to build.
+    static let capturedFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
+}
+#endif

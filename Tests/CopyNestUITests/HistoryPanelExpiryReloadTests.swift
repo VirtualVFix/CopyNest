@@ -284,5 +284,35 @@ final class HistoryPanelExpiryReloadTests: XCTestCase {
         XCTAssertFalse(spy.hasPending, "no timer survives a hidden panel")
         XCTAssertEqual(spy.scheduledDates.count, 1, "hide must not sneak in a re-schedule")
     }
+
+    // MARK: - 8. ui-05: a scheduled expiry fire must not leave the expired row's detail in the pane
+
+    func testExpiryFireClearsDetailOfExpiredRow() async throws {
+        // Default settings have the preview pane ON, so the selection drives a detail load.
+        let (vm, store, _, crypto, clock, spy) = try makeVM()
+        XCTAssertTrue(vm.settings.previewPaneEnabled, "the pane is on by default; the detail follows the selection")
+
+        let expiringID = try await insertTextItem("expiring secret body", expiresAt: base.addingTimeInterval(50), into: store, crypto: crypto)
+        let foreverID = try await insertTextItem("forever", into: store, crypto: crypto)
+
+        await vm.reload()
+        vm.select(expiringID)
+        await vm.detailTask?.value
+        XCTAssertEqual(vm.detail?.id, expiringID, "precondition: the expiring row's detail is loaded")
+        XCTAssertEqual(vm.rows.count, 2, "at base the TTL row is still visible (clock-threading proof)")
+
+        // Step past the boundary and let fix-03's scheduled reload run: refilter re-points
+        // the selection off the dropped row, the selectedID didSet re-targets the detail.
+        clock.now = base.addingTimeInterval(51)
+        await spy.fire()
+        await vm.detailTask?.value
+
+        XCTAssertFalse(vm.rows.contains { $0.id == expiringID }, "the expired row is gone from the panel")
+        XCTAssertNotEqual(vm.detail?.id, expiringID, "the expired row's plaintext detail must not linger")
+        if let detail = vm.detail {
+            XCTAssertEqual(detail.id, foreverID, "the detail re-targets to the surviving selected row")
+            XCTAssertTrue(vm.rows.contains { $0.id == detail.id }, "the detail points at a visible row")
+        }
+    }
 }
 #endif

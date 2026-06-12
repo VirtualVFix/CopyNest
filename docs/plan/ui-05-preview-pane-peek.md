@@ -1,6 +1,6 @@
 # UI 05 · Preview pane + Space peek
 
-**Track:** UI  **Order:** 5  **Status:** Planned  **Depends on:** U1 (view settings), F1 (decrypted preview)
+**Track:** UI  **Order:** 5  **Status:** Done* (2026-06-13, code + tests + review; user live pass pending, see PROGRESS.md)  **Depends on:** U1 (view settings), F1 (decrypted preview)
 
 ## Goal
 

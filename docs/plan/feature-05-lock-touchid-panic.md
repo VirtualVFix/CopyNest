@@ -15,7 +15,11 @@ flags are never read; there is no `LocalAuthentication` anywhere.
 3. **Inline credential reveal** (#8): a per-row reveal that runs the same gate,
    shows the value until the panel closes, then re-masks.
 4. **Idle auto-lock + panic** (⌃⌥⌘L): make `lockNow` purge the in-memory plaintext
-   LRU and the FTS5 index (F3), and force re-auth on next open.
+   LRU and the FTS5 index (F3), and force re-auth on next open. The wipe list must
+   include the ui-05 detail state: `HistoryPanelViewModel.detail` and `peekedID`
+   (the retained VM holds the last decrypted detail text while the panel is
+   closed; `panelDidHide()` deliberately keeps it for the next open, see the
+   ui-05 review nit in PROGRESS.md).
 
 ## Needs
 

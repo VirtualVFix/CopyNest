@@ -179,14 +179,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    private func sizeWindow(for mode: PanelDisplayMode) {
-        // NSSize is a typealias for CGSize on macOS, so the mode constants pass straight through.
-        let size = mode == .strip ? QuickStripView.stripSize : QuickStripView.fullSize
+    private func sizeWindow(for mode: PanelDisplayMode, previewPaneEnabled: Bool) {
+        // The window size is a function of the PAIR: the mode (strip/full) and, on full,
+        // whether the preview pane is on (ui-05). The pane never applies to the strip.
+        // NSSize is a typealias for CGSize on macOS, so the constants pass straight through.
+        let size: CGSize
+        switch mode {
+        case .strip: size = QuickStripView.stripSize
+        case .full:  size = previewPaneEnabled ? QuickStripView.fullWithPaneSize
+                                               : QuickStripView.fullSize
+        }
         panel?.setContentSize(size, anchoredTopLeft: true)
     }
 
     private func sizeWindowToMode() {
-        sizeWindow(for: panelVM?.displayMode ?? .full)
+        sizeWindow(for: panelVM?.displayMode ?? .full,
+                   previewPaneEnabled: panelVM?.settings.previewPaneEnabled
+                       ?? settings.previewPaneEnabled)
     }
 
     private func openPanel() {
@@ -226,17 +235,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // click-away the app never sees), so this one hook cancels the VM's pending
         // expiry reload on every dismiss.
         window.onHide = { [weak self] in self?.panelVM?.panelDidHide() }
-        // Resize the window whenever the mode FLIPS (strip → full on the second ⌥⌘V, or a
-        // live quick-strip toggle). dropFirst() skips the subscription-time value: the
-        // initial size is set synchronously by sizeWindowToMode() before show(), so we
-        // don't want a deferred async resize racing the show from the status-menu tracking
-        // run loop. removeDuplicates() skips a no-op resize; .receive(on:) keeps the window
-        // mutation on the main actor.
-        displayModeObserver = vm.$displayMode
+        // Resize whenever the (mode, pane) pair changes: strip ↔ full flips (ui-06) and
+        // live preview-pane toggles (ui-05). combineLatest, not merge: the size is a
+        // function of the PAIR, and reading the other half off self inside the sink would
+        // hit @Published's willSet staleness (the same trap the VM's CombineLatest init
+        // comment documents). The inner removeDuplicates keep the unrelated settings
+        // writes update(settings:) pushes on every edit from re-emitting; dropFirst()
+        // skips the subscription-time pair (the initial size is set synchronously by
+        // sizeWindowToMode() before show(), exactly as today).
+        displayModeObserver = vm.$displayMode.removeDuplicates()
+            .combineLatest(vm.$settings.map(\.previewPaneEnabled).removeDuplicates())
             .dropFirst()
-            .removeDuplicates()
+            .removeDuplicates(by: ==)
             .receive(on: RunLoop.main)
-            .sink { [weak self] mode in self?.sizeWindow(for: mode) }
+            .sink { [weak self] mode, paneOn in
+                self?.sizeWindow(for: mode, previewPaneEnabled: paneOn)
+            }
         // Mask rows while a screen recording is live. No dropFirst: @Published replays the
         // current value on subscription, so a panel built mid-recording starts masked
         // instead of flashing plaintext for a frame.

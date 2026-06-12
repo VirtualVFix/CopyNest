@@ -25,6 +25,12 @@ public struct QuickStripView: View {
     /// cards isn't clipped. The SwiftUI frame and the AppKit window size read this one
     /// value so they can't drift.
     public static let stripSize = CGSize(width: 1040, height: 140)
+    /// The ui-05 preview pane's detail column width. Read by both the SwiftUI `.frame`
+    /// and the AppKit window size so the hosted content and the window can't drift.
+    public static let paneWidth: CGFloat = 200
+    /// The full panel WITH the preview pane: the list + a 1pt divider + the pane, derived
+    /// from the same constants the layout uses so the three can't drift apart.
+    public static let fullWithPaneSize = CGSize(width: fullSize.width + 1 + paneWidth, height: fullSize.height)
 
     public init(viewModel: HistoryPanelViewModel) {
         self.viewModel = viewModel

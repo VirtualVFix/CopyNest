@@ -26,7 +26,7 @@ honoring every cross-track dependency.
 | 7.6 | fix-01 Panel show / hotkey / paste / capture (inserted) | X | U6, I2 | implemented* |
 | 7.7 | fix-02 TTL enforcement / recording mask / doc sync (inserted) | X | none | implemented* |
 | 7.8 | fix-03 Expired-row UX in open panel + purge logging (inserted) | X | 7.7 | done |
-| 8 | ui-05 Preview pane + Space peek | U | U1, F1 | in progress |
+| 8 | ui-05 Preview pane + Space peek | U | U1, F1 | done* |
 | 9 | feature-03 FTS5 search | F | F1 | todo |
 | 10 | feature-09 OCR image text | F | F3 | todo |
 | 11 | feature-04 Masked-while-recording | F | none | todo |
@@ -658,6 +658,82 @@ suite and spot-checked the boundary-drop tests against the real query gate. /sim
 applied one test-harness hoist; production diff untouched. Optional nice-to-see for
 the next live pass (not blocking, fully unit-covered): a 60 s credential visibly
 vanishing from an open panel at its boundary.
+
+### ui-05 Preview pane + Space peek — done* (2026-06-13)
+
+`done*` = code done, built, unit-tested (188), simplified, security-reviewed (SHIP);
+**user live pass pending** (this loop runs no live automation; checklist below).
+
+**What changed.** The panel gained a master-detail preview pane (pane on) and an
+in-list Space peek (pane off), both reading ONE new mask-gated read. Detail in
+`ui-05-preview-pane-peek-detailed.md` (revised 2026-06-13 against fix-01/02/03
+before implementation; the security fork was taken to the user, who chose the
+full-content Option B).
+
+- **`HistoryQuery.fullPreview(for:now:)` + `ItemDetail`** (Core): the one new
+  decrypt-for-display surface. Ordering locked: expiry gate (`notExpiredCondition`
+  bound to `now`, the fix-02 rule — expired unpinned → nil, no metadata, no decrypt)
+  → `shouldMaskPreview` BEFORE any ciphertext read (credential/redacted/shaped-label
+  → `body == .masked`, never reaches `crypto.open`) → full un-capped multi-line
+  decrypt for non-secret rows only. Formats/UTIs from a metadata-only SELECT.
+  /simplify extracted a shared `decryptPreviewText` prologue used by `previewText`
+  and `fullText`; the mask gate stays OUTSIDE the helper (callers gate first; the
+  review verified `previewText` byte-identical).
+- **VM state**: `@Published peekedID`/`detail`, internal awaitable `detailTask`
+  (test seam, fix-03 determinism style), `loadDetail` with the stale-result discard
+  (`!Task.isCancelled && selectedID == id`), `togglePeek()` (pane-on no-op; close
+  drops the detail), a `selectedID` `didSet` (the ONE seam covering all three
+  selection writers: arrows, clicks, refilter re-point) that clears the peek and
+  re-targets the detail, and the `settings` didSet branch for pane flips.
+  `detailDisplay(for:isMasked:)` sits next to `maskedDisplay`: same predicate
+  family, constant block count 12 (no length signal; the Core gate already
+  guaranteed a masked detail carries no content — the shim is defense in depth +
+  the recording mask).
+- **`DetailPaneView`** (new, shared by pane and peek): renders only `detailDisplay`
+  output, never `detail.body`; lock + "Hidden (credential)" + metadata (size, UTI
+  list, source + bundle, captured absolute, TTL) for masked rows.
+- **Layout/window**: pane-on `HStack` (list | divider | 200pt pane), window
+  520↔721 from `(displayMode, previewPaneEnabled)` — no third `PanelDisplayMode`
+  case; resize via `$displayMode.combineLatest($settings.map(\.previewPaneEnabled))`
+  (values read off the publishers, dodging the willSet trap). Space (keyCode 49)
+  peek gated like bare-1-9 (`displayMode == .full && searchText.isEmpty`).
+- **Settings**: `previewPaneEnabled` + `pasteOnSelect` toggles un-disabled (the
+  empty `.disabled` group removed). All six ui-01 view controls now live.
+  paste-on-select stays click-safe: `.paste` only when `pasteOnSelect &&
+  !previewPaneEnabled`, defaults unchanged.
+
+**Key decisions / invariants later plans must respect.**
+- **`fullPreview` is the third content query carrying `notExpiredCondition`**
+  (with `recent` and `pasteRequest`). Any future content query joins them.
+- **The detail predicate family must not fork**: `shouldMaskPreview` (Core) +
+  `maskedDisplay`/`detailDisplay` (UI). New surfaces render through one of these,
+  never a local `if`.
+- **`decryptPreviewText`'s contract**: caller MUST run `shouldMaskPreview` first;
+  the helper itself does not gate.
+- **`ItemDetail` deliberately carries no pinned flag** (every field immutable for a
+  row's lifetime, so a reload that keeps the selection never re-fetches).
+- **Closed-panel plaintext retention (accepted residual risk, review nit):**
+  `panelDidHide()` keeps `detail` for the next open. feature-05's lock/panic wipe
+  list MUST clear `detail` + `peekedID` — noted in `feature-05-lock-touchid-panic.md`.
+- ⌥⌘V cycle, strip behavior, purge cadences, screen-capture protection: untouched.
+
+**Verification.** `swift build` + `swift test` green: 188 tests (166 → 188: 9
+`HistoryQueryFullPreviewTests` security cases incl. the expired-unpinned-nil /
+expired-pinned-works pair, 12 VM peek/detail cases incl. stale-discard, 1 expiry
+case: a selected row expiring out via the fix-03 fire clears its detail). Review
+(`copynest-review-changes`): SHIP; reviewer independently re-ran the suite,
+traced the gate ordering in SQL/control flow, and spot-checked that the security
+tests fail under the bugs they lock out.
+
+**User live checklist (the done-criteria items with no headless surface):**
+1. Pane on: ↑/↓ arrows move the selection and the right-hand detail follows.
+2. Pane off: Space expands the in-list peek on the selected row; Space again
+   closes it; typing a space in search still inserts a space.
+3. A credential row's pane/peek shows lock + metadata only (▓ blocks, no content).
+4. Toggling "Show preview pane" live grows/shrinks the window 520↔~721, top-left
+   anchored, staying on-screen.
+5. Pane off + "Paste on select" on: a body click pastes and closes; pane on: a
+   click only selects.
 
 ## Live UI verification (2026-06-09)
 

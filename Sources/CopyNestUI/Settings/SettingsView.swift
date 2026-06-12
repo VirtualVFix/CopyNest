@@ -41,12 +41,10 @@ public struct SettingsView: View {
 struct ViewSettingsControls: View {
     @Binding var settings: AppSettings
     var body: some View {
-        // Row density (ui-01), Type indicator (ui-04), Inline row actions (ui-03), and
-        // Quick-strip mode (ui-06) are live. Flipping Quick-strip snaps the open panel
-        // to/from the strip in place (and resizes the window). Preview pane and
-        // paste-on-select stay disabled until ui-05 makes preview-off reachable; flipping
-        // them today would do nothing visible, and we don't show a switch that silently
-        // does nothing.
+        // All six view controls ship as of ui-05: Row density (ui-01), Type indicator
+        // (ui-04), Inline row actions (ui-03), Quick-strip mode (ui-06), Show preview
+        // pane (ui-05), Paste on select (logic ui-03, toggle ui-05). Flipping Quick-strip
+        // or Show preview pane snaps the open panel and resizes the window in place.
         Picker("Row density", selection: $settings.rowDensity) {
             Text("Compact").tag(RowDensity.compact)
             Text("Comfortable").tag(RowDensity.comfortable)
@@ -58,14 +56,8 @@ struct ViewSettingsControls: View {
         }
         Toggle("Inline row actions", isOn: $settings.inlineActions)
         Toggle("Quick-strip mode", isOn: $settings.quickStripMode)
-        Group {
-            Toggle("Show preview pane", isOn: $settings.previewPaneEnabled)
-            Toggle("Paste on select", isOn: $settings.pasteOnSelect)
-        }
-        .disabled(true)
-        Text("Dimmed options turn on as their features ship.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        Toggle("Show preview pane", isOn: $settings.previewPaneEnabled)
+        Toggle("Paste on select", isOn: $settings.pasteOnSelect)
     }
 }
 
