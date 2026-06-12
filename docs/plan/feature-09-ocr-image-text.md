@@ -1,6 +1,6 @@
 # Feature 09 · OCR image text (Vision)
 
-**Track:** Feature  **Order:** 9  **Status:** Planned  **Depends on:** F3 (FTS5 search)
+**Track:** Feature  **Order:** 9  **Status:** Done (2026-06-13, see PROGRESS.md)  **Depends on:** F3 (FTS5 search)
 
 ## Goal
 

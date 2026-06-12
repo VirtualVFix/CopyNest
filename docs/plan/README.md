@@ -23,7 +23,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 6 | [Paste transform engine](feature-06-paste-transform-engine.md) | Planned | none |
 | 7 | [macOS 26 detect APIs](feature-07-macos26-detect-apis.md) | Planned | none |
 | 8 | [NaturalLanguage PII tagging](feature-08-natural-language-pii.md) | Planned | none |
-| 9 | [OCR image text (Vision)](feature-09-ocr-image-text.md) | Planned | F3 |
+| 9 | [OCR image text (Vision)](feature-09-ocr-image-text.md) | Done | F3 |
 | 10 | [SQLCipher whole-DB encryption](feature-10-sqlcipher-db-encryption.md) | Planned | none |
 | 11 | [Secure Enclave key wrap](feature-11-secure-enclave-key-wrap.md) | Planned | none |
 | 12 | [CloudKit E2EE sync](feature-12-cloudkit-sync.md) | Stub | provisioning |

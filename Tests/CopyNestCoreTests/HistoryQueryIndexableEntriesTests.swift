@@ -149,6 +149,93 @@ final class HistoryQueryIndexableEntriesTests: ClipStoreTestCase {
         XCTAssertEqual(secretQuery, [], "the secret fragment matches nothing: the credential row was never indexed")
     }
 
+    // MARK: - feature-09: OCR fallback
+
+    // 10. An image row with NO plain text falls back to its recognized-text payload: the
+    // rebuild path picks OCR up through indexableEntries with no new populate code, and
+    // the entry text is the shared single-line collapse.
+    func testImageRowWithOCRPayloadYieldsEntry() async throws {
+        let imageID = try await insertImageItem()
+        let stored = try await store.attachOCRText(itemID: imageID, text: "receipt total 42\nline two", now: now)
+        XCTAssertTrue(stored)
+
+        let entries = try await query.indexableEntries(now: now)
+
+        XCTAssertEqual(entries.map(\.id), [imageID], "the image row is indexable via its OCR payload")
+        XCTAssertEqual(entry(for: imageID, in: entries)?.text, "receipt total 42 line two",
+                       "the entry text is the single-line collapse of the recognized text")
+    }
+
+    // 11. Plain text is preferred over OCR (decision 3): a row carrying BOTH a plain-text
+    // payload and a directly-attached OCR payload indexes by its plain text, never the OCR.
+    func testPlainTextPreferredOverOCRPayload() async throws {
+        let id = try await insertTextItem("the real clipboard text")
+        // Attach an OCR payload directly at the store level (bypassing the capture gate that
+        // would never OCR a text-bearing clip), to prove the read-side preference.
+        let stored = try await store.attachOCRText(itemID: id, text: "stale ocr text", now: now)
+        XCTAssertTrue(stored)
+
+        let entries = try await query.indexableEntries(now: now)
+
+        XCTAssertEqual(entries.map(\.id), [id])
+        XCTAssertEqual(entry(for: id, in: entries)?.text, "the real clipboard text",
+                       "plain text speaks for the row; the OCR payload is never read when plain text exists")
+        XCTAssertFalse(entries.contains { $0.text.contains("stale ocr") }, "the OCR fallback never wins over plain text")
+    }
+
+    // 12. Defense in depth: a masked (.credential) row with an OCR payload attached
+    // directly at the store level still yields NOTHING. The mask gate runs before either
+    // payload read, so even a future writer that bypassed the capture gate can't leak.
+    func testMaskedRowWithOCRPayloadYieldsNoEntry() async throws {
+        // A credential-typed image row (impossible via today's capture, but the gate must
+        // hold regardless): attach OCR text directly, then prove the mask gate excludes it.
+        let bytes = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: .credential,
+            byteSize: bytes.count,
+            contentHash: Self.randomHash(),
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        let stored = try await store.attachOCRText(itemID: item.id, text: "secret in the screenshot", now: now)
+        XCTAssertTrue(stored, "the attach itself does not gate on mask; the read does")
+        let plainID = try await insertTextItem("ordinary note")
+
+        let entries = try await query.indexableEntries(now: now)
+
+        XCTAssertNil(entry(for: item.id, in: entries), "a masked row contributes nothing, not even via its OCR payload")
+        XCTAssertEqual(entries.map(\.id), [plainID])
+        XCTAssertFalse(entries.contains { $0.text.contains("secret in the screenshot") },
+                       "the OCR text of a masked row never reaches the index")
+    }
+
+    // 13. End to end, the done-criterion headless: an image row + attached OCR text builds
+    // a REAL SearchIndex through indexableEntries, and a word "visible in the screenshot"
+    // matches exactly that row (an absent word matches nothing).
+    func testScreenshotWordMatchesThroughRealIndex() async throws {
+        let imageID = try await insertImageItem()
+        _ = try await store.attachOCRText(itemID: imageID, text: "wombat invoice march", now: now)
+        // A plain control row that does NOT carry the screenshot word, proving the index is
+        // built and answering rather than empty.
+        let plainID = try await insertTextItem("a perfectly ordinary clipboard note")
+
+        let index = SearchIndex()
+        let query = self.query!
+        let now = self.now
+        await index.rebuildIfNeeded { try await query.indexableEntries(now: now) }
+
+        let hit = await index.matchingIDs(for: "wombat")
+        XCTAssertEqual(hit, [imageID], "a word visible in the screenshot finds exactly that image clip")
+
+        // The index is genuinely built and answering (the control row is findable).
+        let controlHit = await index.matchingIDs(for: "ordinary")
+        XCTAssertEqual(controlHit, [plainID], "the index answers for the plain control row too")
+
+        let miss = await index.matchingIDs(for: "zzzabsentzzz")
+        XCTAssertEqual(miss, [], "a word absent from every clip matches nothing")
+    }
+
     // MARK: - Helpers
 
     /// An image-only row (PNG payload, no plain-text UTI), so indexableEntries finds no

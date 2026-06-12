@@ -97,6 +97,23 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(loaded.pasteOnSelect)
     }
 
+    // feature-09: the OCR opt-in persists when true, and a blob written before the field
+    // existed loads the consent-first default (false) via the decodeIfPresent ?? fallback
+    // pattern. A settings field that defaulted to true on absence would silently enable
+    // OCR on upgrade, which the concealed-by-default policy forbids.
+    func testOCRSettingRoundTripAndBackCompat() {
+        let (store, defaults, key) = makeStore()
+        var s = AppSettings.default
+        s.ocrImageText = true
+        store.save(s)
+        XCTAssertTrue(store.load().ocrImageText, "ocrImageText round-trips when enabled")
+
+        defaults.set(Data(#"{"maxItems": 25}"#.utf8), forKey: key)
+        let loaded = store.load()
+        XCTAssertFalse(loaded.ocrImageText, "a pre-feature-09 blob loads OCR off (consent-first default)")
+        XCTAssertEqual(loaded.ocrImageText, AppSettings.default.ocrImageText)
+    }
+
     // These rawValues land in persisted JSON, so reordering or renaming a case would
     // silently break old blobs. Pin them.
     func testViewEnumRawValuesAreStable() {

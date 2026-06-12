@@ -158,4 +158,28 @@ final class HistoryQueryFullPreviewTests: ClipStoreTestCase {
         let detail = try await loadDetail(for: id)
         XCTAssertEqual(detail.body, .text("pinned past TTL"), "a pinned row previews past its TTL by design")
     }
+
+    // MARK: - 10. feature-09: the OCR derivative is not a pasteboard format the user copied
+
+    func testDetailFormatsExcludeOCRPayload() async throws {
+        // An image row with attached OCR text: the detail lists only the formats the user
+        // actually copied (the PNG), never the internal OCR payload.
+        let imageBytes = Data("PNGDATA".utf8)
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(imageBytes), byteSize: imageBytes.count)],
+            primaryType: .image,
+            byteSize: imageBytes.count,
+            contentHash: Self.randomHash(),
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        let stored = try await store.attachOCRText(itemID: item.id, text: "recognized words", now: now)
+        XCTAssertTrue(stored)
+
+        let detail = try await loadDetail(for: item.id)
+
+        XCTAssertEqual(detail.formats.map(\.uti), [PasteboardUTI.png], "only the copied pasteboard format is listed")
+        XCTAssertFalse(detail.formats.contains { $0.uti == PasteboardUTI.ocrText },
+                       "the internal OCR payload is never disclosed in the detail's format list")
+    }
 }

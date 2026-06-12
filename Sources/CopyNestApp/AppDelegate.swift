@@ -113,7 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             store: store,
             classifier: classifier,
             crypto: crypto,
-            indexer: searchIndex
+            indexer: searchIndex,
+            ocr: VisionOCRExtractor()
         )
         self.coordinator = coordinator
 

@@ -56,4 +56,33 @@ final class HistoryQueryPasteRequestTests: ClipStoreTestCase {
         let request = try await query.pasteRequest(for: UUID())
         XCTAssertNil(request)
     }
+
+    // feature-09: pasting reproduces the ORIGINAL clip. An image row with attached OCR
+    // text must paste only the image; the OCR derivative never reaches the pasteboard, in
+    // any format. (Image bytes carry no inline plain text, so plainText stays nil.)
+    func testPasteRequestExcludesOCRPayload() async throws {
+        let imageBytes = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(imageBytes), byteSize: imageBytes.count)],
+            primaryType: .image,
+            byteSize: imageBytes.count,
+            contentHash: Self.randomHash(),
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        let ocrText = "text recognized inside the image"
+        let stored = try await store.attachOCRText(itemID: item.id, text: ocrText, now: Date())
+        XCTAssertTrue(stored)
+
+        let result = try await query.pasteRequest(for: item.id)
+        let request = try XCTUnwrap(result)
+
+        XCTAssertEqual(request.formats.map(\.uti), [PasteboardUTI.png], "only the real image UTI is pasted")
+        XCTAssertFalse(request.formats.contains { $0.uti == PasteboardUTI.ocrText },
+                       "the OCR derivative UTI never reaches the pasteboard")
+        let ocrBytes = Data(ocrText.utf8)
+        XCTAssertFalse(request.formats.contains { $0.data == ocrBytes },
+                       "no pasted format carries the recognized text bytes")
+        XCTAssertNil(request.plainText, "an image clip exposes no plain text on paste")
+    }
 }

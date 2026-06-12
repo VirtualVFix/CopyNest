@@ -29,4 +29,9 @@ public enum PasteboardUTI {
     public static let tiff = "public.tiff"
     public static let fileURL = "public.file-url"
     public static let url = "public.url"
+    /// CopyNest-internal derivative payload: the OCR'd text of an image clip
+    /// (feature-09). Encrypted like any payload, but never placed on the
+    /// pasteboard, never listed in a detail's formats, and read only by
+    /// indexableEntries. Not a real pasteboard type.
+    public static let ocrText = "ai.copynest.ocr-text"
 }

@@ -28,7 +28,7 @@ honoring every cross-track dependency.
 | 7.8 | fix-03 Expired-row UX in open panel + purge logging (inserted) | X | 7.7 | done |
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | done* |
 | 9 | feature-03 FTS5 search | F | F1 | done |
-| 10 | feature-09 OCR image text | F | F3 | todo |
+| 10 | feature-09 OCR image text | F | F3 | done |
 | 11 | feature-04 Masked-while-recording | F | none | todo |
 | 12 | feature-05 Lock, Touch ID & panic | F | none | todo |
 | 13 | ui-07 Row action context menu | U | none | todo |
@@ -801,6 +801,68 @@ expiry-fire-vs-active-search). Review (`copynest-review-changes`):
 SHIP-WITH-NITS — all invariants verified incl. the wipe-during-rebuild race
 (traced safe); nits triaged: Clear-History gap documented (above), pill-count
 semantics noted, `panelDidHide`/`searchTask` asymmetry got its why-comment.
+
+### feature-09 OCR image text — done (2026-06-13)
+
+Image clips are searchable by the text inside them, opt-in, with the recognized
+text treated as derived clipboard content end to end. Detail in
+`feature-09-ocr-image-text-detailed.md`.
+
+**What changed.**
+- **`OCRExtracting` seam + `VisionOCRExtractor`** (new, Core): the macOS 15
+  struct `RecognizeTextRequest` API (`.accurate`, auto language detection +
+  correction), `perform(on: Data)` in-memory, no temp files. Unit tests inject
+  fakes; real Vision never runs headless.
+- **Capture hook:** opt-in (`AppSettings.ocrImageText`, default FALSE,
+  consent-first decode pattern). The pure `ocrCandidate` gate runs
+  `shouldMaskPreview` BEFORE recognition (a screenshot of a password manager is
+  never OCR'd) and only fires for image-only clips. Recognition runs post-insert
+  in an awaitable `ocrTask` (capture never blocked or failed by OCR; the task
+  captures only `itemID`, not the clip). Recognized text is re-run through the
+  classifier: **any credential-shaped hit drops the text entirely** (no store, no
+  index, fixed-string log only).
+- **Storage:** `ClipStore.attachOCRText(itemID:text:now:)` writes a SECOND
+  `payloads` row under `PasteboardUTI.ocrText` (`ai.copynest.ocr-text`), sealed
+  with the standard `id + uti` AAD, INSERT OR REPLACE, FK-cascaded on delete.
+  Its liveness check is the FIFTH `notExpiredCondition` carrier (expired
+  unpinned rows refuse the attach; `notExpiredCondition` promoted to internal).
+- **Search integration, no second populate path:** capture-side `indexer.add`
+  after a successful attach; rebuild-side `indexableEntries` prefers the plain
+  text payload, falls back to the OCR payload (`decryptPreviewText` generalized
+  to `decryptPayloadText(uti:)`). The read-side mask gate covers OCR payloads.
+- **Boundaries:** the OCR payload is search-only. `pasteRequest` and
+  `fullPreview.formats` exclude it via the shared `publicPayloadCondition` (the
+  derivative never reaches the pasteboard or the detail pane); the preview path
+  reads only the preview UTI. Image rows still render as today.
+- Settings: Capture-tab "Image text" toggle; help text states no-backfill (only
+  new captures) and the credential-discard rule. Toggle-off stops extraction but
+  keeps already-stored OCR payloads.
+
+**Key invariants later plans must respect.**
+- **Five `notExpiredCondition` carriers**: `recent`, `pasteRequest`,
+  `fullPreview`, `indexableEntries`, `attachOCRText`.
+- **`publicPayloadCondition` is the one exclusion predicate** for internal/
+  derived payload UTIs in content-returning reads; any new payload enumeration
+  must use it (or justify why not).
+- **OCR text is derived clipboard content**: any future surface for it (preview,
+  detail, FTS snippets) must route through the predicate family and re-run the
+  classifier question.
+- **feature-08 (PII/NL tagging) owns image masking policy** — the v1 credential-
+  shape drop on OCR text is the conservative placeholder; the single-token
+  entropy-fallback gap (high-entropy secret among other OCR lines) is feature-08
+  territory, documented in the plan's risks.
+- No backfill in v1: flipping the toggle on OCRs only new captures.
+
+**Verification.** `swift build` + `swift test` green: 250 tests (226 → 250: 10
+coordinator incl. masked-never-OCR'd / credential-drop / opt-out-default /
+throwing-extractor-never-fails-capture, 6 attach incl. ciphertext-at-rest read
+from the raw column + expired-row refusal + FK cascade, 4 indexableEntries incl.
+the end-to-end real-index screenshot-word proof, 2 exclusions (paste + detail
+formats), 1 watcher relay, 1 settings back-compat). Review
+(`copynest-review-changes`): SHIP, no actionable findings; reviewer verified
+only three `FROM payloads` reads exist and all are gated, and that the
+credential-drop has no partial-store path. Manual nice-to-have (not blocking):
+live Vision recognition quality on a real screenshot.
 
 ## Live UI verification (2026-06-09)
 

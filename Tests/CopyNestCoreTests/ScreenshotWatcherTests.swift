@@ -138,6 +138,49 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(inserted.first?.sourceAppName, tmp.lastPathComponent)
     }
 
+    // feature-09: a relayed screenshot funnels through the SAME CaptureCoordinator.handle
+    // path as a pasteboard image, so OCR runs on it too with no second hook. Write a PNG to
+    // the watched folder, pump, then await the coordinator's OCR task: the extractor was
+    // called and the recognized text was attached to the inserted image row.
+    func testRelayedScreenshotRunsOCRThroughCaptureGates() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("copynest-watcher-ocr-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        var settings = AppSettings.default
+        settings.ocrImageText = true
+
+        let store = FakeStore()
+        let ocr = FakeOCRExtractor(result: "text inside the relayed screenshot")
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            ocr: ocr
+        )
+        let folder = WatchedFolder(displayName: tmp.lastPathComponent, bookmarkData: Data())
+        let watcher = ScreenshotWatcher(coordinator: coordinator, settings: settings, directURL: tmp, folder: folder)
+
+        let target = tmp.appendingPathComponent("shot-\(UUID().uuidString).png")
+        try makeFakePNG(byteCount: 1024).write(to: target, options: .atomic)
+
+        await watcher.pumpForTesting(folderID: folder.id)
+        // fix-03 determinism seam: await the post-insert OCR task rather than sleeping.
+        await (await coordinator.ocrTask)?.value
+
+        let inserted = await store.captured
+        XCTAssertEqual(inserted.count, 1, "the screenshot was captured through the relay")
+        XCTAssertEqual(inserted.first?.primaryType, .image)
+
+        let calls = await ocr.calls
+        XCTAssertEqual(calls.count, 1, "OCR ran on the relayed screenshot: no second hook needed")
+        let attaches = await store.ocrAttaches
+        XCTAssertEqual(attaches.count, 1, "the recognized text was attached to the relayed image row")
+        XCTAssertEqual(attaches.first?.id, inserted.first?.id, "the attach targets the inserted row")
+        XCTAssertEqual(attaches.first?.text, "text inside the relayed screenshot")
+    }
+
     func testAppSettingsDecodesV0_1PayloadWithoutScreenshotFields() throws {
         // Legacy JSON written by v0.1: none of the screenshot fields are present.
         let legacy: [String: Any] = [
@@ -236,17 +279,13 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertFalse(decoded.categoryTTLs.isEmpty)
     }
 
-    // MARK: - helpers
-
-    private func makeFakePNG(byteCount: Int) -> Data {
-        var bytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-        bytes.append(contentsOf: (0..<(byteCount - bytes.count)).map { UInt8($0 % 251) })
-        return Data(bytes)
-    }
 }
 
 private actor FakeStore: ClipStoring {
     private(set) var captured: [ClipItem] = []
+    /// feature-09: records the recognized text attached to each row, so the relay test can
+    /// prove a screenshot funneled through `handle` ran OCR and attached its text.
+    private(set) var ocrAttaches: [(id: UUID, text: String)] = []
     private var lastHash: Data?
 
     func insert(_ item: ClipItem) async throws {
@@ -257,5 +296,21 @@ private actor FakeStore: ClipStoring {
     func touchLastSeen(hash: Data) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
+    func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {
+        ocrAttaches.append((itemID, text))
+        return true
+    }
+}
+
+/// feature-09 relay-test seam: an `OCRExtracting` recording the bytes it was handed and
+/// returning a canned result. An actor so the recording reads back safely after the await.
+private actor FakeOCRExtractor: OCRExtracting {
+    private(set) var calls: [Data] = []
+    private let result: String?
+    init(result: String?) { self.result = result }
+    func recognizeText(in imageData: Data) async throws -> String? {
+        calls.append(imageData)
+        return result
+    }
 }
 #endif

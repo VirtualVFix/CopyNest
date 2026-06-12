@@ -125,6 +125,41 @@ public final class ClipStore: ClipStoring {
         }
     }
 
+    public func attachOCRText(itemID: UUID, text: String, now: Date = Date()) async throws -> Bool {
+        try await dbQueue.write { db in
+            // Fifth notExpiredCondition carrier: OCR completes after capture, so the row
+            // may have been purged, evicted, deleted, or expired meanwhile. A dead row
+            // gets no new ciphertext.
+            let alive = try Bool.fetchOne(
+                db,
+                sql: "SELECT EXISTS(SELECT 1 FROM items WHERE id = ? AND \(HistoryQuery.notExpiredCondition))",
+                arguments: [itemID.uuidString, now.timeIntervalSince1970]
+            ) ?? false
+            guard alive else { return false }
+
+            let plaintext = Data(text.utf8)
+            // Same AAD discipline as insert(): id + uti, byte-for-byte, or open() throws.
+            let aad = Data(itemID.uuidString.utf8) + Data(PasteboardUTI.ocrText.utf8)
+            let sealed = try self.crypto.seal(plaintext, aad: aad)
+            // OR REPLACE on the (item_id, uti) PK: a re-attach (shouldn't happen in v1,
+            // but the task is fire-and-forget) replaces rather than crashing on a
+            // constraint violation. items.byte_size is deliberately NOT updated: it
+            // records what the user copied; this row carries its own byte_size.
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO payloads (item_id, uti, byte_size, ciphertext, blob_path, nonce, tag)
+                VALUES (?, ?, ?, ?, NULL, ?, ?)
+                """, arguments: [
+                    itemID.uuidString,
+                    PasteboardUTI.ocrText,
+                    plaintext.count,
+                    sealed.ciphertext,
+                    sealed.nonce,
+                    sealed.tag
+                ])
+            return true
+        }
+    }
+
     public func recentHash() async -> Data? {
         try? await dbQueue.read { db in
             try Data.fetchOne(db, sql: "SELECT content_hash FROM items ORDER BY captured_at DESC LIMIT 1")

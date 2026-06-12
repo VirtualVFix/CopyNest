@@ -28,4 +28,14 @@ final class SkipRecorder: @unchecked Sendable {
 
     var last: CaptureCoordinator.SkipReason? { reasons.last }
 }
+
+/// A byte buffer that begins with the PNG magic header, used wherever a capture/OCR test
+/// needs image bytes the pipeline accepts as a PNG without a real encoder. The tail is
+/// deterministic filler so identical `byteCount`s produce identical bytes (the dedupe
+/// tests rely on that).
+func makeFakePNG(byteCount: Int = 4096) -> Data {
+    var bytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    bytes.append(contentsOf: (0..<(byteCount - bytes.count)).map { UInt8($0 % 251) })
+    return Data(bytes)
+}
 #endif

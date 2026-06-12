@@ -153,6 +153,13 @@ private struct CaptureTab: View {
                 }
             }
 
+            Section("Image text") {
+                Toggle("Make image text searchable (OCR)", isOn: $settings.ocrImageText)
+                Text("Recognizes text inside newly captured images, on this Mac only, so search can find them. Applies to new captures; text that looks like a credential is discarded.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Never capture from these apps") {
                 ForEach(Array(settings.deniedBundleIDs).sorted(), id: \.self) { bundle in
                     HStack {

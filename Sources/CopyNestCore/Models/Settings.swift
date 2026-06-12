@@ -35,6 +35,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var quickStripMode: Bool
     public var pasteOnSelect: Bool
 
+    // Capture-pipeline behavior (feature-09). Opt-in: recognize the text inside
+    // newly captured images so search can find them. Default false; see `.default`.
+    public var ocrImageText: Bool
+
     public static let defaultDeniedBundleIDs: Set<String> = [
         "com.agilebits.onepassword7",
         "com.agilebits.onepassword-osx-helper",
@@ -71,6 +75,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.inlineActions = try c.decodeIfPresent(Bool.self, forKey: .inlineActions) ?? fallback.inlineActions
         self.quickStripMode = try c.decodeIfPresent(Bool.self, forKey: .quickStripMode) ?? fallback.quickStripMode
         self.pasteOnSelect = try c.decodeIfPresent(Bool.self, forKey: .pasteOnSelect) ?? fallback.pasteOnSelect
+        self.ocrImageText = try c.decodeIfPresent(Bool.self, forKey: .ocrImageText) ?? fallback.ocrImageText
     }
 
     public init(
@@ -97,7 +102,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         typeIndicator: TypeIndicator = .chip,
         inlineActions: Bool = true,
         quickStripMode: Bool = false,
-        pasteOnSelect: Bool = false
+        pasteOnSelect: Bool = false,
+        ocrImageText: Bool = false
     ) {
         self.maxItems = maxItems
         self.maxImageBytes = maxImageBytes
@@ -123,6 +129,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.inlineActions = inlineActions
         self.quickStripMode = quickStripMode
         self.pasteOnSelect = pasteOnSelect
+        self.ocrImageText = ocrImageText
     }
 
     public static let `default` = AppSettings(
@@ -160,7 +167,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
         typeIndicator: .chip,
         inlineActions: true,
         quickStripMode: false,
-        pasteOnSelect: false
+        pasteOnSelect: false,
+        // Consent-first and cost-aware: recognizing text in every image is extra work
+        // and extra derived content; the user opts in (CLAUDE.md §6 concealed-by-default).
+        ocrImageText: false
     )
 }
 

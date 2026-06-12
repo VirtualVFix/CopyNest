@@ -246,16 +246,291 @@ final class CaptureCoordinatorTests: XCTestCase {
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
         XCTAssertNil(skipped.last, "a store failure is not a skip reason")
     }
+
+    // MARK: - feature-09: OCR image text
+
+    private func ocrEnabledSettings() -> AppSettings {
+        var s = AppSettings.default
+        s.ocrImageText = true
+        return s
+    }
+
+    /// Drives a single image-only capture through an OCR-on coordinator and awaits the
+    /// post-insert OCR task to completion, so every assertion reads a settled state.
+    private func captureImageAndAwaitOCR(
+        store: FakeStore,
+        ocr: FakeOCRExtractor,
+        indexer: FakeSearchIndex? = nil,
+        settings: AppSettings? = nil,
+        png: Data = makeFakePNG()
+    ) async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: png])
+        let coordinator = CaptureCoordinator(
+            settings: settings ?? ocrEnabledSettings(),
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: indexer,
+            ocr: ocr
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        // fix-03 determinism seam: await the in-flight OCR task instead of sleeping.
+        let task = await coordinator.ocrTask
+        await task?.value
+    }
+
+    // 1. The full happy path: OCR on + image capture recognizes the bytes, attaches the
+    // recognized text to the inserted row, and indexes the collapsed text. attach BEFORE add.
+    func testImageCaptureRunsOCRAttachesAndIndexes() async {
+        let png = makeFakePNG()
+        let store = FakeStore()
+        let indexer = FakeSearchIndex()
+        let ocr = FakeOCRExtractor(result: "receipt total\n42")
+        await captureImageAndAwaitOCR(store: store, ocr: ocr, indexer: indexer, png: png)
+
+        let calls = await ocr.calls
+        XCTAssertEqual(calls, [png], "the extractor is called once with the captured image bytes (no decrypt)")
+
+        let attaches = await store.ocrAttaches
+        let insertedID = await store.lastInsertedID
+        XCTAssertEqual(attaches.count, 1, "the recognized text is attached exactly once")
+        XCTAssertEqual(attaches.first?.id, insertedID, "attach targets the inserted row's id")
+        XCTAssertEqual(attaches.first?.text, "receipt total\n42", "attach carries the verbatim recognized text")
+
+        let added = await indexer.added
+        XCTAssertEqual(added.count, 1, "OCR text indexes exactly once, through the existing gated add")
+        XCTAssertEqual(added.first?.id, insertedID)
+        XCTAssertEqual(added.first?.text, "receipt total 42", "the indexed text is the single-line collapse")
+    }
+
+    // 2. Opt-out is the default: `.default` settings never invoke the extractor, attach,
+    // or index. The headless half of the "off unless enabled" done-criterion.
+    func testOCROffByDefaultNeverInvokesExtractor() async {
+        let store = FakeStore()
+        let indexer = FakeSearchIndex()
+        let ocr = FakeOCRExtractor(result: "should never run")
+        await captureImageAndAwaitOCR(store: store, ocr: ocr, indexer: indexer, settings: .default)
+
+        let calls = await ocr.calls
+        XCTAssertTrue(calls.isEmpty, "OCR is off by default: the extractor is never called")
+        let attaches = await store.ocrAttaches
+        XCTAssertTrue(attaches.isEmpty, "no attach when OCR is off")
+        let added = await indexer.added
+        XCTAssertTrue(added.isEmpty, "no index add from OCR when OCR is off")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the image is still captured; only OCR is skipped")
+    }
+
+    // 3. A plain-text capture never runs OCR even with the setting on (not an image clip).
+    func testTextCaptureNeverRunsOCR() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)])
+        let store = FakeStore()
+        let ocr = FakeOCRExtractor(result: "unreachable")
+        let coordinator = CaptureCoordinator(
+            settings: ocrEnabledSettings(),
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            ocr: ocr
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let task = await coordinator.ocrTask
+        await task?.value
+
+        let calls = await ocr.calls
+        XCTAssertTrue(calls.isEmpty, "a plain-text clip is not an OCR candidate")
+        let attaches = await store.ocrAttaches
+        XCTAssertTrue(attaches.isEmpty)
+    }
+
+    // 4. A mixed text+image clip prefers its own plain text and skips OCR (decision 3/4):
+    // the extractor is never called, and the text half indexes exactly as feature-03 does.
+    func testMixedTextImageCapturePrefersTextAndSkipsOCR() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText, PasteboardUTI.png],
+                                      data: [
+                                        PasteboardUTI.utf8PlainText: Data("caption text".utf8),
+                                        PasteboardUTI.png: makeFakePNG()
+                                      ])
+        let store = FakeStore()
+        let indexer = FakeSearchIndex()
+        let ocr = FakeOCRExtractor(result: "unreachable")
+        let coordinator = CaptureCoordinator(
+            settings: ocrEnabledSettings(),
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: indexer,
+            ocr: ocr
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let task = await coordinator.ocrTask
+        await task?.value
+
+        let calls = await ocr.calls
+        XCTAssertTrue(calls.isEmpty, "a clip with its own plain text is never OCR'd")
+        let added = await indexer.added
+        XCTAssertEqual(added.count, 1, "the text half indexes exactly once, as feature-03 does")
+        XCTAssertEqual(added.first?.text, "caption text", "the indexed text is the clip's own plain text, not OCR")
+        let attaches = await store.ocrAttaches
+        XCTAssertTrue(attaches.isEmpty, "no OCR payload is attached for a mixed clip")
+    }
+
+    // 5. The decision-5 security case: recognized text that classifies as a credential
+    // shape (a real ghp_ token visible in a screenshot) is dropped entirely. The capture
+    // succeeded, but NO OCR payload is attached and NO index entry is added.
+    func testCredentialShapedOCRTextIsDroppedEntirely() async {
+        let token = "ghp_" + String(repeating: "A", count: 40)
+        let store = FakeStore()
+        let indexer = FakeSearchIndex()
+        let ocr = FakeOCRExtractor(result: token)
+        await captureImageAndAwaitOCR(store: store, ocr: ocr, indexer: indexer)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the image clip is still captured")
+        let calls = await ocr.calls
+        XCTAssertEqual(calls.count, 1, "recognition still ran; it's the OUTPUT that's dropped")
+        let attaches = await store.ocrAttaches
+        XCTAssertTrue(attaches.isEmpty, "a credential-shaped recognition is never stored")
+        let added = await indexer.added
+        XCTAssertTrue(added.isEmpty, "a credential-shaped recognition never reaches the index")
+    }
+
+    // 6. A throwing extractor must never affect the capture: the row is inserted, no skip
+    // fires, nothing is attached or indexed, and nothing crashes.
+    func testOCRFailureNeverAffectsCapture() async {
+        let store = FakeStore()
+        let indexer = FakeSearchIndex()
+        let skipped = SkipRecorder()
+        let ocr = FakeOCRExtractor(error: FakeOCRError())
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let coordinator = CaptureCoordinator(
+            settings: ocrEnabledSettings(),
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: indexer,
+            ocr: ocr,
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let task = await coordinator.ocrTask
+        await task?.value
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the capture succeeds even when OCR throws")
+        XCTAssertNil(skipped.last, "an OCR failure is not a skip reason")
+        let attaches = await store.ocrAttaches
+        XCTAssertTrue(attaches.isEmpty, "a thrown recognition attaches nothing")
+        let added = await indexer.added
+        XCTAssertTrue(added.isEmpty, "a thrown recognition indexes nothing")
+    }
+
+    // 7. An empty recognition (nil: the image carries no text) stores and indexes nothing:
+    // no junk OCR payloads for text-free images.
+    func testEmptyRecognitionStoresNothing() async {
+        let store = FakeStore()
+        let indexer = FakeSearchIndex()
+        let ocr = FakeOCRExtractor(result: nil)
+        await captureImageAndAwaitOCR(store: store, ocr: ocr, indexer: indexer)
+
+        let calls = await ocr.calls
+        XCTAssertEqual(calls.count, 1, "recognition ran")
+        let attaches = await store.ocrAttaches
+        XCTAssertTrue(attaches.isEmpty, "a text-free image attaches no OCR payload")
+        let added = await indexer.added
+        XCTAssertTrue(added.isEmpty, "a text-free image adds no index entry")
+    }
+
+    // 8. The attach-is-the-liveness-check contract: when `attachOCRText` returns false
+    // (the row died mid-OCR: purged, evicted, deleted, or expired), the index add is
+    // skipped. attach is the only liveness signal, and a refusal stops the add.
+    func testAttachRefusalSkipsIndexAdd() async {
+        let store = FakeStore()
+        await store.setAttachReturns(false)
+        let indexer = FakeSearchIndex()
+        let ocr = FakeOCRExtractor(result: "text that would index")
+        await captureImageAndAwaitOCR(store: store, ocr: ocr, indexer: indexer)
+
+        let attaches = await store.ocrAttaches
+        XCTAssertEqual(attaches.count, 1, "the attach was attempted")
+        let added = await indexer.added
+        XCTAssertTrue(added.isEmpty, "a refused attach (dead row) skips the index add")
+    }
+
+    // 9. The pure eligibility gate: a masked (redacted) image item yields nil bytes (never
+    // extract text from a secret-shaped capture); an otherwise-identical non-redacted item
+    // yields its image bytes. Locks the mask gate without needing an impossible-today capture.
+    func testOCRCandidateNilForMaskedItem() async {
+        let png = makeFakePNG()
+        func imageItem(redacted: Bool) -> ClipItem {
+            ClipItem(
+                contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(png), byteSize: png.count)],
+                primaryType: .image,
+                redacted: redacted,
+                byteSize: png.count,
+                contentHash: ClipStoreTestCase.randomHash(),
+                encryption: EncryptionMetadata(keyID: UUID())
+            )
+        }
+        let masked = CaptureCoordinator.ocrCandidate(item: imageItem(redacted: true), hasPlainText: false, ocrEnabled: true)
+        XCTAssertNil(masked, "a redacted image is a secret-shaped capture: never extract its text")
+
+        let allowed = CaptureCoordinator.ocrCandidate(item: imageItem(redacted: false), hasPlainText: false, ocrEnabled: true)
+        XCTAssertEqual(allowed, png, "a non-masked image clip yields its bytes for recognition")
+    }
+
+    // 10. Dedupe is unaffected by OCR: the same image captured twice inserts once, skips
+    // the second as .duplicate, and runs the extractor exactly once. The fingerprint path
+    // (computed before OCR exists) never sees recognized text.
+    func testDuplicateImageDedupesWithoutSecondOCR() async {
+        let png = makeFakePNG()
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let ocr = FakeOCRExtractor(result: "some text")
+        let coordinator = CaptureCoordinator(
+            settings: ocrEnabledSettings(),
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            ocr: ocr,
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: png])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        await (await coordinator.ocrTask)?.value
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        await (await coordinator.ocrTask)?.value
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the second identical image dedupes, not re-inserts")
+        XCTAssertEqual(skipped.last, .duplicate, "the duplicate is skipped before the OCR hook")
+        let calls = await ocr.calls
+        XCTAssertEqual(calls.count, 1, "only the first (inserted) image is OCR'd; the duplicate is not")
+    }
 }
 
 private struct FakeStoreError: Error {}
 
 private actor ThrowingStore: ClipStoring {
+    private(set) var ocrAttaches: [(id: UUID, text: String)] = []
     func insert(_ item: ClipItem) async throws { throw FakeStoreError() }
     func recentHash() async -> Data? { nil }
     func touchLastSeen(hash: Data) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
+    func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {
+        ocrAttaches.append((itemID, text))
+        return true
+    }
 }
 
 /// Permits the type-list read (the marker check needs it) but records every CONTENT
@@ -307,6 +582,14 @@ private actor FakeStore: ClipStoring {
     private(set) var ops: [String] = []
     private var lastHash: Data?
 
+    /// feature-09: records every `attachOCRText` call (id + text) so a test can prove
+    /// the OCR pipeline attached the recognized text to the right row, and a settable
+    /// return so a test can simulate a row that died mid-OCR (attach refuses -> false).
+    private(set) var ocrAttaches: [(id: UUID, text: String)] = []
+    var attachReturns: Bool = true
+
+    func setAttachReturns(_ value: Bool) { attachReturns = value }
+
     func insert(_ item: ClipItem) async throws {
         insertedCount += 1
         lastInsertedID = item.id
@@ -317,7 +600,34 @@ private actor FakeStore: ClipStoring {
     func touchLastSeen(hash: Data) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { ops.append("enforceCapacity"); return [] }
     func purgeExpired(now: Date) async throws -> [UUID] { ops.append("purgeExpired"); return [] }
+    func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {
+        ocrAttaches.append((itemID, text))
+        return attachReturns
+    }
 }
+
+/// feature-09 test seam: a fake `OCRExtracting` recording the image bytes it was handed
+/// and returning a canned result (or throwing). An actor so the recording is safe to
+/// read back after awaiting `ocrTask`; the result/error are set at construction so a
+/// test never mutates shared state across the await.
+private actor FakeOCRExtractor: OCRExtracting {
+    private(set) var calls: [Data] = []
+    private let result: String?
+    private let error: Error?
+
+    init(result: String? = nil, error: Error? = nil) {
+        self.result = result
+        self.error = error
+    }
+
+    func recognizeText(in imageData: Data) async throws -> String? {
+        calls.append(imageData)
+        if let error { throw error }
+        return result
+    }
+}
+
+private struct FakeOCRError: Error {}
 
 /// A store that reports fixed purge/capacity id lists, so a test can assert the
 /// coordinator forwards exactly those ids to the index for removal.
@@ -336,6 +646,7 @@ private actor ReportingStore: ClipStoring {
     func touchLastSeen(hash: Data) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { capacityReturns }
     func purgeExpired(now: Date) async throws -> [UUID] { purgeReturns }
+    func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }
 }
 
 /// Records every add/remove and the relative order of the two, so a test can assert
