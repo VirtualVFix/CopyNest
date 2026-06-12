@@ -80,14 +80,14 @@ What exists today, grouped by area, with the file that owns it.
 | Keyed-HMAC dedupe fingerprint | Shipped | `Security/CryptoBox.mac`, `ClipStore.recentHash` |
 | Keychain master key (this-device-only) | Shipped | `Security/MasterKeyStore.swift` |
 | GRDB store: capacity cap, dedupe, pin | Shipped | `Storage/ClipStore.swift`, `Storage/HistoryQuery.swift` |
-| Per-category TTL + purge | Shipped | `Models/Settings.swift` `categoryTTLs`, `ClipStore.purgeExpired` |
-| Decrypted preview text on rows | Planned | `HistoryQuery.HistoryRow.preview` is always `""` (v0.2 TODO) |
+| Per-category TTL + purge | Shipped | `categoryTTLs` set the TTL; expired unpinned rows are hidden by the query gate (`HistoryQuery.recent`/`pasteRequest`) and `ClipStore.purgeExpired` runs on every capture and panel open (fix-02) |
+| Decrypted preview text on rows | Shipped | `HistoryQuery.previewText` (feature-01); secret rows masked before decrypt |
 | FTS5 search over content + OCR | Planned | absent |
 | SQLCipher whole-DB encryption | Planned | `prepareDatabase` no-op; `PRAGMA key` commented out |
 | Secure Enclave key wrap | Planned | absent (key is a plain Keychain item) |
 | Panel screen-capture opt-out (`sharingType = .none`) | Shipped | `Panel/PanelWindow.swift` |
-| Screen-recording detection | Partial | `Security/ScreenRecordingDetector.swift` built; never feeds the panel |
-| Masked-while-recording mode | Partial | UI in `HistoryPanelView`; `isMaskedForRecording` hardcoded `false` |
+| Screen-recording detection | Shipped | `Security/ScreenRecordingDetector.swift` (heuristic); feeds the panel VM via AppDelegate (fix-02) |
+| Masked-while-recording mode | Shipped (minimal) | rows mask + banner shows while recording; SCStream lifecycle + Touch ID re-reveal are feature-04 |
 | Credential masking render (`▓▓▓`) | Shipped | `Panel/HistoryRowView.swift` |
 | Credential inline reveal + Touch ID | Planned | no `LocalAuthentication` anywhere |
 | Idle auto-lock + panic wipe | Partial | `AppDelegate.lockNow` hides panel only, no memory wipe |
@@ -99,18 +99,18 @@ What exists today, grouped by area, with the file that owns it.
 |---|---|---|
 | ⌥⌘V history panel (search header, rows, footer) | Shipped | `Panel/HistoryPanelView.swift`, `PanelWindow.swift`, `HistoryPanelViewModel.swift`, `HistoryRowView.swift` |
 | Category pills + live filtering | Shipped | `Components/CategoryPill.swift`, `HistoryPanelViewModel` |
-| Search (substring, metadata only) | Partial | `HistoryPanelViewModel.refilter`, `HistoryQuery` (LIKE on app name) |
-| Global hotkey + LaunchAgent | Planned | ⌥⌘V is an `NSMenu` key-equivalent only; `KeyboardShortcuts` declared, unused |
-| View settings (tab + popover, one source of truth) | Planned | absent |
-| Paste on select | Planned | absent |
-| Preview pane (master-detail) | Planned | absent |
-| Preview peek (Space) | Planned | absent |
-| Row density (compact / comfortable / rich) | Planned | only one fixed layout in `HistoryRowView` |
+| Search (substring) | Partial | `HistoryQuery` LIKE on app/bundle + `HistoryPanelViewModel.refilter` substring over the decrypted preview; FTS5 is feature-03 |
+| Global hotkey + LaunchAgent | Shipped | `KeyboardShortcuts` global ⌥⌘V (rebindable); `SMAppService` login item via `LoginItem/` (feature-02) |
+| View settings (tab + popover, one source of truth) | Shipped | `Settings/SettingsView.swift` View tab + panel popover share `ViewSettingsControls` (ui-01) |
+| Paste on select | Shipped (logic) | `HistoryPanelViewModel.tapAction` (ui-03); the toggle enables with ui-05 |
+| Preview pane (master-detail) | Planned | ui-05 in progress |
+| Preview peek (Space) | Planned | ui-05 in progress |
+| Row density (compact / comfortable / rich) | Shipped | `Panel/RowAppearance.swift` `RowDensityMetrics` (ui-04) |
 | Type indicator: icon chip | Shipped | `HistoryRowView` |
-| Type indicator: color-bar option | Planned | absent |
-| Inline row actions (Paste · Pin · Delete) | Planned | absent |
-| Quick-strip mode | Planned | absent |
-| Quick numbers 1–9 | Planned | absent |
+| Type indicator: color-bar option | Shipped | `Panel/RowAppearance.swift` `indicatorColor` (ui-04) |
+| Inline row actions (Paste · Pin · Delete) | Shipped | `HistoryRowView` cluster on the active row (ui-03) |
+| Quick-strip mode | Shipped | `Panel/QuickStripView.swift`, `PanelDisplayMode` (ui-06) |
+| Quick numbers 1–9 | Shipped | row badges + panel key monitor, ⌘1-9 / bare 1-9 (ui-02) |
 | Row action context menu (⌘.) | Planned | no `.contextMenu` |
 
 ### D. Paste pipeline
@@ -132,7 +132,8 @@ What exists today, grouped by area, with the file that owns it.
 | Rich popover (last clip + quick row) | Planned | currently a plain `NSMenu` |
 | Onboarding, 4 steps | Shipped | `Onboarding/OnboardingView.swift` |
 | Settings: General / Capture / Security / Sync / Keyboard | Shipped | `Settings/SettingsView.swift` |
-| Settings: View tab | Planned | absent |
+| Settings: View tab | Shipped | `Settings/SettingsView.swift` (ui-01) |
+| Settings persistence across launches | Shipped | `Storage/SettingsStore.swift`, UserDefaults JSON (infra-01) |
 | Settings: sidebar nav (variant B) | Planned | current is `TabView` |
 
 ### F. New proposed surfaces

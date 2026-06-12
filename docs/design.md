@@ -22,7 +22,7 @@
 
 > Apple skipped numbering 16–25 to align macOS naming with iOS year-based versions (iOS 26, macOS 26, etc.). There is no macOS 16, 17, 18, 19, 20, 21, 22, 23, 24, or 25.
 
-**Implication:** the app must run cleanly on Sequoia without triggering the dev-preview alert, and should use the new detect/`accessBehavior` APIs on Tahoe and forward. Deployment floors today: the SwiftPM libraries target **macOS 14** (`Package.swift`), while the shipping `.app` target and its `Info.plist` require **macOS 15** (`project.yml`). The detect-API capture fork (`if #available(macOS 26.0, *)`) is planned but not yet implemented (see §0.5).
+**Implication:** the app must run cleanly on Sequoia without triggering the dev-preview alert, and should use the new detect/`accessBehavior` APIs on Tahoe and forward. Deployment floors today: both the SwiftPM libraries (`Package.swift`, `.macOS(.v15)`) and the shipping `.app` target with its `Info.plist` (`project.yml`) are pinned at **macOS 15**; CLAUDE.md §5 requires the two to stay in sync. The detect-API capture fork (`if #available(macOS 26.0, *)`) is planned but not yet implemented (see §0.5).
 
 ---
 
@@ -43,7 +43,16 @@ The repository now contains a working v0.1 scaffold, not just design text. This 
 | Per-item encryption | Working. AES-256-GCM per payload (CryptoKit), AAD = item id + UTI. | `CryptoBox`, `ClipStore` |
 | Master key | Working. 256-bit key in the login Keychain, `WhenUnlockedThisDeviceOnly`. | `KeychainMasterKeyStore` |
 | Storage | GRDB / SQLite. Metadata in cleartext columns; payload bytes encrypted. | `ClipStore`, `HistoryQuery` |
-| History panel | Working. ⌥⌘V opens it from the menu; substring search over source app (content preview not decrypted yet, see below). | `PanelWindow`, `HistoryPanelViewModel` |
+| History panel | Working. System-wide ⌥⌘V (or the menu) opens it; search matches source app in SQL plus the decrypted in-memory preview in the view model (FTS5 is feature-03). Arrow-key navigation, ⎋ close, click-away dismiss. | `PanelWindow`, `HistoryPanelViewModel` |
+| Global hotkey + login item | Working. System-wide ⌥⌘V via KeyboardShortcuts, rebindable in Settings ▸ Keyboard; SMAppService login item, consent-first (default off). | `LoginItemController`, `AppDelegate` |
+| Settings persistence | Working. `AppSettings` JSON round-trips through UserDefaults (`ai.copynest.settings.v1`); watched folders survive relaunch. | `SettingsStore` |
+| Decrypted row preview | Working. Short in-memory decrypted snippet per row; credential/redacted rows render the ▓ mask via the shared `maskedDisplay` gate, never the preview. | `HistoryQuery`, `maskedDisplay` |
+| Panel paste path | Working. ↩ / ⌥↩ / ⌘1-9 / bare 1-9 / click decrypt the full row and paste; re-placed secrets are stamped `ConcealedType` + `source`; self-recapture skipped. | `PasteCoordinator`, `HistoryQuery.pasteRequest` |
+| View settings | Working. Preview pane, row density (3 layouts), type indicator (chip/bar), inline actions, quick strip, paste-on-select — Settings ▸ View tab + panel popover share one control. | `SettingsView`, `HistoryPanelViewModel` |
+| Quick-strip mode | Working. Horizontal 9-cell strip layout; ⌥⌘V toggles strip ↔ full; live-snaps when the setting flips. | `QuickStripView`, `PanelDisplayMode` |
+| Inline row actions | Working. Paste / Pin / Delete cluster on the active row; delete cascades the ciphertext. | `HistoryRowView` |
+| TTL enforcement | Working. Expired unpinned rows are hidden at query time and purged on every capture and panel open; pinned rows survive TTL by design (an expired-but-still-listed row can be pinned to resurrect it — pin is an explicit keep). | `HistoryQuery`, `ClipStore.purgeExpired`, `CaptureCoordinator` |
+| Screen-recording masked mode (minimal) | Working. The heuristic detector drives `isMaskedForRecording`; rows mask and the banner shows while recording. SCStream lifecycle subscription and Touch ID re-reveal remain feature-04. | `ScreenRecordingDetector`, `AppDelegate` |
 | Auto-paste | Working. Synthesized ⌘V via `CGEventPost`, gated by Accessibility. | `AutoPaster`, `PasteCoordinator` |
 | Screenshot folder-watch | Working. Watches user-granted folders for new image files and ingests them. New feature, not in the original design. | `ScreenshotWatcher`, `FolderAccess` |
 | Menu bar + Settings + Onboarding | Working UI. | `MenuBarController`, `SettingsView`, `OnboardingView` |
@@ -53,22 +62,19 @@ The repository now contains a working v0.1 scaffold, not just design text. This 
 
 - **SQLCipher whole-DB encryption.** `prepareDatabase` is a no-op and the `PRAGMA key` line is commented out. Today only payload bytes are encrypted, not the metadata columns.
 - **Secure Enclave key wrap.** The master key sits in the Keychain unwrapped; no SE-resident key yet.
-- **FTS5 search.** No virtual table. `HistoryQuery` does a SQL `LIKE` over metadata (source app / bundle id) only. The panel's in-memory filter also checks `HistoryRow.preview`, but that field is always empty today (decrypting a short preview is a v0.2 TODO), so clip *content* is effectively not searchable yet.
+- **FTS5 search.** No virtual table. `HistoryQuery` does a SQL `LIKE` over metadata (source app / bundle id); the panel's in-memory filter substring-matches the decrypted preview, so short content IS searchable, but only what fits the preview snippet. FTS5 (feature-03) replaces that with a real in-memory index.
 - **macOS 26 detect APIs / `accessBehavior`.** Not called; no `if #available(macOS 26)` capture fork.
 - **iCloud / CloudKit sync.** `CloudSyncService` is a no-op placeholder; the Sync settings tab only flips flags.
 - **iOS companion.** Not in the repo.
 - **OCR (Vision) and the NaturalLanguage classifier layer.** Absent. The classifier has only the format-regex and entropy layers; no PII/NL tagging. (The design's "source layer" does exist, but as the capture-time deny-list above, not as a classifier stage.)
-- **Global hotkey + LaunchAgent.** `KeyboardShortcuts` is a declared dependency but unused; ⌥⌘V is a menu key-equivalent, not a system-wide hotkey. No `SMAppService` LaunchAgent; the app runs as an `LSUIElement` accessory.
-- **Screen-recording masked mode.** `ScreenRecordingDetector` *is* implemented (a heuristic over `CGWindowListCopyWindowInfo` sharing-state plus recorder app-name hints), but its `isRecording` output is never wired into the panel's `isMaskedForRecording`, so masked mode never actually engages. There's also no `SCStream` / `CGDisplayStream` lifecycle subscription as §6.5 describes.
+- **Screen-recording masked mode (full version).** The heuristic detector (over `CGWindowListCopyWindowInfo` sharing-state plus recorder app-name hints) now drives masked mode (fix-02), but there's no `SCStream` / `CGDisplayStream` lifecycle subscription as §6.5 describes, and no Touch ID re-reveal. Both are feature-04.
 - **Idle auto-lock / panic wipe.** `lockNow` only hides the panel; it does not yet wipe in-memory plaintext.
-- **Decrypted row preview.** `HistoryQuery.HistoryRow.preview` is always empty; rows render metadata only. This blocks FTS5 search and the preview pane. v0.2 TODO.
 
 #### UX-doc surfaces proposed but not built
 
 These come from [`docs/ui/ux-design.html`](ui/ux-design.html); see [`docs/feature-implementation.md`](feature-implementation.md) for build, permission, and App Store notes.
 
-- **View settings.** A single source of truth (a Settings tab + a panel popover) for preview pane, row density, type indicator, inline actions, quick strip, and **paste-on-select**. New `AppSettings` fields; no permission. Absent today.
-- **Panel fast-access.** Quick numbers 1–9, the master-detail preview pane, Space peek, the color-bar type indicator, inline row actions, quick-strip mode, and the ⌘. row-action menu. All absent; the panel ships one fixed layout.
+- **Panel fast-access (remainder).** The master-detail preview pane and Space peek (ui-05, in progress) and the ⌘. row-action menu (ui-07). Everything else from this group shipped: quick numbers 1–9, color-bar type indicator, inline row actions, quick-strip mode, and the view-settings tab + popover that control them.
 - **Paste transform.** A JavaScriptCore (in-process, sandbox-safe) engine that reshapes a clip before it pastes, with built-in Swift transforms and per-source-app auto-apply rules. No new permission; App Store guideline 2.5.2 applies and is addressed in the build sheet. Absent.
 - **Update notes.** A `lastSeenVersion` vs `CFBundleShortVersionString` check that shows What's New after an update (window / popover / banner), with a "never auto-popup" opt-out that keeps the menu item and icon badge. Bundled notes, no fetch. Absent.
 - **Custom About + Acknowledgements.** Replaces `orderFrontStandardAboutPanel` with a SwiftUI panel carrying the security line and the GPL acknowledgements sheet. Absent.
@@ -76,10 +82,10 @@ These come from [`docs/ui/ux-design.html`](ui/ux-design.html); see [`docs/featur
 
 ### Build & layout (actual)
 
-- SwiftPM owns the libraries and tests: `CopyNestCore`, `CopyNestUI`, `CopyNestApp` (`Package.swift`). Package platform floor is **macOS 14**.
+- SwiftPM owns the libraries and tests: `CopyNestCore`, `CopyNestUI`, `CopyNestApp` (`Package.swift`). Package platform floor is **macOS 15**, matching the `.app` target (CLAUDE.md §5 keeps the two pinned together).
 - The signable `.app` target is generated from `project.yml` via **XcodeGen**; its deployment target and `Info.plist` floor are **macOS 15**.
-- Dependencies: **GRDB 7+** (used) and **KeyboardShortcuts 2+** (declared, not yet used).
-- Commands (`Makefile`): `make build` / `make test` (SwiftPM), `make project` (xcodegen), `make app` (xcodebuild).
+- Dependencies: **GRDB 7+** (store) and **KeyboardShortcuts 2+** (drives the rebindable global ⌥⌘V).
+- Commands (`Makefile`): `make build` / `make test` (SwiftPM), `make project` (xcodegen), `make app` (xcodebuild); `make help` lists the rest.
 - Entitlements declared (`CopyNest.entitlements`): `app-sandbox`, `files.user-selected.read-only` + `files.bookmarks.app-scope` (folder watch), `network.client`, plus `icloud-services` (CloudKit), `icloud-container-identifiers`, `application-groups`, and `keychain-access-groups`. The iCloud/app-group set is declared ahead of the sync code that will use it and needs a real `DEVELOPMENT_TEAM` to provision (empty in `project.yml` today). `Info.plist` also carries `NSPasteboardUsageDescription` and a reserved `NSAppleEventsUsageDescription` (the latter despite §7.5 saying v1 needs none).
 
 ---

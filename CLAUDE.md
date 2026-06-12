@@ -50,8 +50,12 @@ targeting macOS 15. It builds and tests cleanly (`swift build` / `swift test`).
 │   ├── CopyNestCoreTests/        # classifier, Luhn, crypto, capture skip paths
 │   └── CopyNestUITests/
 ├── docs/
-│   ├── design.md                 # conceptual & technical design: architecture, security, storage, sync
-│   └── ui-design.md              # UI design: screen inventory, interaction model, ASCII mockups
+│   ├── design.md                 # conceptual & technical design (§0.5 = implementation status)
+│   ├── ui-design.md              # UI spec: screens, interaction model, ASCII mockups, statuses
+│   ├── feature-implementation.md # per-feature build sheet: permissions, App Store risk, status
+│   ├── plan/                     # plan-loop files + PROGRESS.md execution ledger
+│   ├── prompts/                  # plan-loop orchestration prompts
+│   └── ui/                       # rendered UX demo (ux-design.html)
 ├── LICENSE                       # GNU GPL v3
 └── README.md
 ```
@@ -218,8 +222,10 @@ managers don't capture it.
   which would also cover the metadata columns, is a tracked follow-up.
 - **Concealed-by-default mindset.** Provide a per-app/per-source ignore list and
   auto-expiry for stored items; default to conservative retention.
-- **Auto-clear and auto-expiry.** Support clearing history and time-based
-  expiry; never retain secrets indefinitely without user intent.
+- **Auto-clear and auto-expiry.** History can be cleared, and per-category TTLs
+  are enforced: expired unpinned items are hidden at query time and purged
+  (ciphertext included) on every capture and panel open. Pinning is the explicit
+  "keep past TTL" override. Never retain secrets indefinitely without user intent.
 - **Plaintext never leaves the device.** Clipboard *contents* must never leave the
   device in readable form, and no telemetry may ever include clipboard content. The
   only bytes permitted to leave are zero-knowledge end-to-end-encrypted ciphertext that
