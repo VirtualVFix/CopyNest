@@ -67,8 +67,15 @@ public final class PanelWindow: NSPanel {
         makeKeyAndOrderFront(nil)
     }
 
+    /// Fired after the panel orders out, whatever initiated the hide: the X/⎋ close
+    /// (onClose), a successful paste, lockNow, or the resignKey click-away that never
+    /// reaches the app delegate. The app wires this to the VM's panelDidHide() so the
+    /// pending expiry reload dies with the panel's visibility.
+    public var onHide: (() -> Void)?
+
     public func hide() {
         orderOut(nil)
+        onHide?()
     }
 
     /// Click-away / focus-loss close. We replace the dropped `hidesOnDeactivate` with an

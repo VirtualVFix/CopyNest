@@ -1,6 +1,6 @@
 # Fix 03 · Expired-row UX in an open panel + purge observability
 
-**Track:** Fix  **Order:** 7.8 (inserted after fix-02)  **Status:** Planned  **Depends on:** fix-02 (TTL enforcement)
+**Track:** Fix  **Order:** 7.8 (inserted after fix-02)  **Status:** Done (2026-06-13, see PROGRESS.md)  **Depends on:** fix-02 (TTL enforcement)
 
 ## Why
 

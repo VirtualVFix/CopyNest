@@ -10,6 +10,14 @@ import CopyNestCore
 
 @MainActor
 public final class HistoryPanelViewModel: ObservableObject {
+    /// Schedules one MainActor action at a wall-clock date and returns a cancellation
+    /// handle. Production wraps a sleeping Task (`systemExpiryScheduler`); tests inject
+    /// a spy that records the date and fires on command, so no test ever sleeps.
+    public typealias ExpiryReloadScheduler = @MainActor (
+        _ fireAt: Date,
+        _ action: @escaping @MainActor () async -> Void
+    ) -> AnyCancellable
+
     @Published public var searchText: String = ""
     @Published public var activeFilter: CategoryFilter = .all
     @Published public var rows: [HistoryRow] = []
@@ -37,6 +45,20 @@ public final class HistoryPanelViewModel: ObservableObject {
     }
 
     private let query: HistoryQuery
+    /// Clock seam. `reload()` passes this into `recent(now:)` so the expiry gate and
+    /// the schedule derivation read the same instant; tests move it without sleeping.
+    private let now: @MainActor () -> Date
+    private let scheduleReload: ExpiryReloadScheduler
+    /// The pending expiry reload, if any. Assigning a replacement (or nil) cancels the
+    /// previous schedule via AnyCancellable's release-cancels semantics, which is the
+    /// cancel-on-reschedule and cancel-on-hide rule in one mechanism.
+    private var expiryReloadHandle: AnyCancellable?
+    /// How far past the earliest expires_at the follow-up reload fires. The visibility
+    /// gate is `expires_at >= now` (fix-02's boundary rule), so a reload at exactly
+    /// expires_at would still see the row and re-schedule the same instant; landing
+    /// 0.1 s past the boundary hides it on the first fire. Well inside the light plan's
+    /// "within ~1 s" allowance. Internal so tests compute the expected date.
+    static let expiryReloadSlack: TimeInterval = 0.1
     private let onClose: () -> Void
     /// Propagates a popover edit back to the app's single source of truth (persist +
     /// fan out). Defaulted to a no-op so tests can build a view model without it.
@@ -53,9 +75,15 @@ public final class HistoryPanelViewModel: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var allRows: [HistoryRow] = []
 
+    /// `now` and `scheduleReload` are a pair: production uses the real clock for both
+    /// (`{ Date() }` + `systemExpiryScheduler`), tests inject both (a mutable clock + a
+    /// scheduler spy). Never inject one without the other, or the schedule date and the
+    /// expiry gate read different clocks.
     public init(
         query: HistoryQuery,
         settings: AppSettings = .default,
+        now: @escaping @MainActor () -> Date = { Date() },
+        scheduleReload: @escaping ExpiryReloadScheduler = HistoryPanelViewModel.systemExpiryScheduler,
         onClose: @escaping () -> Void = {},
         onSettingsChange: @escaping (AppSettings) -> Void = { _ in },
         onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
@@ -64,6 +92,8 @@ public final class HistoryPanelViewModel: ObservableObject {
     ) {
         self.query = query
         self.settings = settings
+        self.now = now
+        self.scheduleReload = scheduleReload
         self.onClose = onClose
         self.onSettingsChange = onSettingsChange
         self.onPaste = onPaste
@@ -209,12 +239,58 @@ public final class HistoryPanelViewModel: ObservableObject {
 
     public func reload() async {
         do {
-            allRows = try await query.recent(limit: 500)
+            allRows = try await query.recent(limit: 500, now: now())
             refilter()
         } catch {
             allRows = []
             rows = []
         }
+        scheduleExpiryReload()
+    }
+
+    /// After every reload: cancel any pending expiry reload and re-derive ONE follow-up
+    /// at the earliest expires_at among the loaded UNPINNED rows. Pinned rows survive
+    /// TTL by design (ui-03/fix-02) and never drive a schedule; nothing is scheduled
+    /// when no unpinned row carries a TTL. Derived from allRows, not the filtered rows:
+    /// a filtered-out row still feeds the category-pill counts (`count(for:)`), so its
+    /// expiry also wants a reload.
+    private func scheduleExpiryReload() {
+        expiryReloadHandle = nil // cancel-on-reschedule
+        guard let earliest = allRows.filter({ !$0.pinned }).compactMap(\.expiresAt).min()
+        else { return }
+        expiryReloadHandle = scheduleReload(earliest.addingTimeInterval(Self.expiryReloadSlack)) { [weak self] in
+            // The query gate does the hiding; this only re-runs it. reload() then
+            // re-derives the NEXT earliest expiry, so a panel left open walks each
+            // TTL boundary with exactly one pending schedule at a time.
+            await self?.reload()
+        }
+    }
+
+    /// The app calls this when the panel window hides. Cancels the pending expiry
+    /// reload so no timer survives a hidden panel; the next open's onAppear -> reload
+    /// re-derives it from fresh rows. Idempotent.
+    public func panelDidHide() {
+        expiryReloadHandle = nil
+    }
+
+    /// Production scheduler: one cancellable Task that sleeps until `fireAt`, then runs
+    /// the action on the MainActor. Cancellation (re-schedule or panel hide) aborts the
+    /// sleep via CancellationError; a cancel that lands between sleep-end and the action
+    /// is caught by the isCancelled check.
+    @MainActor
+    public static func systemExpiryScheduler(
+        fireAt: Date,
+        action: @escaping @MainActor () async -> Void
+    ) -> AnyCancellable {
+        let task = Task { @MainActor in
+            let interval = fireAt.timeIntervalSinceNow
+            if interval > 0 {
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            await action()
+        }
+        return AnyCancellable { task.cancel() }
     }
 
     /// Called from `reload()` (async, so the properties have settled) and from the

@@ -9,12 +9,18 @@ import SwiftUI
 import Combine
 import CryptoKit
 import GRDB
+import os
 import CopyNestCore
 import CopyNestUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     @Published var settings: AppSettings = .default
+
+    /// Maintenance logging (the panel-open purge cadence). Same discipline as the
+    /// capture logger: error TYPE only, never content or localizedDescription
+    /// (CLAUDE.md §6 telemetry rule; a GRDB description can embed SQL and bound args).
+    private static let log = Logger(subsystem: "ai.copynest.CopyNest", category: "maintenance")
 
     private var menuBar: MenuBarController?
     private var poller: PasteboardPoller?
@@ -216,6 +222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.panelVM = vm
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))
         self.panel = window
+        // Every hide path funnels through PanelWindow.hide() (including the resignKey
+        // click-away the app never sees), so this one hook cancels the VM's pending
+        // expiry reload on every dismiss.
+        window.onHide = { [weak self] in self?.panelVM?.panelDidHide() }
         // Resize the window whenever the mode FLIPS (strip → full on the second ⌥⌘V, or a
         // live quick-strip toggle). dropFirst() skips the subscription-time value: the
         // initial size is set synchronously by sizeWindowToMode() before show(), so we
@@ -251,7 +261,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         guard let query = historyQuery, let pasteCoordinator else { return }
         let autoPaste = settings.autoPasteEnabled
         Task { [weak self] in
-            guard let request = try? await query.pasteRequest(for: rowID) else { return }
+            guard let request = try? await query.pasteRequest(for: rowID) else {
+                // The row stopped being pasteable between render and click, usually a TTL
+                // boundary (fix-02's gate returns nil rather than decrypting an expired row).
+                // Reload so the stale row drops; the panel stays open and the disappearance
+                // IS the feedback. No alert, no decrypt.
+                await self?.refreshPanelIfNeeded()
+                return
+            }
             let result = await pasteCoordinator.paste(
                 request,
                 mode: asPlainText ? .plainTextOnly : .fullFormats,
@@ -306,7 +323,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private func purgeExpiredClips() {
         guard let store else { return }
         Task {
-            try? await store.purgeExpired(now: Date())
+            do {
+                try await store.purgeExpired(now: Date())
+            } catch {
+                // A failed purge leaves expired ciphertext on disk with no other trace
+                // (rows stay invisible via the query gate, so nothing looks wrong).
+                Self.log.error("purgeExpired failed: \(String(describing: type(of: error)), privacy: .public)")
+            }
         }
     }
 

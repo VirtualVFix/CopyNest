@@ -7,6 +7,40 @@ the security lens: if a finding touches clipboard data, say so.
 
 ## Findings
 
+### SwiftUI `.onDisappear` does not fire when a window orders out (2026-06-13)
+
+Hiding the panel via `orderOut(nil)` keeps the SwiftUI hosting view installed in
+the window, so `.onDisappear` never fires. Any "panel just hid" reaction must hook
+the window, not the view. fix-03 added `PanelWindow.onHide`, called at the end of
+`hide()`; because every dismiss path funnels through `hide()` (X/⎋ via `onClose`,
+paste success, `lockNow`, and the `resignKey()` click-away that never reaches
+AppDelegate), one callback covers them all. Use that hook for future hide-time
+cleanup instead of sprinkling per-call-site code; the click-away path is the one
+everybody forgets.
+
+Files: `Sources/CopyNestUI/Panel/PanelWindow.swift`,
+`Sources/CopyNestApp/AppDelegate.swift`.
+
+Security: indirectly relevant. fix-03 uses the hook to cancel the pending expiry
+reload so no timer outlives a hidden panel.
+
+### Scheduling work at exactly `expires_at` loops, because visibility is `>=` (2026-06-13)
+
+fix-02's expiry gate keeps a row visible while `expires_at >= now` (paired
+deliberately with `purgeExpired`'s `<` so filter and purge agree at the boundary).
+So a reload scheduled for exactly `expires_at` still sees the row and re-derives
+the same fire date forever. fix-03's expiry reload therefore fires at
+`expires_at + expiryReloadSlack` (0.1 s), strictly past the boundary. If you ever
+schedule anything off a TTL boundary, land past it; do not "fix" the loop by
+flipping the predicate to `>`, which would break the locked filter/purge pairing
+(`testRowExpiringExactlyNowIsStillVisible`).
+
+Files: `Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift`,
+`Sources/CopyNestCore/Storage/HistoryQuery.swift`.
+
+Security: the slack only delays the row's disappearance by 0.1 s; visibility and
+pasteability are still gated by the query predicate the whole time.
+
 ### `@Published` fires in willSet: never re-read the property in its own Combine sink (2026-06-12)
 
 `@Published` publishes the new value in the property's `willSet`, before the stored

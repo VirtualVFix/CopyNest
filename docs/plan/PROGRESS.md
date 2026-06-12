@@ -25,7 +25,7 @@ honoring every cross-track dependency.
 | 7 | ui-06 Quick-strip mode | U | U1 | done |
 | 7.6 | fix-01 Panel show / hotkey / paste / capture (inserted) | X | U6, I2 | implemented* |
 | 7.7 | fix-02 TTL enforcement / recording mask / doc sync (inserted) | X | none | implemented* |
-| 7.8 | fix-03 Expired-row UX in open panel + purge logging (inserted) | X | 7.7 | todo |
+| 7.8 | fix-03 Expired-row UX in open panel + purge logging (inserted) | X | 7.7 | done |
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | in progress |
 | 9 | feature-03 FTS5 search | F | F1 | todo |
 | 10 | feature-09 OCR image text | F | F3 | todo |
@@ -606,6 +606,58 @@ row with 60s TTL → gone after expiry + reopen; pinned row survives TTL; QuickT
 recording → rows mask + banner, stop → restore. The mask needs the live app; the
 detector is heuristic (CGWindowList + app-name hints), so prefer QuickTime for
 the check.
+
+### fix-03 Expired-row UX in open panel + purge observability — done (2026-06-13)
+
+Closes both fix-02 review follow-ups. Detail in `fix-03-expired-row-ux-detailed.md`.
+
+**What changed.**
+- **An open panel now drops expired rows live.** After every `reload()`,
+  `HistoryPanelViewModel.scheduleExpiryReload()` schedules ONE follow-up reload at
+  the earliest `expiresAt` among the loaded UNPINNED rows plus a 0.1 s slack
+  (`expiryReloadSlack`, internal for tests). The fire just re-runs `recent(now:)`;
+  fix-02's query gate does the hiding, so there is no second expiry predicate. No
+  per-second timer; an all-pinned or no-TTL row set schedules nothing; each fire
+  re-derives the next boundary, so an open panel walks TTL boundaries one shot at
+  a time. Seams: injected `now: () -> Date` + `scheduleReload: ExpiryReloadScheduler`
+  (defaulted init params after `settings:`, non-breaking), `AnyCancellable` handle
+  (release-cancels = cancel-on-reschedule and cancel-on-hide in one mechanism).
+  Production `Task.sleep` lives only in the static `systemExpiryScheduler`.
+- **Hide cancels the schedule.** New `PanelWindow.onHide` callback fired at the end
+  of `hide()` (the single funnel all four dismiss paths use: X/⎋, paste success,
+  lockNow, resignKey click-away), wired to a new idempotent `vm.panelDidHide()`.
+  SwiftUI `.onDisappear` does NOT fire on `orderOut`, hence the window-level hook
+  (see `findings.md`).
+- **Pasting a just-expired row no longer silently no-ops.** The nil-`pasteRequest`
+  guard in `AppDelegate.paste` now calls `refreshPanelIfNeeded()`; the stale row
+  drops and the panel stays open. The disappearance is the feedback; no alert, no
+  decrypt (the nil came before `crypto.open`).
+- **Purge failures on the panel-open cadence are observable.**
+  `purgeExpiredClips()` swapped `try?` for do/catch logging the error TYPE only
+  (`String(describing: type(of: error))`, `privacy: .public`) on a new
+  `Logger(subsystem: "ai.copynest.CopyNest", category: "maintenance")`.
+
+**Key decisions / invariants later plans must respect.**
+- **The slack exists because the gate is `>=`.** A reload at exactly `expires_at`
+  still sees the row and would loop. Don't "fix" by changing the predicate; fix-02
+  paired `>=` with purge's `<` deliberately.
+- **Schedule derivation reads `allRows`, not `rows`** (filtered-out rows still feed
+  pill counts) and touches only `pinned`/`expiresAt` metadata; no content, no decrypt.
+- **`PanelWindow.onHide` is now THE hide hook.** Anything that must react to the
+  panel hiding (including click-away, which never reaches AppDelegate) goes through
+  it, not through per-call-site code.
+- **The `maintenance` log category is the home for AppDelegate store-upkeep logging**
+  (capacity, deleteAll); `capture` stays the coordinator's.
+- **`now`/`scheduleReload` pair.** Inject both or neither; production reads the real
+  clock in both.
+
+**Verification.** `swift build` + `swift test` green: 166 tests (159 → 166, new
+`HistoryPanelExpiryReloadTests`, 7 cases, injected clock, zero sleeps). Review
+(`copynest-review-changes`): SHIP, no findings; reviewer independently re-ran the
+suite and spot-checked the boundary-drop tests against the real query gate. /simplify
+applied one test-harness hoist; production diff untouched. Optional nice-to-see for
+the next live pass (not blocking, fully unit-covered): a 60 s credential visibly
+vanishing from an open panel at its boundary.
 
 ## Live UI verification (2026-06-09)
 

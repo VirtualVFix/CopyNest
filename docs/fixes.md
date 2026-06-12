@@ -45,6 +45,7 @@ These apply to every fix. Fill them in for all of them, no exceptions.
 
 | Date | Area | Fix | Verified |
 |---|---|---|---|
+| 2026-06-13 | History panel / maintenance | fix-03: expired rows drop live from an open panel; dead paste refreshes; purge failures logged | yes |
 | 2026-06-12 | History panel | Category filter applied one click late (`@Published` willSet staleness) | yes |
 | 2026-06-12 | History panel | Relocate size, coarse time strings, drop the blue selection bar | yes |
 | 2026-06-11* | Capture / panel | fix-01: panel show / hotkey / paste / capture wiring | partial (see [plan/fix-01](plan/fix-01-panel-show-paste-capture.md)) |
@@ -55,6 +56,41 @@ commit. Dates are approximate (from git history). New fixes from here on get a f
 entry below.
 
 ## Entries
+
+### fix-03: expired-row UX in an open panel + purge observability (2026-06-13)
+
+Planned fix; the full design and ledger entry live in
+[`plan/fix-03-expired-row-ux-detailed.md`](plan/fix-03-expired-row-ux-detailed.md)
+and [`plan/PROGRESS.md`](plan/PROGRESS.md). Summary here per the log rules.
+
+**Problem.** Two fix-02 review follow-ups. (1) A row whose TTL elapsed while the
+panel sat open stayed rendered with a 0:00 badge, and clicking Paste/↩ on it
+silently no-oped. (2) A `purgeExpired` failure on the panel-open cadence was
+invisible (`try?`), leaving expired ciphertext on disk with no trace.
+
+**Root cause.** fix-02's expiry gate runs at query time only, so a stale row
+dropped only on the next reload; and `purgeExpiredClips()` swallowed errors while
+only the capture cadence logged them.
+
+**Change.** `HistoryPanelViewModel` schedules one follow-up reload at the earliest
+unpinned `expiresAt` + 0.1 s slack after every reload (injected `now`/`scheduleReload`
+seams, `AnyCancellable` handle, cancelled via the new `PanelWindow.onHide` →
+`panelDidHide()` hook). `AppDelegate.paste`'s nil-`pasteRequest` guard now refreshes
+the panel so the dead row drops (the disappearance is the feedback). `purgeExpiredClips()`
+logs failures, error type only, on a new `maintenance` os.Logger category.
+
+**Files.** `Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift`,
+`Sources/CopyNestUI/Panel/PanelWindow.swift`, `Sources/CopyNestApp/AppDelegate.swift`;
+new `Tests/CopyNestUITests/HistoryPanelExpiryReloadTests.swift`.
+
+**Verification.** swift build + swift test (166 tests, 159 → 166) green; independent
+review (copynest-review-changes) SHIP with no findings.
+
+**Security / risk.** Positive: an expired row now leaves the visible panel at its
+boundary instead of lingering, and a failed ciphertext purge is observable. No new
+read/decrypt/log surface: the schedule reads only `pinned`/`expiresAt` metadata,
+visibility stays gated solely by fix-02's `notExpiredCondition`, pinned rows still
+survive TTL everywhere, and the one new log line carries the error type name only.
 
 ### Category filter applied one click late (2026-06-12)
 

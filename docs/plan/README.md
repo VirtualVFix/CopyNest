@@ -51,4 +51,4 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 |---|---|---|---|
 | 7.6 | [Panel show / hotkey / paste / capture](fix-01-panel-show-paste-capture.md) | Implemented (user live pass pending) | U6, I2 |
 | 7.7 | [TTL enforcement / recording mask / doc sync](fix-02-expiry-mask-doc-sync.md) | Implemented (user live pass of the mask pending) | none |
-| 7.8 | [Expired-row UX in open panel + purge logging](fix-03-expired-row-ux.md) | Planned | fix-02 |
+| 7.8 | [Expired-row UX in open panel + purge logging](fix-03-expired-row-ux.md) | Done | fix-02 |
