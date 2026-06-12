@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var dbQueue: DatabaseQueue?
     private var crypto: CryptoBox?
     private var historyQuery: HistoryQuery?
+    private var searchIndex: SearchIndex?
     private var panel: PanelWindow?
     private var panelVM: HistoryPanelViewModel?
     /// Resizes the window when the panel's display mode flips (strip ↔ full). The app
@@ -98,6 +99,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // One query instance, reused by the panel and the paste path (same dbQueue + crypto).
         self.historyQuery = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
 
+        // The in-memory FTS5 search index (feature-03). Built before the coordinator,
+        // which writes new captures into it; populated in the background below.
+        let searchIndex = SearchIndex()
+        self.searchIndex = searchIndex
+
         let classifier = Classifier()
         // The coordinator logs skips and store failures itself (reason + UTI types only,
         // never content); `log stream --predicate 'category == "capture"'` shows why a copy
@@ -106,7 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             settings: settings,
             store: store,
             classifier: classifier,
-            crypto: crypto
+            crypto: crypto,
+            indexer: searchIndex
         )
         self.coordinator = coordinator
 
@@ -142,6 +149,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // any drift, rather than forcing the stored flag onto the OS (which could
         // unregister an item the user enabled, or miss one they removed outside the app).
         settings.launchAtLogin = loginItems.isEnabled
+
+        // Populate the search index in the background; search falls back to the
+        // preview-substring predicate until it lands.
+        rebuildSearchIndexIfNeeded()
+    }
+
+    /// Build (or rebuild after lock/degrade) the in-memory search index in the
+    /// background. The entries provider runs the mask+expiry-gated decrypt loop in
+    /// HistoryQuery; the panel searches via the fallback predicate until this lands.
+    private func rebuildSearchIndexIfNeeded() {
+        guard let searchIndex, let query = historyQuery else { return }
+        Task(priority: .utility) {
+            await searchIndex.rebuildIfNeeded { try await query.indexableEntries(now: Date()) }
+        }
     }
 
     private func configureMenuBar() {
@@ -200,6 +221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func openPanel() {
         purgeExpiredClips()
+        // Restore the index after a lock (no-op once it's live). Until feature-05 adds
+        // the auth gate, panel open is the post-lock rebuild trigger.
+        rebuildSearchIndexIfNeeded()
         if let panel {
             // Re-derive the mode from settings on every open-from-hidden, then size the
             // window to it BEFORE show so a quick-strip user sees the strip each fresh open
@@ -218,6 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let vm = HistoryPanelViewModel(
             query: query,
             settings: settings,
+            searchIndex: searchIndex,
             onClose: { [weak self] in self?.panel?.hide() },
             onSettingsChange: { [weak self] in self?.update(settings: $0) },
             onPaste: { [weak self] id, asPlainText in self?.paste(rowID: id, asPlainText: asPlainText) },
@@ -327,6 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         guard let store else { return }
         Task { [weak self] in
             try? await store.delete(id: rowID)
+            await self?.searchIndex?.remove(ids: [rowID])
             await self?.refreshPanelIfNeeded()
         }
     }
@@ -336,9 +362,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// open anyway); this is the on-disk deletion cadence that removes the ciphertext.
     private func purgeExpiredClips() {
         guard let store else { return }
-        Task {
+        Task { [weak self] in
             do {
-                try await store.purgeExpired(now: Date())
+                let purged = try await store.purgeExpired(now: Date())
+                await self?.searchIndex?.remove(ids: purged)
             } catch {
                 // A failed purge leaves expired ciphertext on disk with no other trace
                 // (rows stay invisible via the query gate, so nothing looks wrong).
@@ -373,7 +400,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private func lockNow() {
         panel?.hide()
-        // §6.4: wipe in-memory plaintext. Bound to follow-up work alongside the FTS5 in-memory index.
+        // §6.4 in-memory hygiene: the search index dies with the lock. The next panel
+        // open rebuilds it (feature-05 will gate that behind auth and add the
+        // remaining wipes: panelVM detail/peekedID and re-auth on open).
+        Task { await searchIndex?.wipe() }
     }
 
     private func togglePause() {

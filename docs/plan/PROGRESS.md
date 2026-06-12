@@ -27,7 +27,7 @@ honoring every cross-track dependency.
 | 7.7 | fix-02 TTL enforcement / recording mask / doc sync (inserted) | X | none | implemented* |
 | 7.8 | fix-03 Expired-row UX in open panel + purge logging (inserted) | X | 7.7 | done |
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | done* |
-| 9 | feature-03 FTS5 search | F | F1 | todo |
+| 9 | feature-03 FTS5 search | F | F1 | done |
 | 10 | feature-09 OCR image text | F | F3 | todo |
 | 11 | feature-04 Masked-while-recording | F | none | todo |
 | 12 | feature-05 Lock, Touch ID & panic | F | none | todo |
@@ -734,6 +734,73 @@ tests fail under the bugs they lock out.
    anchored, staying on-screen.
 5. Pane off + "Paste on select" on: a body click pastes and closes; pane on: a
    click only selects.
+
+### feature-03 FTS5 search — done (2026-06-13)
+
+Content search is real: an in-memory trigram FTS5 index over decrypted clip text,
+never on disk, gated everywhere by the shipped predicates. Detail in
+`feature-03-fts5-search-detailed.md` (8 locked decisions).
+
+**What changed.**
+- **`SearchIndex` (new Core actor):** optional in-memory GRDB `DatabaseQueue`
+  (`PRAGMA temp_store = MEMORY` on every connection, so sort/merge scratch can't
+  spill to /tmp) holding one trigram FTS5 table (`text` + UNINDEXED `id`).
+  `rebuildIfNeeded`/`add`/`remove`/`matchingIDs`/`wipe`. Any index error degrades
+  to unavailable (search falls back, type-only log on the new `search` category);
+  the index can never crash or fail anything else. Trigram = true case-insensitive
+  substring + multi-term AND; every term must be >= 3 chars or `matchingIDs`
+  returns nil (unqualified) and the VM falls back to the old preview-substring
+  path. Fuzzy matching is NOT delivered (FTS5 has none); named non-goal.
+- **`HistoryQuery.indexableEntries(now:)`:** the populate read, FOURTH carrier of
+  `notExpiredCondition` (expired unpinned rows are never decrypted even for
+  indexing) with `shouldMaskPreview` (promoted to internal) BEFORE any decrypt:
+  masked rows contribute NOTHING to the index, not even their id.
+- **Incrementality:** `ClipStore.purgeExpired`/`enforceCapacity` now return the
+  deleted `[UUID]`s (SELECT-then-DELETE in one transaction, `@discardableResult`);
+  `CaptureCoordinator` takes an `indexer:` seam, adds after a successful insert
+  (reusing the in-memory plaintext, same mask gate) and forwards purge+capacity
+  removals; index failures are absorbed, capture is insulated.
+- **VM search flow:** content half (FTS ids when the index answers, preview-
+  substring fallback when nil) union'd with the existing source-app metadata
+  predicate, so masked/empty/image rows stay findable by source exactly as today.
+  **The FTS id set only ever FILTERS the gated `allRows` (narrows-never-adds)**:
+  a stale index entry cannot surface a row `recent(now:)` wouldn't return. Pill
+  counts moved to the matched superset (`searchMatchedRows`) — identical to old
+  behavior when search is empty. Injected `SearchIndexing` seam + awaitable
+  `searchTask`; `refilter` promoted to internal as the debounce-bypassing test
+  entry.
+- **Highlighting v1:** client-side `highlightedPreview` on the row's `.text`
+  branch only; masked output untouched. FTS `snippet()`/`highlight()` deferred
+  (offsets map to index text, not the rendered preview).
+- **Wiring:** AppDelegate builds the index, populates in the background on launch
+  and `rebuildIfNeeded` on panel open (search degrades gracefully until ready);
+  `lockNow()` calls `wipe()`.
+
+**Key decisions / invariants later plans must respect.**
+- **The index is a cache of gated reads, never an authority.** Visibility always
+  comes from `recent(now:)`; FTS results only narrow it. Any future search surface
+  must keep this shape.
+- **Four `notExpiredCondition` carriers** now: `recent`, `pasteRequest`,
+  `fullPreview`, `indexableEntries`.
+- **`deleteAll` (Clear History) does NOT prune the index** — it has zero call
+  sites today; the future Clear-History plan MUST `wipe()` or forward ids (inline
+  doc comment at the method + `findings.md` entry; review nit, accepted).
+- **feature-05 (lock) wipe list:** `searchIndex.wipe()` is already wired in
+  `lockNow`; the VM-side `detail`/`peekedID` note from ui-05 still stands.
+- **feature-09 (OCR)** adds its text through `indexableEntries`/the capture add,
+  inheriting the same gates; it must not invent a second populate path.
+- Search reach is bounded by the panel's `recent(limit: 500)` window (moot at
+  maxItems 25; revisit if capacity grows past 500).
+
+**Verification.** `swift build` + `swift test` green: 226 tests (188 → 226: 12
+SearchIndex contract incl. in-memory/wipe/escaping/diacritic-sensitivity, 9
+populate-gate security cases incl. the end-to-end build-real-index-and-query-for-
+the-secret proof, 2 id-return, 4 capture hooks incl. credential-adds-nothing and
+throwing-index-never-fails-capture, 10 VM flow incl. narrows-never-adds, 1
+expiry-fire-vs-active-search). Review (`copynest-review-changes`):
+SHIP-WITH-NITS — all invariants verified incl. the wipe-during-rebuild race
+(traced safe); nits triaged: Clear-History gap documented (above), pill-count
+semantics noted, `panelDidHide`/`searchTask` asymmetry got its why-comment.
 
 ## Live UI verification (2026-06-09)
 

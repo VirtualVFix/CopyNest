@@ -23,6 +23,9 @@ struct HistoryRowView: View {
     var onPasteRow: () -> Void = {}
     var onPinRow: () -> Void = {}
     var onDeleteRow: () -> Void = {}
+    /// The active search needle (trimmed), highlighted inside the preview's `.text`
+    /// branch only. Empty by default, so a no-search render is byte-identical.
+    var searchNeedle: String = ""
 
     @State private var isHovered = false
 
@@ -172,7 +175,7 @@ struct HistoryRowView: View {
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(.secondary)
         case .text(let preview):
-            Text(preview)
+            Text(highlightedPreview(preview, needle: searchNeedle))
                 .font(.system(size: metrics.previewFontSize))
                 .lineLimit(metrics.previewLineLimit)
                 .truncationMode(.tail)

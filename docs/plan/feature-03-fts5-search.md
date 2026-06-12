@@ -1,6 +1,6 @@
 # Feature 03 · FTS5 search
 
-**Track:** Feature  **Order:** 3  **Status:** Partial  **Depends on:** F1 (decrypted preview)
+**Track:** Feature  **Order:** 3  **Status:** Done (2026-06-13, see PROGRESS.md)  **Depends on:** F1 (decrypted preview)
 
 ## Goal
 

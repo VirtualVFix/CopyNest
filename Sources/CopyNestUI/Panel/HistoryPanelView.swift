@@ -224,7 +224,8 @@ public struct HistoryPanelView: View {
                             inlineActions: viewModel.settings.inlineActions,
                             onPasteRow: { viewModel.pasteRow(id: row.id, asPlainText: false) },
                             onPinRow: { viewModel.togglePin(rowID: row.id) },
-                            onDeleteRow: { viewModel.delete(rowID: row.id) }
+                            onDeleteRow: { viewModel.delete(rowID: row.id) },
+                            searchNeedle: viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
                         )
                         .onTapGesture {
                             // A click on the row BODY: select today; paste-and-close only in

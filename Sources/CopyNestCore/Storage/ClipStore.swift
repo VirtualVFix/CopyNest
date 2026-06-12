@@ -140,31 +140,53 @@ public final class ClipStore: ClipStoring {
         }
     }
 
-    public func enforceCapacity(maxItems: Int) async throws {
+    /// Returns the ids it evicted so the caller can drop them from the in-memory
+    /// search index (feature-03). SELECT-then-DELETE inside the one write transaction:
+    /// same snapshot, no race; RETURNING was skipped to dodge SQLite-version sensitivity.
+    @discardableResult
+    public func enforceCapacity(maxItems: Int) async throws -> [UUID] {
         try await dbQueue.write { db in
             let unpinnedCount = try Int.fetchOne(
                 db, sql: "SELECT COUNT(*) FROM items WHERE pinned = 0"
             ) ?? 0
-            guard unpinnedCount > maxItems else { return }
-            let toEvict = unpinnedCount - maxItems
-            try db.execute(sql: """
-                DELETE FROM items WHERE id IN (
-                  SELECT id FROM items WHERE pinned = 0
-                  ORDER BY captured_at ASC LIMIT ?
-                )
-                """, arguments: [toEvict])
+            guard unpinnedCount > maxItems else { return [] }
+            let ids = try String.fetchAll(
+                db,
+                sql: "SELECT id FROM items WHERE pinned = 0 ORDER BY captured_at ASC LIMIT ?",
+                arguments: [unpinnedCount - maxItems]
+            )
+            return try Self.deleteItems(ids: ids, in: db)
         }
     }
 
-    public func purgeExpired(now: Date = Date()) async throws {
+    /// Returns the ids it purged so the caller can drop them from the in-memory
+    /// search index (feature-03). SELECT-then-DELETE inside the one write transaction.
+    @discardableResult
+    public func purgeExpired(now: Date = Date()) async throws -> [UUID] {
         try await dbQueue.write { db in
-            try db.execute(
-                sql: "DELETE FROM items WHERE pinned = 0 AND expires_at IS NOT NULL AND expires_at < ?",
+            let ids = try String.fetchAll(
+                db,
+                sql: "SELECT id FROM items WHERE pinned = 0 AND expires_at IS NOT NULL AND expires_at < ?",
                 arguments: [now.timeIntervalSince1970]
             )
+            return try Self.deleteItems(ids: ids, in: db)
         }
     }
 
+    /// Deletes the given item ids in one IN-clause statement and returns them parsed
+    /// back to UUIDs (the form callers forward to the search index). Shared by the
+    /// purge and capacity paths; runs inside the caller's existing write transaction.
+    private static func deleteItems(ids: [String], in db: Database) throws -> [UUID] {
+        guard !ids.isEmpty else { return [] }
+        try db.execute(
+            sql: "DELETE FROM items WHERE id IN (\(ids.map { _ in "?" }.joined(separator: ",")))",
+            arguments: StatementArguments(ids)
+        )
+        return ids.compactMap(UUID.init(uuidString:))
+    }
+
+    /// No call sites today (Clear History is not yet wired). Whichever plan wires it
+    /// must also wipe or prune the in-memory search index for the rows it deletes.
     public func deleteAll(preservePinned: Bool) async throws {
         try await dbQueue.write { db in
             if preservePinned {

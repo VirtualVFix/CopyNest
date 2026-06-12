@@ -7,6 +7,29 @@ the security lens: if a finding touches clipboard data, say so.
 
 ## Findings
 
+### The search index is a second home for clip text: every delete path must prune it (2026-06-13)
+
+feature-03's `SearchIndex` holds decrypted (non-secret) clip text in memory. The
+store's delete paths forward removals to it (capture purge/capacity via
+`CaptureCoordinator`, row delete and panel-open purge via `AppDelegate`, lock via
+`wipe()`), but **`ClipStore.deleteAll` (Clear History) does not** — it has zero
+call sites today, so nothing is wrong yet. Whoever wires Clear History MUST also
+`wipe()` the index (or forward the ids), or freshly-cleared content stays
+content-searchable in memory until the next lock or relaunch. There's an inline
+doc comment on `deleteAll`; this entry is the second tripwire.
+
+General rule this locks in: the index is a cache of gated reads, never an
+authority (FTS ids only ever FILTER the gated `recent(now:)` rows), so a stale
+entry can't make anything visible. Pruning is memory hygiene, not visibility —
+but for Clear History, the hygiene IS the feature.
+
+Files: `Sources/CopyNestCore/Storage/SearchIndex.swift`,
+`Sources/CopyNestCore/Storage/ClipStore.swift` (`deleteAll`),
+`Sources/CopyNestApp/AppDelegate.swift`.
+
+Security: directly relevant; clipboard text retention after a user asked to
+clear it would break the "under the user's control" promise.
+
 ### SwiftUI `.onDisappear` does not fire when a window orders out (2026-06-13)
 
 Hiding the panel via `orderOut(nil)` keeps the SwiftUI hosting view installed in

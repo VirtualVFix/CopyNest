@@ -104,6 +104,14 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// In-flight detail load. Internal, not private, so tests `await detailTask?.value`
     /// for determinism instead of sleeping (the fix-03 rule: no sleeps, no timeouts).
     var detailTask: Task<Void, Never>?
+    private let searchIndex: SearchIndexing?
+    /// The search-matched superset of `rows` (category filter not yet applied);
+    /// `count(for:)` reads it so the pills show live per-category counts of the
+    /// MATCHED set while searching. Equal to allRows when the search is empty.
+    private var searchMatchedRows: [HistoryRow] = []
+    /// In-flight index query. Internal, not private, so tests `await searchTask?.value`
+    /// for determinism instead of sleeping (the fix-03 rule: no sleeps, no timeouts).
+    var searchTask: Task<Void, Never>?
 
     /// `now` and `scheduleReload` are a pair: production uses the real clock for both
     /// (`{ Date() }` + `systemExpiryScheduler`), tests inject both (a mutable clock + a
@@ -114,6 +122,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         settings: AppSettings = .default,
         now: @escaping @MainActor () -> Date = { Date() },
         scheduleReload: @escaping ExpiryReloadScheduler = HistoryPanelViewModel.systemExpiryScheduler,
+        searchIndex: SearchIndexing? = nil,
         onClose: @escaping () -> Void = {},
         onSettingsChange: @escaping (AppSettings) -> Void = { _ in },
         onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
@@ -124,6 +133,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         self.settings = settings
         self.now = now
         self.scheduleReload = scheduleReload
+        self.searchIndex = searchIndex
         self.onClose = onClose
         self.onSettingsChange = onSettingsChange
         self.onPaste = onPaste
@@ -306,8 +316,8 @@ public final class HistoryPanelViewModel: ObservableObject {
     }
 
     public func count(for filter: CategoryFilter) -> Int {
-        guard let mapped = filter.primaryType else { return allRows.count }
-        return allRows.filter { $0.primaryType == mapped }.count
+        guard let mapped = filter.primaryType else { return searchMatchedRows.count }
+        return searchMatchedRows.filter { $0.primaryType == mapped }.count
     }
 
     public var totalBytesPretty: String {
@@ -346,7 +356,10 @@ public final class HistoryPanelViewModel: ObservableObject {
 
     /// The app calls this when the panel window hides. Cancels the pending expiry
     /// reload so no timer survives a hidden panel; the next open's onAppear -> reload
-    /// re-derives it from fresh rows. Idempotent.
+    /// re-derives it from fresh rows. Idempotent. `searchTask` is deliberately NOT
+    /// cancelled here: a search finishing against a hidden panel only writes VM state
+    /// nothing renders, and the next open refilters anyway (same rationale as the
+    /// fix-03 fire race).
     public func panelDidHide() {
         expiryReloadHandle = nil
     }
@@ -377,17 +390,55 @@ public final class HistoryPanelViewModel: ObservableObject {
         refilter(searchText: searchText, filter: activeFilter)
     }
 
-    private func refilter(searchText: String, filter: CategoryFilter) {
-        var working = allRows
+    /// Internal (not private) as the test seam that bypasses the 120 ms debounce;
+    /// production callers (the Combine sink and `reload()`) still funnel through it.
+    /// The empty needle applies synchronously (the common case, and the path the
+    /// pill-on-empty-search test asserts immediately); a non-empty needle with a
+    /// wired index runs the trigram query in a cancellable `searchTask`.
+    func refilter(searchText: String, filter: CategoryFilter) {
+        searchTask?.cancel()
+        let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else {
+            apply(matched: allRows, filter: filter)   // synchronous, exactly today
+            return
+        }
+        guard let searchIndex else {
+            // No index wired (tests, or a future caller): today's behavior, synchronous.
+            apply(matched: allRows.filter { Self.rowMatches($0, needle: needle, contentIDs: nil) },
+                  filter: filter)
+            return
+        }
+        searchTask = Task { [weak self] in
+            // nil = unavailable or unqualified needle -> the fallback predicate below.
+            let ids = await searchIndex.matchingIDs(for: needle)
+            guard let self, !Task.isCancelled else { return }
+            self.apply(matched: self.allRows.filter { Self.rowMatches($0, needle: needle, contentIDs: ids) },
+                       filter: filter)
+        }
+    }
+
+    /// THE search predicate, pure and unit-tested. Content half: the FTS id set when
+    /// the index answered (it can only narrow allRows, never add to it: a row absent
+    /// from the gated recent(now:) result is not here to be matched); otherwise
+    /// today's preview substring. Metadata half (the union): the source-app name,
+    /// exactly the scope the rendered list already shows for every row, masked rows
+    /// included. `needle` is pre-trimmed and lowercased.
+    static func rowMatches(_ row: HistoryRow, needle: String, contentIDs: Set<UUID>?) -> Bool {
+        if let contentIDs {
+            if contentIDs.contains(row.id) { return true }
+        } else if row.preview.lowercased().contains(needle) {
+            return true
+        }
+        return row.sourceAppName?.lowercased().contains(needle) ?? false
+    }
+
+    /// The single place `rows`, the matched superset, and the selection fallback are
+    /// written, for both the sync and async paths (so they cannot drift).
+    private func apply(matched: [HistoryRow], filter: CategoryFilter) {
+        searchMatchedRows = matched
+        var working = matched
         if let type = filter.primaryType {
             working = working.filter { $0.primaryType == type }
-        }
-        let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !needle.isEmpty {
-            working = working.filter { row in
-                row.preview.lowercased().contains(needle)
-                || (row.sourceAppName?.lowercased().contains(needle) ?? false)
-            }
         }
         rows = working
         // Keep a valid selection: if the previously selected row was filtered out
@@ -441,6 +492,27 @@ public func detailDisplay(for detail: ItemDetail, isMasked: Bool) -> RowDisplayT
     case .masked: return .masked(count: 12)
     case .text(let text): return .text(text.isEmpty ? "(empty)" : text)
     }
+}
+
+/// In-preview match highlighting (feature-03 v1). Bolds and tints each
+/// case-insensitive occurrence of each whitespace-separated search term inside a
+/// preview string. Callers pass text from maskedDisplay's .text branch ONLY; the
+/// .masked branch never reaches here, so highlighting cannot leak a secret or its
+/// length. Case-insensitive but diacritic-SENSITIVE, matching what the trigram
+/// index folds, so the highlight never claims a match the index would not make.
+public func highlightedPreview(_ text: String, needle: String) -> AttributedString {
+    var attributed = AttributedString(text)
+    for term in needle.split(whereSeparator: \.isWhitespace).map(String.init) {
+        var searchRange = text.startIndex..<text.endIndex
+        while let found = text.range(of: term, options: .caseInsensitive, range: searchRange) {
+            if let attrRange = Range(found, in: attributed) {
+                attributed[attrRange].inlinePresentationIntent = .stronglyEmphasized
+                attributed[attrRange].foregroundColor = .accentColor
+            }
+            searchRange = found.upperBound..<text.endIndex
+        }
+    }
+    return attributed
 }
 
 public enum CategoryFilter: String, CaseIterable, Identifiable {

@@ -244,6 +244,38 @@ public actor HistoryQuery {
         }
     }
 
+    /// Everything the in-memory search index may hold: one normalized text entry
+    /// per visible, non-secret row. The ordering IS the security, same as
+    /// fullPreview: (1) the SELECT carries notExpiredCondition bound to `now`, so an
+    /// expired unpinned row is never read or decrypted, even for indexing; (2)
+    /// shouldMaskPreview runs on metadata BEFORE any ciphertext read, so a
+    /// secret-shaped row contributes nothing, not even its id; (3) only the
+    /// plain-text payload is opened (decryptPreviewText, same AAD as the preview).
+    /// Rows with no decryptable text (images, empty, tampered) are skipped.
+    public func indexableEntries(now: Date = Date()) async throws -> [SearchIndexEntry] {
+        try await dbQueue.read { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, primary_type, redacted, labels_json FROM items
+                     WHERE \(Self.notExpiredCondition)
+                    """,
+                arguments: [now.timeIntervalSince1970]
+            )
+            return rows.compactMap { row -> SearchIndexEntry? in
+                guard let id = UUID(uuidString: row["id"]) else { return nil }
+                let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
+                let redacted: Bool = row["redacted"]
+                let labels = Self.decodeLabels(row["labels_json"] ?? "[]")
+                guard !Self.shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels)
+                else { return nil }
+                guard let text = Self.decryptPreviewText(db: db, itemID: id, crypto: crypto)
+                else { return nil }
+                return SearchIndex.normalizedEntryText(text).map { SearchIndexEntry(id: id, text: $0) }
+            }
+        }
+    }
+
     /// The pinned flag for one row, for the pin-toggle path. Metadata only (one
     /// boolean column, no payload, no decrypt). nil if the row is gone.
     public func isPinned(_ id: UUID) async throws -> Bool? {
@@ -254,7 +286,10 @@ public actor HistoryQuery {
 
     /// Mask-by-default gate. Runs before any decrypt so a secret-shaped row is never
     /// opened for preview; the masked row keeps `preview == ""` and renders as `▓▓▓`.
-    private static func shouldMaskPreview(
+    /// Internal (not private) so the capture path can reuse the SAME predicate when it
+    /// decides whether a freshly captured row may enter the search index; static members
+    /// of an actor are nonisolated, so callers invoke it synchronously.
+    static func shouldMaskPreview(
         primaryType: PrimaryType,
         redacted: Bool,
         labels: Set<ClassifierLabel>
@@ -282,14 +317,20 @@ public actor HistoryQuery {
 
         guard let text = decryptPreviewText(db: db, itemID: itemID, crypto: crypto) else { return "" }
 
-        let collapsed = text
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+        let collapsed = collapseToSingleLine(text)
         guard !collapsed.isEmpty else { return "" }
         return collapsed.count > previewCharBudget
             ? String(collapsed.prefix(previewCharBudget))
             : collapsed
+    }
+
+    /// Single-line whitespace collapse shared by the row preview and the search
+    /// index entry text, so a preview substring is always a substring of the
+    /// indexed text (the fallback path can never out-match the index path).
+    static func collapseToSingleLine(_ text: String) -> String {
+        text.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     /// The full-content counterpart of `previewText` for the pane/peek: the same

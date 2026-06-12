@@ -73,7 +73,7 @@ final class HistoryPanelExpiryReloadTests: XCTestCase {
     /// fresh spy, returning both so a test can advance the clock and inspect the schedule.
     /// The `now`/`scheduleReload` pair is the production-mirroring seam: both are injected
     /// so the schedule date and the expiry gate read the same instant.
-    private func makeVM() throws -> (
+    private func makeVM(searchIndex: SearchIndexing? = nil) throws -> (
         vm: HistoryPanelViewModel, store: ClipStore, query: HistoryQuery,
         crypto: CryptoBox, clock: MutableClock, spy: ExpirySchedulerSpy
     ) {
@@ -85,7 +85,8 @@ final class HistoryPanelExpiryReloadTests: XCTestCase {
         let vm = HistoryPanelViewModel(
             query: query,
             now: { clock.now },
-            scheduleReload: { spy.schedule($0, $1) }
+            scheduleReload: { spy.schedule($0, $1) },
+            searchIndex: searchIndex
         )
         return (vm, store, query, crypto, clock, spy)
     }
@@ -283,6 +284,49 @@ final class HistoryPanelExpiryReloadTests: XCTestCase {
         XCTAssertEqual(spy.cancelCount, 1, "hiding cancels the pending expiry reload")
         XCTAssertFalse(spy.hasPending, "no timer survives a hidden panel")
         XCTAssertEqual(spy.scheduledDates.count, 1, "hide must not sneak in a re-schedule")
+    }
+
+    // MARK: - feature-03: an expiry fire re-runs an active search; the gate beats the index
+
+    /// A `SearchIndexing` pinned to always return one id (settable after construction so
+    /// the VM can be built before the row's id is known), so the content half always
+    /// "claims" the expiring row. The intersection with the re-gated `allRows` is what
+    /// must drop it at the boundary, not the index. `@MainActor`/`@unchecked Sendable`:
+    /// all access is on the MainActor where the searchTask awaits it.
+    @MainActor
+    private final class PinnedSearchIndex: SearchIndexing, @unchecked Sendable {
+        var always: UUID?
+        func add(id: UUID, text: String) async {}
+        func remove(ids: [UUID]) async {}
+        func matchingIDs(for needle: String) async -> Set<UUID>? { always.map { [$0] } }
+    }
+
+    // An active content search keeps showing a TTL row only while the gated recent(now:)
+    // still returns it. When the clock crosses the boundary and fix-03's scheduled reload
+    // fires, the row drops from `allRows`, so the intersection drops it from the search
+    // results too, EVEN THOUGH the index still claims its id. The gate beats the index.
+    func testExpiryFireDropsRowFromActiveSearch() async throws {
+        let index = PinnedSearchIndex()
+        let (vm, store, _, crypto, clock, spy) = try makeVM(searchIndex: index)
+
+        let expiringID = try await insertTextItem("expiring match", expiresAt: base.addingTimeInterval(50), into: store, crypto: crypto)
+        index.always = expiringID   // the index now permanently "claims" the expiring row
+
+        await vm.reload()
+        // Run an active search: the index claims the expiring row, so it shows.
+        vm.refilter(searchText: "match", filter: .all)
+        await vm.searchTask?.value
+        XCTAssertEqual(vm.rows.map(\.id), [expiringID], "at base the searched row is visible (index claims it, gate allows it)")
+
+        // Cross the TTL boundary and let the scheduled reload run: recent(now:) re-gates
+        // allRows (the row is gone), then refilter re-runs the active search against it.
+        clock.now = base.addingTimeInterval(51)
+        await spy.fire()
+        await vm.searchTask?.value
+
+        XCTAssertFalse(vm.rows.contains { $0.id == expiringID },
+                       "the expired row drops from active search results, even though the index still returns its id")
+        XCTAssertTrue(vm.rows.isEmpty, "nothing else matched; the searched-and-expired row is simply gone")
     }
 
     // MARK: - 8. ui-05: a scheduled expiry fire must not leave the expired row's detail in the pane

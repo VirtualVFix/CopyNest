@@ -130,6 +130,104 @@ final class CaptureCoordinatorTests: XCTestCase {
                        "purge must run on every successful capture, before capacity eviction")
     }
 
+    // feature-03: a successful plain-text capture indexes the row once, with the item id
+    // and the collapsed (single-line) text the preview also uses.
+    func testCaptureIndexesPlainTextNormalized() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("first\n\n  second\tthird".utf8)])
+        let store = FakeStore()
+        let indexer = FakeSearchIndex()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: indexer
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let added = await indexer.added
+        XCTAssertEqual(added.count, 1, "a plain capture indexes exactly once")
+        XCTAssertEqual(added.first?.text, "first second third", "the indexed text is the single-line collapse")
+        let insertedID = await store.lastInsertedID
+        XCTAssertEqual(added.first?.id, insertedID, "the index entry carries the stored item's id")
+    }
+
+    // feature-03 security: a capture classified as a credential shape (a real ghp_ token)
+    // is promoted to .credential and must NEVER reach the indexer: zero add() calls.
+    func testSecretCaptureNeverReachesIndexer() async {
+        let token = "ghp_" + String(repeating: "A", count: 40)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let indexer = FakeSearchIndex()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: indexer
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the credential is still stored (masked), it just isn't indexed")
+        let added = await indexer.added
+        XCTAssertTrue(added.isEmpty, "a credential-shaped capture must never reach the search index")
+    }
+
+    // feature-03: the purge + capacity id lists the store reports are forwarded to the
+    // indexer's remove(), as their union, AFTER the new row's add().
+    func testPurgedAndEvictedIDsForwardToIndexerRemove() async {
+        let purgedID = UUID()
+        let evictedID = UUID()
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("plain text".utf8)])
+        let store = ReportingStore(purgeReturns: [purgedID], capacityReturns: [evictedID])
+        let indexer = FakeSearchIndex()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: indexer
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let removed = await indexer.removed
+        XCTAssertEqual(Set(removed.flatMap { $0 }), [purgedID, evictedID],
+                       "the purge + capacity ids are forwarded to the index for removal")
+        let order = await indexer.callOrder
+        XCTAssertEqual(order, ["add", "remove"], "the new row is added before the eviction removals are forwarded")
+    }
+
+    // feature-03: an index that throws internally must never fail or skip a capture. The
+    // throwing indexer absorbs its own errors (the protocol is non-throwing), so the
+    // store still inserts and no skip fires.
+    func testThrowingIndexerNeverFailsCapture() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("plain text".utf8)])
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: SwallowingSearchIndex(),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the capture succeeds even though the index swallowed an error")
+        XCTAssertNil(skipped.last, "an index problem is not a skip reason")
+    }
+
     func testStoreInsertFailureIsHandledNotSkipped() async {
         // A failing store write is logged (error type only) and swallowed: it must not crash
         // and must NOT fire onSkip, which is reserved for policy skips (marker/denied/etc.),
@@ -156,8 +254,8 @@ private actor ThrowingStore: ClipStoring {
     func insert(_ item: ClipItem) async throws { throw FakeStoreError() }
     func recentHash() async -> Data? { nil }
     func touchLastSeen(hash: Data) async throws {}
-    func enforceCapacity(maxItems: Int) async throws {}
-    func purgeExpired(now: Date) async throws {}
+    func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
+    func purgeExpired(now: Date) async throws -> [UUID] { [] }
 }
 
 /// Permits the type-list read (the marker check needs it) but records every CONTENT
@@ -204,18 +302,70 @@ private final class FakePasteboard: PasteboardSnapshotting, @unchecked Sendable 
 
 private actor FakeStore: ClipStoring {
     private(set) var insertedCount: Int = 0
+    private(set) var lastInsertedID: UUID?
     /// Call order, to lock the insert -> purge -> capacity sequence.
     private(set) var ops: [String] = []
     private var lastHash: Data?
 
     func insert(_ item: ClipItem) async throws {
         insertedCount += 1
+        lastInsertedID = item.id
         lastHash = item.contentHash
         ops.append("insert")
     }
     func recentHash() async -> Data? { lastHash }
     func touchLastSeen(hash: Data) async throws {}
-    func enforceCapacity(maxItems: Int) async throws { ops.append("enforceCapacity") }
-    func purgeExpired(now: Date) async throws { ops.append("purgeExpired") }
+    func enforceCapacity(maxItems: Int) async throws -> [UUID] { ops.append("enforceCapacity"); return [] }
+    func purgeExpired(now: Date) async throws -> [UUID] { ops.append("purgeExpired"); return [] }
+}
+
+/// A store that reports fixed purge/capacity id lists, so a test can assert the
+/// coordinator forwards exactly those ids to the index for removal.
+private actor ReportingStore: ClipStoring {
+    private let purgeReturns: [UUID]
+    private let capacityReturns: [UUID]
+    private var lastHash: Data?
+
+    init(purgeReturns: [UUID], capacityReturns: [UUID]) {
+        self.purgeReturns = purgeReturns
+        self.capacityReturns = capacityReturns
+    }
+
+    func insert(_ item: ClipItem) async throws { lastHash = item.contentHash }
+    func recentHash() async -> Data? { lastHash }
+    func touchLastSeen(hash: Data) async throws {}
+    func enforceCapacity(maxItems: Int) async throws -> [UUID] { capacityReturns }
+    func purgeExpired(now: Date) async throws -> [UUID] { purgeReturns }
+}
+
+/// Records every add/remove and the relative order of the two, so a test can assert
+/// what the capture path forwarded to the index (and that add precedes remove).
+private actor FakeSearchIndex: SearchIndexing {
+    private(set) var added: [(id: UUID, text: String)] = []
+    private(set) var removed: [[UUID]] = []
+    private(set) var callOrder: [String] = []
+
+    func add(id: UUID, text: String) async {
+        added.append((id, text))
+        callOrder.append("add")
+    }
+    func remove(ids: [UUID]) async {
+        // The coordinator forwards an empty union (no purge/capacity) too; only record a
+        // real removal so callOrder reflects the meaningful forwarding.
+        guard !ids.isEmpty else { return }
+        removed.append(ids)
+        callOrder.append("remove")
+    }
+    func matchingIDs(for needle: String) async -> Set<UUID>? { nil }
+}
+
+/// Models an index that hit an internal error and absorbed it: the real `SearchIndex`
+/// catches any write failure in `degrade()` and the protocol methods are non-throwing,
+/// so a failed add/remove can never propagate into the capture path. An empty body IS
+/// that contract (a throw caught in the same method would be a no-op the compiler elides).
+private actor SwallowingSearchIndex: SearchIndexing {
+    func add(id: UUID, text: String) async {}
+    func remove(ids: [UUID]) async {}
+    func matchingIDs(for needle: String) async -> Set<UUID>? { nil }
 }
 #endif

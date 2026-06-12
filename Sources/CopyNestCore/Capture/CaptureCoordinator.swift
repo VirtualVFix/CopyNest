@@ -14,8 +14,12 @@ public protocol ClipStoring: Sendable {
     func insert(_ item: ClipItem) async throws
     func recentHash() async -> Data?
     func touchLastSeen(hash: Data) async throws
-    func enforceCapacity(maxItems: Int) async throws
-    func purgeExpired(now: Date) async throws
+    /// Returns the evicted ids so the caller can prune the search index.
+    @discardableResult
+    func enforceCapacity(maxItems: Int) async throws -> [UUID]
+    /// Returns the purged ids so the caller can prune the search index.
+    @discardableResult
+    func purgeExpired(now: Date) async throws -> [UUID]
 }
 
 public protocol ClassifierProtocol: Sendable {
@@ -65,6 +69,7 @@ public actor CaptureCoordinator {
     private let store: ClipStoring
     private let classifier: ClassifierProtocol
     private let crypto: CryptoBoxing
+    private let indexer: SearchIndexing?
     private let onSkip: SkipHandler?
 
     public init(
@@ -72,12 +77,14 @@ public actor CaptureCoordinator {
         store: ClipStoring,
         classifier: ClassifierProtocol,
         crypto: CryptoBoxing,
+        indexer: SearchIndexing? = nil,
         onSkip: SkipHandler? = nil
     ) {
         self.settings = settings
         self.store = store
         self.classifier = classifier
         self.crypto = crypto
+        self.indexer = indexer
         self.onSkip = onSkip
     }
 
@@ -174,10 +181,25 @@ public actor CaptureCoordinator {
 
         do {
             try await store.insert(item)
+            // Index AFTER the insert succeeds (a failed insert must not leave a ghost
+            // entry) and BEFORE the eviction forwarding (so a maxItems edge that evicts
+            // the brand-new row also removes its entry). The gate is the SAME predicate
+            // the preview/paste/detail reads use; a secret never reaches the index, and
+            // the raw `text` captured above is reused, so indexing adds no decrypt.
+            if let indexer, let text,
+               !HistoryQuery.shouldMaskPreview(
+                   primaryType: item.primaryType,
+                   redacted: item.redacted,
+                   labels: item.classifierLabels
+               ),
+               let normalized = SearchIndex.normalizedEntryText(text) {
+                await indexer.add(id: item.id, text: normalized)
+            }
             // Purge before capacity: an expired row must not occupy a slot and evict a
             // live row. Capture is the high-frequency purge cadence; panel-open is the other.
-            try await store.purgeExpired(now: Date())
-            try await store.enforceCapacity(maxItems: settings.maxItems)
+            let purged = try await store.purgeExpired(now: Date())
+            let evicted = try await store.enforceCapacity(maxItems: settings.maxItems)
+            await indexer?.remove(ids: purged + evicted)
         } catch {
             // A store write failed (disk full, read-only, crypto/key trouble): a copy is
             // silently lost otherwise. Log the error TYPE only, never `localizedDescription`

@@ -17,7 +17,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 |---|---|---|---|
 | 1 | [Decrypted row preview](feature-01-decrypted-row-preview.md) | Done | none |
 | 2 | [Global hotkey + LaunchAgent](feature-02-global-hotkey-launchagent.md) | Done | none |
-| 3 | [FTS5 search](feature-03-fts5-search.md) | Partial | F1 |
+| 3 | [FTS5 search](feature-03-fts5-search.md) | Done | F1 |
 | 4 | [Masked-while-recording wiring](feature-04-masked-while-recording.md) | Partial (minimal binding shipped in fix-02; SCStream + Touch ID remain) | none |
 | 5 | [Lock, Touch ID & panic](feature-05-lock-touchid-panic.md) | Partial | none |
 | 6 | [Paste transform engine](feature-06-paste-transform-engine.md) | Planned | none |
