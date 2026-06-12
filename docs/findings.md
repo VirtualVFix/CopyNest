@@ -7,6 +7,35 @@ the security lens: if a finding touches clipboard data, say so.
 
 ## Findings
 
+### The recording detector's heuristic has known blind spots; tune it with live evidence, not guesses (2026-06-13)
+
+`ScreenRecordingDetector` decides "a recording is active" from `CGWindowList`
+owner names AND `kCGWindowSharingState != .none`. Found during the feature-04
+audit, deliberately NOT changed (loosening the AND trades false negatives for
+false positives, and only a live pass can tell which way to lean):
+
+- The hint list misses CleanShot entirely, and the Zoom hint is "ZoomShare"
+  while a normal Zoom screen-share's window owner is typically "zoom.us".
+- `kCGWindowSharingState` describes whether a window's content is offered to
+  other apps; it is not a reliable proxy for "this app is recording". A
+  recorder's own control windows can report `.none`, so the AND-condition can
+  suppress a true positive.
+- The detector polls every 2 s for the app's whole lifetime, even with no panel
+  open. Cheap but nonzero; gating on panel visibility is a candidate
+  optimization if battery ever matters.
+
+The pure decision is now unit-testable (`detect(windows:)` seam, feature-04).
+Any hint-list or condition change should come with a live QuickTime/⇧⌘5/Zoom
+verification and new cases on that seam.
+
+Files: `Sources/CopyNestCore/Security/ScreenRecordingDetector.swift`,
+`Tests/CopyNestCoreTests/ScreenRecordingDetectorTests.swift`.
+
+Security: directly relevant; a missed detection leaves clip previews visible in
+a recorded/shared screen (the panel window itself is still capture-excluded via
+`sharingType`, so the exposure is on OTHER capture paths the window exclusion
+doesn't cover, e.g. a phone camera or a future non-excluded surface).
+
 ### The search index is a second home for clip text: every delete path must prune it (2026-06-13)
 
 feature-03's `SearchIndex` holds decrypted (non-secret) clip text in memory. The

@@ -41,7 +41,13 @@ public final class ScreenRecordingDetector: ObservableObject {
         guard let infoList = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
-        for window in infoList {
+        return detect(windows: infoList)
+    }
+
+    /// Pure decision over an already-fetched window list, split out so the
+    /// heuristic is unit-testable without the live CGWindowList call.
+    static func detect(windows: [[String: Any]]) -> Bool {
+        for window in windows {
             if let sharingState = window[kCGWindowSharingState as String] as? Int,
                sharingState != Int(CGWindowSharingType.none.rawValue) {
                 if let ownerName = window[kCGWindowOwnerName as String] as? String,

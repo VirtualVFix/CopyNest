@@ -87,7 +87,7 @@ What exists today, grouped by area, with the file that owns it.
 | Secure Enclave key wrap | Planned | absent (key is a plain Keychain item) |
 | Panel screen-capture opt-out (`sharingType = .none`) | Shipped | `Panel/PanelWindow.swift` |
 | Screen-recording detection | Shipped | `Security/ScreenRecordingDetector.swift` (heuristic); feeds the panel VM via AppDelegate (fix-02) |
-| Masked-while-recording mode | Shipped (minimal) | rows mask + banner shows while recording; SCStream lifecycle + Touch ID re-reveal are feature-04 |
+| Masked-while-recording mode | Shipped (feature-04) | rows, strip, pane, and peek mask + banner while recording; SCStream deliberately not used (TCC prompt); Touch ID re-reveal is feature-05 |
 | Credential masking render (`▓▓▓`) | Shipped | `Panel/HistoryRowView.swift` |
 | Credential inline reveal + Touch ID | Planned | no `LocalAuthentication` anywhere |
 | Idle auto-lock + panic wipe | Partial | `AppDelegate.lockNow` hides panel only, no memory wipe |

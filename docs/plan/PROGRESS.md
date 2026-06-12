@@ -29,7 +29,7 @@ honoring every cross-track dependency.
 | 8 | ui-05 Preview pane + Space peek | U | U1, F1 | done* |
 | 9 | feature-03 FTS5 search | F | F1 | done |
 | 10 | feature-09 OCR image text | F | F3 | done |
-| 11 | feature-04 Masked-while-recording | F | none | todo |
+| 11 | feature-04 Masked-while-recording | F | none | done* |
 | 12 | feature-05 Lock, Touch ID & panic | F | none | todo |
 | 13 | ui-07 Row action context menu | U | none | todo |
 | 14 | feature-06 Paste transform engine | F | none | todo |
@@ -863,6 +863,40 @@ formats), 1 watcher relay, 1 settings back-compat). Review
 only three `FROM payloads` reads exist and all are gated, and that the
 credential-drop has no partial-store path. Manual nice-to-have (not blocking):
 live Vision recognition quality on a real screenshot.
+
+### feature-04 Masked-while-recording — done* (2026-06-13)
+
+`done*` = scope satisfied at HEAD by audit; user live pass pending (the detector
+heuristic and the no-prompt claim need a real recording to prove).
+
+**What happened.** An Opus audit against HEAD found all three plan steps already
+shipped: fix-02 bound `recordingDetector.$isRecording` → `isMaskedForRecording`
+(no `dropFirst`, so a panel built mid-recording starts masked); the flag threads
+to ALL five content surfaces (list rows, banner, strip cells, ui-05 detail pane,
+in-list peek); and the detector reads only `CGWindowList` owner names + sharing
+state (no SCStream, no window titles, so no Screen Recording TCC prompt). No
+plan-detail or implement cycle was warranted. Two additions landed:
+
+- **Detector testability seam** (the one untested link in the masking chain):
+  `ScreenRecordingDetector.detect()` split into a thin live-fetch caller and a
+  pure internal `detect(windows:)` with identical logic. 5 new tests, including
+  the one locking the sharing-state AND condition. Suite 250 → 255.
+- **Doc de-conflation:** README, `feature-implementation.md`, and `plan/README.md`
+  wrongly said "SCStream lifecycle + Touch ID re-reveal are feature-04". SCStream
+  is deliberately NOT used (TCC prompt; `feature-implementation.md` §risk table
+  already said so), and Touch ID re-reveal belongs to feature-05. Fixed.
+
+**Detector-quality observations (logged in `findings.md`, NOT fixed — tuning
+needs live evidence, and loosening the AND risks false positives):** the hint
+list misses CleanShot and probably normal Zoom screen-share (hint is
+"ZoomShare", typical owner is "zoom.us"); the `kCGWindowSharingState != .none`
+AND-condition may suppress true positives (a recorder's own windows can report
+`.none`); the detector polls every 2 s for the app's lifetime regardless of
+panel visibility (cheap, but gate-on-visibility is a candidate optimization).
+
+**User live checklist:** start a QuickTime (or ⇧⌘5) recording → open the panel →
+rows/strip/pane mask + banner shows; stop → restore; no Screen Recording
+permission prompt on a clean TCC state.
 
 ## Live UI verification (2026-06-09)
 

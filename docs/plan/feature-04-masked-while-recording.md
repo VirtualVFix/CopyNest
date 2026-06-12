@@ -1,6 +1,6 @@
 # Feature 04 · Masked-while-recording wiring
 
-**Track:** Feature  **Order:** 4  **Status:** Partial  **Depends on:** none
+**Track:** Feature  **Order:** 4  **Status:** Done* (2026-06-13, audit + detector seam tests; user live pass pending, see PROGRESS.md)  **Depends on:** none
 
 ## Goal
 

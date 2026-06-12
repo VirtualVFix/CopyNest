@@ -100,7 +100,7 @@ docs/
 | Decrypted row previews with credential masking (`▓▓▓`) | Done |
 | Panel paste: ↩ / ⌥↩ / ⌘1-9 / click, ConcealedType re-stamp | Done |
 | View settings: density, type indicator, inline actions, quick strip | Done |
-| Masked-while-recording (heuristic detector → masked rows + banner) | Done (minimal). SCStream lifecycle + Touch ID re-reveal planned (feature-04). |
+| Masked-while-recording (heuristic detector → masked rows + banner, all panel surfaces) | Done (feature-04). SCStream deliberately not used (avoids the Screen Recording prompt); Touch ID re-reveal is feature-05. |
 | Settings persistence across launches | Done |
 | Menu bar controller | Done |
 | Auto-paste via `CGEventPost` + Accessibility gate | Done |
