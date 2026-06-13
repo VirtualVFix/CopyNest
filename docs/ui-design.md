@@ -68,7 +68,7 @@ For permissions and full build requirements per row, see
 | 9 | Lock / Touch-ID-to-open / panic | (automatic, ⌃⌥⌘L) | **SHIPPED** (feature-05) | `Panel/LockView.swift`, `AppDelegate.lockNow` wipes + re-auths; idle timer + panic hotkey |
 | 10 | Onboarding (4 screens) | First launch | **SHIPPED** | `Onboarding/OnboardingView.swift` |
 | 11 | Settings window (General/Capture/Security/Sync/Keyboard) | ⌘, | **SHIPPED** | `Settings/SettingsView.swift`, `Settings/WatchedFoldersList.swift` |
-| 11 | Settings: View tab + sidebar nav | ⌘, | **PLANNED** | `TabView` today |
+| 11 | Settings: View tab + sidebar nav | ⌘, | **SHIPPED** (ui-01 View tab, ui-09 sidebar) | `NavigationSplitView` sidebar, `Settings/SettingsView.swift` |
 | 12 | Paste transform (JavaScriptCore) | Transform ▾ / wand / ⌥⌘↩ | **SHIPPED** (feature-06; authoring UI deferred) | `CopyNestCore/Transform/`, `RowMenuModel` submenu |
 | 13 | Update notes (window / popover / banner) | After update; What's New menu | **PLANNED** | — |
 | 14 | About window (custom) + Acknowledgements | About CopyNest | **PARTIAL** | `AppDelegate.showAbout` (standard panel only) |
@@ -529,13 +529,18 @@ in Settings".
 
 ## 8. Settings window
 
-**Status: SHIPPED** (`Settings/SettingsView.swift`). Standard macOS preferences
-window (toolbar at top, single-pane content), 580 × 480 pt, resizable.
+**Status: SHIPPED** (`Settings/SettingsView.swift`, sidebar nav as of ui-09).
+A sidebar `NavigationSplitView` (~720 pt wide, non-resizable): a left list of six
+sections drives a detail pane that renders the matching section's grouped `Form`.
+The selected section persists across opens via `@SceneStorage`, defaulting to
+General. Built on a pure `SettingsSection` enum (the testable seam); the section
+bodies are the same six structs the old `TabView` used, reused unchanged.
 
-**Reality:** five tabs exist — **General, Capture, Security, Sync, Keyboard.**
-The mockup's toolbar shows "Appr." (Appearance) and "About" tabs; those are
-**not built**. The real **Capture** tab also includes screenshot folder-watch
-controls and the denied-bundle-ID list (`Settings/WatchedFoldersList.swift`),
+**Reality:** six sections exist — **General, View, Capture, Security, Sync,
+Keyboard** (the View section landed in ui-01). The mockup below predates the
+sidebar and shows the old top toolbar with "Appr." (Appearance) and "About" tabs;
+those are **not built**. The real **Capture** section also includes screenshot
+folder-watch controls and the denied-bundle-ID list (`Settings/WatchedFoldersList.swift`),
 which the mockup below predates.
 
 ```

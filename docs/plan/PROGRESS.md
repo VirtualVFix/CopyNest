@@ -34,7 +34,7 @@ honoring every cross-track dependency.
 | 13 | ui-07 Row action context menu | U | none | done* |
 | 14 | feature-06 Paste transform engine | F | none | done |
 | 15 | ui-08 Menu-bar icon + rich popover | U | none | done* |
-| 16 | ui-09 Settings sidebar nav | U | U1 | todo |
+| 16 | ui-09 Settings sidebar nav | U | U1 | done* |
 | 17 | ui-10 Update notes | U | U8 | todo |
 | 18 | ui-11 Custom About + Acknowledgements | U | U8, U10 | todo |
 | 19 | feature-07 macOS 26 detect APIs | F | none | todo |
@@ -1154,6 +1154,28 @@ pre-built-`.none`-window mitigation noted.
 `newestRowID`). Docs synced (`ui-design.md` §2/§5, `feature-implementation.md` §9), and
 the §2 surface inventory's other stale rows (preview pane, recording mask, lock,
 transform) brought to shipped reality while there.
+
+### ui-09 Settings sidebar nav — done* (2026-06-13)
+
+`done*` = code done, built (0 warnings), unit-tested (405), self-reviewed (SHIP, no
+security surface); user live pass of the sidebar pending. Small shell refactor.
+
+**What changed.** The Settings window moved from a top `TabView` to a
+`NavigationSplitView` (sidebar `List` + grouped-form detail), driven by a new pure
+`SettingsSection` enum (General · View · Capture · Security · Sync · Keyboard, titles +
+SF Symbols lifted verbatim from the old `.tabItem` labels). Selection persists via
+`@SceneStorage`, default General. Window widened to ~720pt. ONLY `SettingsView.body`
+changed: the six tab body structs, `ViewSettingsControls` (the ui-01 shared view), and
+every `$settings` binding are byte-for-byte preserved, so the View-tab/panel-popover
+sharing can't drift and no data flow changed. No `AppDelegate` change (the window
+derives size from the root frame).
+
+**Verification.** `swift build` (0 warnings) + `swift test` green: 405 tests (400 → 405,
+`SettingsSectionTests`: order, titles, symbols, rawValue stability for `@SceneStorage`,
+round-trip). Review: SHIP (read the diff; the six bodies and bindings are untouched, the
+`detail(for:)` switch keeps each branch one subview to dodge a type-check timeout). Docs
+synced (`ui-design.md` §3/§8, `feature-implementation.md` §2/§9). No security surface
+(no clipboard content, paste path, or crypto touched).
 
 ## Live UI verification (2026-06-09)
 

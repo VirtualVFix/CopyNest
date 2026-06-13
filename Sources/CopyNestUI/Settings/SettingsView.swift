@@ -9,29 +9,73 @@ import AppKit
 import CopyNestCore
 import KeyboardShortcuts
 
+/// The Settings sidebar sections, in display order (matches the pre-refactor TabView).
+/// Pure and CaseIterable so the sidebar list and the detail switch read one source, and
+/// the order/labels are unit-tested. String-raw so it drives List(selection:) and
+/// @SceneStorage; raw values are stable identifiers (renaming a case would reset a
+/// persisted selection to .general, which is safe - see the test).
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case general, view, capture, security, sync, keyboard
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general:  return "General"
+        case .view:     return "View"
+        case .capture:  return "Capture"
+        case .security: return "Security"
+        case .sync:     return "Sync"
+        case .keyboard: return "Keyboard"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .general:  return "gearshape"
+        case .view:     return "slider.horizontal.3"
+        case .capture:  return "doc.on.clipboard"
+        case .security: return "lock"
+        case .sync:     return "icloud"
+        case .keyboard: return "keyboard"
+        }
+    }
+}
+
 public struct SettingsView: View {
     @Binding var settings: AppSettings
+    @SceneStorage("settings.selectedSection") private var selectedSection: SettingsSection = .general
+
     public init(settings: Binding<AppSettings>) {
         self._settings = settings
     }
 
     public var body: some View {
-        TabView {
-            GeneralTab(settings: $settings)
-                .tabItem { Label("General", systemImage: "gearshape") }
-            ViewTab(settings: $settings)
-                .tabItem { Label("View", systemImage: "slider.horizontal.3") }
-            CaptureTab(settings: $settings)
-                .tabItem { Label("Capture", systemImage: "doc.on.clipboard") }
-            SecurityTab(settings: $settings)
-                .tabItem { Label("Security", systemImage: "lock") }
-            SyncTab(settings: $settings)
-                .tabItem { Label("Sync", systemImage: "icloud") }
-            KeyboardTab()
-                .tabItem { Label("Keyboard", systemImage: "keyboard") }
+        NavigationSplitView {
+            List(SettingsSection.allCases, selection: $selectedSection) { section in
+                Label(section.title, systemImage: section.systemImage)
+                    .tag(section)
+            }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
+        } detail: {
+            detail(for: selectedSection)
+                .formStyle(.grouped)   // grouped-box look for every section (ux #11)
+                .navigationTitle(selectedSection.title)
         }
-        .frame(width: 580, height: 480)
-        .padding(20)
+        .frame(minWidth: 680, idealWidth: 720, maxWidth: 820,
+               minHeight: 460, idealHeight: 480, maxHeight: 700)
+    }
+
+    @ViewBuilder
+    private func detail(for section: SettingsSection) -> some View {
+        switch section {
+        case .general:  GeneralTab(settings: $settings)
+        case .view:     ViewTab(settings: $settings)
+        case .capture:  CaptureTab(settings: $settings)
+        case .security: SecurityTab(settings: $settings)
+        case .sync:     SyncTab(settings: $settings)
+        case .keyboard: KeyboardTab()
+        }
     }
 }
 

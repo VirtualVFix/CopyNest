@@ -1,6 +1,6 @@
 # UI 09 · Settings sidebar nav
 
-**Track:** UI  **Order:** 9  **Status:** Planned  **Depends on:** U1 (adds the View tab)
+**Track:** UI  **Order:** 9  **Status:** Done* (2026-06-13; user live pass pending)  **Depends on:** U1 (adds the View tab)
 
 ## Goal
 

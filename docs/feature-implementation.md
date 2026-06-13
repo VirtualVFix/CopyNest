@@ -135,7 +135,7 @@ What exists today, grouped by area, with the file that owns it.
 | Settings: General / Capture / Security / Sync / Keyboard | Shipped | `Settings/SettingsView.swift` |
 | Settings: View tab | Shipped | `Settings/SettingsView.swift` (ui-01) |
 | Settings persistence across launches | Shipped | `Storage/SettingsStore.swift`, UserDefaults JSON (infra-01) |
-| Settings: sidebar nav (variant B) | Planned | current is `TabView` |
+| Settings: sidebar nav (variant B) | Shipped | ui-09: `NavigationSplitView` sidebar, `Settings/SettingsView.swift` |
 
 ### F. New proposed surfaces
 
@@ -440,9 +440,11 @@ hard-coded `.none`); the last clip masks through the shared `maskedDisplay` gate
 gated `pasteRow` (Touch ID for a credential, ConcealedType stamped). What's New is
 hidden (not disabled) until ui-10; sync/update icon states are stubs.
 
-**Settings: View tab + sidebar nav**: Planned. Add the View tab from §7 and move
-the chrome from a top `TabView` to a sidebar (variant B). No permission. Location:
-`Settings/SettingsView.swift`.
+**Settings: View tab + sidebar nav**: Shipped. The View tab shipped in ui-01; the
+sidebar shipped in ui-09. The chrome moved from a top `TabView` to a
+`NavigationSplitView` sidebar (variant B): a pure `SettingsSection` enum drives the
+sidebar list and the detail pane reuses the six existing tab bodies unchanged. No
+permission. Location: `Settings/SettingsView.swift`.
 
 Onboarding stays as-is (welcome → pasteboard → accessibility → sync), already
 matching the UX doc.
