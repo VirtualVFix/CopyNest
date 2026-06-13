@@ -7,6 +7,24 @@ the security lens: if a finding touches clipboard data, say so.
 
 ## Findings
 
+### One paste-targeting test is order-dependent: `NSRunningApplication.current.processIdentifier` is -1 under `--filter` (2026-06-13)
+
+`PasteCoordinatorTests.testOwnProcessFrontmostDoesNotClobberPreviousTarget` passes
+in the full `swift test` run but FAILS when run alone via `--filter`. In a filtered
+test process `NSRunningApplication.current.processIdentifier` resolves to `-1`, so
+the coordinator's "don't re-activate ourselves" guard (which compares against our
+own pid) misfires. Pre-existing, surfaced during ui-07 test work, not caused by it.
+Not fixed (the assertions are out of that change's scope). If you touch this test:
+guard the case on `NSRunningApplication.current.processIdentifier >= 0` (skip when
+the env can't report a real pid) rather than trusting the comparison. Lesson: a
+test that reads live process/AppKit state can pass in aggregate and fail in
+isolation; don't assume `--filter` green/red matches the full-suite result.
+
+Files: `Tests/CopyNestCoreTests/PasteCoordinatorTests.swift`,
+`Sources/CopyNestCore/Security/PasteCoordinator.swift` (`rememberActiveApp` own-pid guard).
+
+Security: none. Test-harness environment dependence only; the guard itself is correct in the real app.
+
 ### Guard security state at the data entry point, not at one caller (2026-06-13)
 
 feature-05's review caught a near-miss: `onAppear()` guarded `!isLocked`, but

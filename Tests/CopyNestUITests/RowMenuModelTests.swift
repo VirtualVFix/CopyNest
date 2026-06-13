@@ -1,0 +1,220 @@
+// CopyNest: secure clipboard manager for macOS.
+// Copyright (C) 2026 CopyNest.
+// Licensed under the GNU GPL v3 or later; see the LICENSE file.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#if canImport(SwiftUI)
+import XCTest
+@testable import CopyNestCore
+@testable import CopyNestUI
+
+/// ui-07: the pure `RowMenuModel.sections(for:isLocked:)` matrix. The model is the ONE
+/// place visibility lives (both the SwiftUI `.contextMenu` and the ⌘. NSMenu render it
+/// verbatim), so these cases lock which entries appear for which row shape/state. The
+/// security-relevant rows: a secret-shaped link offers no Open URL (a content-reading
+/// action must not appear on a redacted/credential row), secrets are NOT hidden from the
+/// menu (the funnel gates them at action time, visibility != security), and the five
+/// unbuilt entries stay absent rather than shipping as dead rows.
+final class RowMenuModelTests: XCTestCase {
+
+    /// One row in whatever shape a case needs. Mirrors the `makeRow` helpers in the VM
+    /// tests; `sourceBundleID`/`sourceAppName` drive the Never-capture entry, `pinned`
+    /// flips Pin/Unpin, and `primaryType`/`redacted` drive Open URL via `isSecretShaped`.
+    private func makeRow(
+        primaryType: PrimaryType = .text,
+        sourceBundleID: String? = "com.example.app",
+        sourceAppName: String? = nil,
+        pinned: Bool = false,
+        redacted: Bool = false,
+        preview: String = "x"
+    ) -> HistoryRow {
+        HistoryRow(
+            id: UUID(), primaryType: primaryType, sourceBundleID: sourceBundleID,
+            sourceAppName: sourceAppName, capturedAt: Date(), expiresAt: nil,
+            pinned: pinned, redacted: redacted, byteSize: 0, preview: preview, labels: []
+        )
+    }
+
+    /// Flat id list across every section, in display order, for order assertions.
+    private func ids(_ sections: [[RowMenuEntry]]) -> [String] {
+        sections.flatMap { $0.map(\.id) }
+    }
+
+    private func entry(_ sections: [[RowMenuEntry]], id: String) -> RowMenuEntry? {
+        sections.flatMap { $0 }.first { $0.id == id }
+    }
+
+    // 1. A standard text row with a source app: the exact id order and the section
+    // grouping, no Open URL (text is not a link).
+    func testStandardTextRowSectionsAndOrder() {
+        let sections = RowMenuModel.sections(for: makeRow(), isLocked: false)
+
+        XCTAssertEqual(ids(sections),
+                       ["paste", "paste-plain", "copy", "pin", "ttl", "never-capture", "details", "delete"])
+        // The grouped sections (separators render between them).
+        XCTAssertEqual(sections.map { $0.map(\.id) }, [
+            ["paste", "paste-plain", "copy"],
+            ["pin", "ttl"],
+            ["never-capture", "details"],
+            ["delete"]
+        ])
+        XCTAssertNil(entry(sections, id: "open-url"), "a text row offers no Open URL")
+    }
+
+    // 2. A link row gains the Open URL section, between the pin/ttl section and the
+    // never-capture/details section.
+    func testLinkRowShowsOpenURL() {
+        let sections = RowMenuModel.sections(for: makeRow(primaryType: .link), isLocked: false)
+
+        XCTAssertEqual(ids(sections),
+                       ["paste", "paste-plain", "copy", "pin", "ttl", "open-url", "never-capture", "details", "delete"])
+        let openURL = entry(sections, id: "open-url")
+        XCTAssertEqual(openURL?.title, "Open URL")
+        XCTAssertEqual(openURL?.action, .openURL)
+    }
+
+    // 3. A redacted (secret-shaped) link row hides Open URL: a content-reading action
+    // must not appear on a row whose content is masked. Visibility reads isSecretShaped.
+    func testSecretShapedLinkRowHidesOpenURL() {
+        let sections = RowMenuModel.sections(for: makeRow(primaryType: .link, redacted: true), isLocked: false)
+
+        XCTAssertNil(entry(sections, id: "open-url"),
+                     "a secret-shaped link must not offer Open URL (the read could touch its content)")
+        // But it is still a normal menu otherwise.
+        XCTAssertNotNil(entry(sections, id: "paste"))
+        XCTAssertNotNil(entry(sections, id: "delete"))
+    }
+
+    // 4. A credential row keeps Paste / Copy / Delete: secrets are NOT hidden from the
+    // menu. The FUNNEL gates them at action time; visibility is not the security boundary.
+    func testCredentialRowKeepsPasteCopyDelete() {
+        let sections = RowMenuModel.sections(for: makeRow(primaryType: .credential), isLocked: false)
+
+        XCTAssertNotNil(entry(sections, id: "paste"), "a credential is still pasteable (gated, not hidden)")
+        XCTAssertNotNil(entry(sections, id: "copy"), "a credential is still copyable (gated, not hidden)")
+        XCTAssertNotNil(entry(sections, id: "delete"))
+        // A credential is not a link, so no Open URL regardless of the secret shape.
+        XCTAssertNil(entry(sections, id: "open-url"))
+    }
+
+    // 5. A pinned row flips the Pin entry to Unpin, title and icon.
+    func testPinnedRowShowsUnpin() {
+        let pinned = RowMenuModel.sections(for: makeRow(pinned: true), isLocked: false)
+        let unpinned = RowMenuModel.sections(for: makeRow(pinned: false), isLocked: false)
+
+        let pinEntryWhenPinned = entry(pinned, id: "pin")
+        XCTAssertEqual(pinEntryWhenPinned?.title, "Unpin")
+        XCTAssertEqual(pinEntryWhenPinned?.systemImage, "pin.slash")
+
+        let pinEntryWhenUnpinned = entry(unpinned, id: "pin")
+        XCTAssertEqual(pinEntryWhenUnpinned?.title, "Pin")
+        XCTAssertEqual(pinEntryWhenUnpinned?.systemImage, "pin")
+    }
+
+    // 6. A row with no sourceBundleID has no Never-capture entry (nothing to deny);
+    // Show details remains in the same section.
+    func testNoBundleIDHidesNeverCapture() {
+        let sections = RowMenuModel.sections(for: makeRow(sourceBundleID: nil), isLocked: false)
+
+        XCTAssertNil(entry(sections, id: "never-capture"), "no source bundle id -> nothing to never-capture")
+        XCTAssertNotNil(entry(sections, id: "details"), "Show details survives a nil source")
+        // Without never-capture, the info section is just [details].
+        XCTAssertEqual(sections.map { $0.map(\.id) }, [
+            ["paste", "paste-plain", "copy"],
+            ["pin", "ttl"],
+            ["details"],
+            ["delete"]
+        ])
+    }
+
+    // 7. The Never-capture title prefers the app name, falling back to the bundle id.
+    func testNeverCaptureTitlePrefersAppName() {
+        let named = RowMenuModel.sections(
+            for: makeRow(sourceBundleID: "com.tinyspeck.slackmacgap", sourceAppName: "Slack"),
+            isLocked: false
+        )
+        XCTAssertEqual(entry(named, id: "never-capture")?.title, "Never capture from \u{201C}Slack\u{201D}",
+                       "the curly-quoted app name when present")
+
+        let unnamed = RowMenuModel.sections(
+            for: makeRow(sourceBundleID: "com.tinyspeck.slackmacgap", sourceAppName: nil),
+            isLocked: false
+        )
+        XCTAssertEqual(entry(unnamed, id: "never-capture")?.title,
+                       "Never capture from \u{201C}com.tinyspeck.slackmacgap\u{201D}",
+                       "the bundle id when the app name is nil")
+    }
+
+    // 8. While locked the model returns no sections at all: defense in depth on top of
+    // the locked panel rendering no rows and the ⌘. handler sitting behind the lock gate.
+    func testLockedReturnsEmptySections() {
+        let sections = RowMenuModel.sections(for: makeRow(primaryType: .link), isLocked: true)
+        XCTAssertTrue(sections.isEmpty, "a locked panel exposes no menu (defense in depth)")
+    }
+
+    // 9. The Set TTL submenu carries all five choices with stable ids, the exact
+    // intervals (from now), and forever -> nil.
+    func testTTLSubmenuChoicesAndIntervals() {
+        let sections = RowMenuModel.sections(for: makeRow(), isLocked: false)
+        let ttl = entry(sections, id: "ttl")
+        XCTAssertNotNil(ttl, "the Set TTL parent entry is present")
+        XCTAssertNil(ttl?.action, "the submenu parent carries no direct action")
+
+        let submenu = ttl?.submenu ?? []
+        XCTAssertEqual(submenu.map(\.id),
+                       ["ttl-oneHour", "ttl-oneDay", "ttl-sevenDays", "ttl-thirtyDays", "ttl-forever"],
+                       "five choices, stable ids in order")
+        XCTAssertEqual(submenu.map(\.title), ["1 hour", "1 day", "7 days", "30 days", "Keep forever"])
+
+        // Intervals counted from now: 3600 / 86 400 / 604 800 / 2 592 000 / nil.
+        XCTAssertEqual(RowMenuTTL.oneHour.interval, 3600)
+        XCTAssertEqual(RowMenuTTL.oneDay.interval, 86_400)
+        XCTAssertEqual(RowMenuTTL.sevenDays.interval, 604_800)
+        XCTAssertEqual(RowMenuTTL.thirtyDays.interval, 2_592_000)
+        XCTAssertNil(RowMenuTTL.forever.interval)
+        // And the entries' actions carry the matching choice.
+        XCTAssertEqual(submenu.first { $0.id == "ttl-oneHour" }?.action, .setTTL(.oneHour))
+        XCTAssertEqual(submenu.first { $0.id == "ttl-forever" }?.action, .setTTL(.forever))
+    }
+
+    // 10. Delete is destructive and the last entry, alone in its own (final) section.
+    func testDeleteIsDestructiveAndLastSection() {
+        let sections = RowMenuModel.sections(for: makeRow(), isLocked: false)
+
+        let delete = entry(sections, id: "delete")
+        XCTAssertEqual(delete?.isDestructive, true, "Delete carries the destructive role")
+        XCTAssertEqual(sections.last?.map(\.id), ["delete"], "Delete is alone in the final section")
+        // Nothing else is destructive.
+        let otherDestructive = sections.flatMap { $0 }.filter { $0.id != "delete" && $0.isDestructive }
+        XCTAssertTrue(otherDestructive.isEmpty, "only Delete is destructive")
+    }
+
+    // 11. The five unbuilt entries are absent (hidden, not disabled): their backing
+    // features do not exist. feature-06 will deliberately break this by adding Transform.
+    func testUnbuiltEntriesAreAbsent() {
+        // Exercise both a plain and a link row so neither shape sneaks one in.
+        for row in [makeRow(), makeRow(primaryType: .link), makeRow(primaryType: .credential)] {
+            let titles = Set(RowMenuModel.sections(for: row, isLocked: false).flatMap { $0 }.map(\.title))
+            for absent in ["Add tag\u{2026}", "Add tag...", "Move to Secure",
+                           "Edit before paste\u{2026}", "Edit before paste...",
+                           "Paste with transform", "Save to file\u{2026}", "Save to file..."] {
+                XCTAssertFalse(titles.contains(absent), "\(absent) must not appear (its feature is not built)")
+            }
+        }
+    }
+
+    // 12. Key hints appear ONLY on the two entries whose keys really work in the panel
+    // today (↩ on Paste, ⌥↩ on Paste as plain text); every other entry has none, per
+    // the ui-02 no-dead-hints rule.
+    func testKeyHintsOnlyOnPasteEntries() {
+        let sections = RowMenuModel.sections(for: makeRow(primaryType: .link), isLocked: false)
+
+        XCTAssertEqual(entry(sections, id: "paste")?.keyHint, .returnKey)
+        XCTAssertEqual(entry(sections, id: "paste-plain")?.keyHint, .optionReturn)
+
+        for other in ["copy", "pin", "ttl", "open-url", "never-capture", "details", "delete"] {
+            XCTAssertNil(entry(sections, id: other)?.keyHint, "\(other) advertises no key hint")
+        }
+    }
+}
+#endif

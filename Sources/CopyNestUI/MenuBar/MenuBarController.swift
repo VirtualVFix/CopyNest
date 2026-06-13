@@ -83,11 +83,15 @@ public final class MenuBarController: NSObject {
     }
 }
 
+/// NSMenuItem that owns its handler (target-action over a stored closure), so callers
+/// need no shared mutable target table. A @MainActor NSMenuItem subclass keeps the @objc
+/// action main-actor-isolated under Swift 6 strict concurrency. Shared by the status-bar
+/// menu here and the ui-07 row action menu (RowMenuPresenter).
 @MainActor
-private final class ClosureMenuItem: NSMenuItem {
+final class ClosureMenuItem: NSMenuItem {
     private let handler: @MainActor () -> Void
 
-    init(title: String, keyEquivalent: String, action: @escaping @MainActor () -> Void) {
+    init(title: String, keyEquivalent: String = "", action: @escaping @MainActor () -> Void) {
         self.handler = action
         super.init(title: title, action: #selector(invoke), keyEquivalent: keyEquivalent)
         self.target = self

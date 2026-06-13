@@ -63,7 +63,7 @@ For permissions and full build requirements per row, see
 | 3 | Fast access: inline actions / quick strip | View setting | **SHIPPED** | `Panel/HistoryRowView.swift`, `Panel/QuickStripView.swift` |
 | 4 | Search-active state | Type in panel | **PARTIAL** | `Panel/HistoryPanelView.swift`, `Panel/HistoryPanelViewModel.swift` |
 | 5 | Preview pane / Space peek | Preview on, or Space on a row | **PLANNED** | — |
-| 6 | Row action menu | ⌃click / ⌘. | **PLANNED** | — |
+| 6 | Row action menu | ⌃click / ⌘. | **SHIPPED** (partial, ui-07) | §6.4 |
 | 7 | Screen-recording masked mode | (automatic) | **PARTIAL** | `Security/ScreenRecordingDetector.swift` (heuristic detector wired to the mask, fix-02; SCStream + Touch ID re-reveal are feature-04) |
 | 8 | Credential masking + inline reveal | (in panel) | **PARTIAL** | `Panel/HistoryRowView.swift` (mask only; no Touch ID) |
 | 9 | Lock / Touch-ID-to-open / panic | (automatic, ⌃⌥⌘L) | **PARTIAL** | `AppDelegate.lockNow` hides only; no wipe or re-auth |
@@ -293,12 +293,18 @@ Press **Space** on any row to expand a preview without leaving the panel:
 
 ### 6.4 Row action menu (right-click / ⌃click / `⌘.`)
 
-**Status: PLANNED** (the ⌃click / ⌘. context menu itself). The row interactions
-that were folded into ui-02/ui-03/infra-02 ARE shipped: body tap selects (or
-pastes, per `tapAction()` when paste-on-select applies), the inline
-Paste · Pin · Delete cluster shows on the active row, and ↩ / ⌥↩ / ⌘1-9 /
-bare 1-9 paste through the key monitor. The context menu (ui-07) will reuse the
-same view-model methods.
+**Status: SHIPPED (partial)** as of ui-07. The ⌃click / right-click `.contextMenu`
+and the ⌘. key binding both open the menu (one shared `RowMenuModel`, so the two
+surfaces can't drift). Wired entries: Paste, Paste as plain text, Copy without
+pasting, Pin/Unpin, Set TTL (1h/1d/7d/30d/Keep forever, counted from now), Open
+URL (link rows only, http/https only), Never capture from this app, Show details,
+Delete. All paste/copy entries route through the feature-05 gated funnel, so a
+credential still demands Touch ID. **Pending entries are hidden, not disabled**
+(macOS menus reserve disabled for "not applicable now"): Add tag, Move to Secure,
+Edit before paste, Save to file, and Paste with transform land with their owning
+plans (tags, secure store, edit, save-to-file, feature-06). The row interactions
+folded into ui-02/ui-03/infra-02 remain shipped (body tap, inline cluster, the
+key monitor); the menu reuses those same view-model methods.
 
 ```
                           ┌──────────────────────────────────┐
@@ -324,12 +330,15 @@ same view-model methods.
 
 ### 6.5 Screen-recording masked mode
 
-**Status: PARTIAL** (minimal version shipped in fix-02). `ScreenRecordingDetector`'s
-heuristic `isRecording` flag is bound to the panel view model's
-`isMaskedForRecording`, so rows mask and the `MaskedRecordingBanner` shows while
-a recording is detected. Still missing (feature-04): the `SCStream` /
-`CGDisplayStream` lifecycle subscription `design.md` §6.5 describes, and the
-Touch-ID per-item re-reveal in the mock's footer.
+**Status: SHIPPED** (feature-04). `ScreenRecordingDetector`'s heuristic
+`isRecording` flag is bound to the panel view model's `isMaskedForRecording`, so
+rows, strip cells, the preview pane, and the peek all mask and the
+`MaskedRecordingBanner` shows while a recording is detected. The detector reads
+`CGWindowList` owner names only by design (no `SCStream`/`CGDisplayStream`, which
+would trip the Screen Recording TCC prompt; see `feature-implementation.md` for the
+known heuristic blind spots). The Touch-ID per-item re-reveal shipped separately in
+feature-05 (the eye affordance / ⌘R), and the recording mask deliberately beats a
+reveal, so a revealed credential re-masks the instant a recording starts.
 
 When `SCStream`/`CGDisplayStream` is detected as active, the panel switches to
 masked mode automatically:

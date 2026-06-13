@@ -89,6 +89,16 @@ public final class PasteCoordinator {
         return AutoPaster.sendCommandV()
     }
 
+    /// Copy-without-pasting (ui-07): place the request on the pasteboard with the same
+    /// markers as a paste (ConcealedType for secrets, org.nspasteboard.source) and the
+    /// same poller skip, but with NO app re-activation and NO synthesized ⌘V. The
+    /// structural difference from paste(...) IS the feature; keep this method free of
+    /// AutoPaster forever.
+    public func copyToClipboard(_ request: PasteRequest) async {
+        let writtenChangeCount = writeToPasteboard(request, mode: .fullFormats)
+        await onPasteboardWrite(writtenChangeCount)
+    }
+
     /// Writes the request to the pasteboard and returns the resulting `changeCount` (the
     /// value the poller will observe), so a caller can mark it as a self-write to skip.
     @discardableResult

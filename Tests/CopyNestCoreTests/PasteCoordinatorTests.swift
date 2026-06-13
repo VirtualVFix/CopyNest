@@ -144,5 +144,73 @@ final class PasteCoordinatorTests: XCTestCase {
         coordinator.rememberActiveApp()
         XCTAssertEqual(coordinator.capturedActiveApp?.processIdentifier, other.processIdentifier)
     }
+
+    // MARK: - ui-07: copyToClipboard (place without pasting)
+
+    /// Thread-safe box for the `onPasteboardWrite(_:) async` callback. The closure type is
+    /// not isolated, so the recorded changeCount is read back after the `await` completes
+    /// (the SkipRecorder pattern, narrowed to an Int).
+    private final class ChangeCountRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [Int] = []
+        func record(_ value: Int) { lock.lock(); defer { lock.unlock() }; storage.append(value) }
+        var values: [Int] { lock.lock(); defer { lock.unlock() }; return storage }
+    }
+
+    // 1. copyToClipboard writes the full formats and stamps the source marker, exactly
+    // like a paste write (it shares writeToPasteboard), with no ⌘V.
+    func testCopyToClipboardWritesFormatsAndSourceMarker() async {
+        let pb = makePasteboard()
+        await PasteCoordinator(pasteboard: pb).copyToClipboard(
+            request(
+                formats: [
+                    .init(uti: PasteboardUTI.utf8PlainText, data: Data("hello".utf8)),
+                    .init(uti: PasteboardUTI.rtf, data: Data("rtf-bytes".utf8))
+                ],
+                plainText: "hello",
+                concealed: false,
+                sourceBundleID: "com.example.app"
+            )
+        )
+        XCTAssertEqual(pb.data(forType: .init(PasteboardUTI.utf8PlainText)), Data("hello".utf8))
+        XCTAssertEqual(pb.data(forType: .init(PasteboardUTI.rtf)), Data("rtf-bytes".utf8), "full formats land")
+        let source = NSPasteboard.PasteboardType(PasteboardMarker.source.rawValue)
+        XCTAssertEqual(pb.string(forType: source), "com.example.app", "org.nspasteboard.source is set")
+    }
+
+    // 2. A concealed copy stamps ConcealedType, so other managers AND our own poller skip
+    // the re-placed secret (the CLAUDE.md §6 marker; same assertion shape as the paste test).
+    func testCopyToClipboardStampsConcealedForSecret() async {
+        let pb = makePasteboard()
+        await PasteCoordinator(pasteboard: pb).copyToClipboard(
+            request(
+                formats: [.init(uti: PasteboardUTI.utf8PlainText, data: Data("secret".utf8))],
+                plainText: "secret",
+                concealed: true
+            )
+        )
+        let concealed = NSPasteboard.PasteboardType(PasteboardMarker.concealed.rawValue)
+        XCTAssertEqual(pb.types?.contains(concealed), true, "a copied secret must carry ConcealedType")
+    }
+
+    // 3. copyToClipboard reports the written changeCount to the poller so our own write is
+    // not re-captured as a fresh top row (the self-recapture skip). That it never activates
+    // an app or synthesizes ⌘V is structural (the method body contains neither) and is
+    // review-verified: there is no AutoPaster/capturedActiveApp touch here to assert against.
+    func testCopyToClipboardReportsChangeCountToPoller() async {
+        let pb = makePasteboard()
+        let recorder = ChangeCountRecorder()
+        let coordinator = PasteCoordinator(pasteboard: pb, onPasteboardWrite: { recorder.record($0) })
+        await coordinator.copyToClipboard(
+            request(
+                formats: [.init(uti: PasteboardUTI.utf8PlainText, data: Data("x".utf8))],
+                plainText: "x",
+                concealed: false
+            )
+        )
+        XCTAssertEqual(recorder.values.count, 1, "the poller is told exactly once")
+        XCTAssertEqual(recorder.values.first, pb.changeCount,
+                       "the reported changeCount matches the write, so the self-write is skipped")
+    }
 }
 #endif

@@ -5,6 +5,7 @@
 
 #if canImport(SwiftUI)
 import SwiftUI
+import AppKit
 import Combine
 import CopyNestCore
 
@@ -120,6 +121,18 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// Asks the app to delete a row. The app owns the store write + panel refresh.
     /// No-op default for tests.
     private let onDelete: (UUID) -> Void
+    /// Asks the app to copy a row to the pasteboard WITHOUT pasting (ui-07). The app
+    /// decrypts via pasteRequest and writes through the marker-stamping path. No-op
+    /// default for tests.
+    private let onCopy: (UUID) -> Void
+    /// Asks the app to set (interval from now) or clear (nil) one row's TTL. The app
+    /// owns the clock and the store write. No-op default for tests.
+    private let onSetTTL: (UUID, TimeInterval?) -> Void
+    /// Opens a validated URL. Production: NSWorkspace. Tests inject a spy so no test
+    /// ever launches a browser.
+    private let urlOpener: @MainActor (URL) -> Void
+    /// In-flight Open URL read. Internal for tests (fix-03 rule: await, never sleep).
+    var openURLTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private var allRows: [HistoryRow] = []
     /// In-flight detail load. Internal, not private, so tests `await detailTask?.value`
@@ -150,6 +163,9 @@ public final class HistoryPanelViewModel: ObservableObject {
         onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
         onPin: @escaping (UUID) -> Void = { _ in },
         onDelete: @escaping (UUID) -> Void = { _ in },
+        onCopy: @escaping (UUID) -> Void = { _ in },
+        onSetTTL: @escaping (UUID, TimeInterval?) -> Void = { _, _ in },
+        urlOpener: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) },
         onUnlock: @escaping () -> Void = {},
         onIdleLock: @escaping () -> Void = {}
     ) {
@@ -164,6 +180,9 @@ public final class HistoryPanelViewModel: ObservableObject {
         self.onPaste = onPaste
         self.onPin = onPin
         self.onDelete = onDelete
+        self.onCopy = onCopy
+        self.onSetTTL = onSetTTL
+        self.urlOpener = urlOpener
         self.onUnlock = onUnlock
         self.onIdleLock = onIdleLock
         // Use the values the publishers deliver, never self.searchText / self.activeFilter.
@@ -217,19 +236,40 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// pre-authed (revealedContent[id] is the proof of a seconds-old grant). Closes
     /// the infra-02 deferral of Touch-ID-gated credential paste.
     private func requestPaste(id: UUID, asPlainText: Bool) {
+        deliverGated(id: id, reason: "paste a stored credential") { [weak self] in
+            self?.onPaste(id, asPlainText)
+        }
+    }
+
+    /// "Copy without pasting" (ui-07): place the row's full content on the pasteboard
+    /// with NO synthesized ⌘V. A copy of a credential is exactly as sensitive as a paste
+    /// (same plaintext, same system pasteboard), so it shares the SAME gate funnel:
+    /// secret-shaped + gate on -> auth first; revealed row -> no second prompt; nil gate
+    /// fails closed. The app side stamps ConcealedType via the shared write path.
+    public func copyRow(id: UUID) {
+        deliverGated(id: id, reason: "copy a stored credential") { [weak self] in
+            self?.onCopy(id)
+        }
+    }
+
+    /// The one content-delivery gate (feature-05's requestPaste, generalized for ui-07's
+    /// copy). Non-secret rows, gate-off, and already-revealed rows deliver synchronously,
+    /// byte-identical to the pre-refactor paste behavior. pasteGateTask is shared by
+    /// paste and copy on purpose: one auth prompt in flight at a time.
+    private func deliverGated(id: UUID, reason: String, deliver: @escaping @MainActor () -> Void) {
         guard !isLocked else { return }
         let secretShaped = allRows.first { $0.id == id }.map(isSecretShaped) ?? false
         guard settings.requireTouchIDForCredentials, secretShaped, revealedContent[id] == nil else {
-            onPaste(id, asPlainText)  // non-secret, gate off, or already revealed: as today
+            deliver()  // non-secret, gate off, or already revealed: as today
             return
         }
         pasteGateTask?.cancel()
         pasteGateTask = Task { [weak self] in
             guard let self, let gate = self.authGate else { return }  // fail closed for secrets
-            guard await gate.authenticate(reason: "paste a stored credential"),
+            guard await gate.authenticate(reason: reason),
                   !Task.isCancelled, !self.isLocked
             else { return }
-            self.onPaste(id, asPlainText)
+            deliver()
         }
     }
 
@@ -265,6 +305,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         detailTask?.cancel()
         searchTask?.cancel()
         revealTask?.cancel()
+        openURLTask?.cancel()
         pasteGateTask?.cancel()
         unlockTask?.cancel(); unlockTask = nil   // a resolving gate must not unlock a wiped panel
         detail = nil
@@ -347,6 +388,88 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// then reloads, which repoints the selection. Does NOT close the panel.
     public func delete(rowID: UUID) {
         onDelete(rowID)
+    }
+
+    /// "Set TTL": forward the choice's interval (nil = keep forever) to the app, which
+    /// owns the clock and the store write (the ui-03 pin/delete pattern). Counted from
+    /// NOW by the app; see the plan's decision 5.
+    func setTTL(rowID: UUID, choice: RowMenuTTL) {
+        guard !isLocked else { return }
+        onSetTTL(rowID, choice.interval)
+    }
+
+    /// "Never capture from X": the menu click is the consent (user-initiated, reversible
+    /// in Settings -> Capture). Writes through setSettings so the change publishes,
+    /// persists, and reaches the live CaptureCoordinator via update(settings:), all
+    /// existing plumbing. Blocks FUTURE captures only; rows already stored stay.
+    public func neverCaptureFrom(rowID: UUID) {
+        guard !isLocked,
+              let bundleID = allRows.first(where: { $0.id == rowID })?.sourceBundleID
+        else { return }
+        var updated = settings
+        updated.deniedBundleIDs.insert(bundleID)
+        setSettings(updated)
+    }
+
+    /// "Show details": pane on -> selecting IS showing (the pane follows selectedID);
+    /// pane off -> select and open the peek. Idempotent, unlike Space's toggle: invoking
+    /// it on an already-peeked row keeps the peek open.
+    public func showDetails(rowID: UUID) {
+        guard !isLocked, allRows.contains(where: { $0.id == rowID }) else { return }
+        select(rowID)
+        if !settings.previewPaneEnabled, peekedID != rowID {
+            peekedID = rowID
+            loadDetail(for: rowID)
+        }
+    }
+
+    /// "Open URL" (link rows only). The read reuses fullPreview, which carries BOTH
+    /// gates (expiry, then mask before any decrypt), so an expired or secret-shaped row
+    /// yields nothing even if the menu raced a state change. http/https only: a
+    /// clipboard string must never fire arbitrary URL-scheme handlers. Opens, then
+    /// closes the panel (the browser takes focus anyway). The URL is never logged.
+    public func openLinkRow(id: UUID) {
+        guard !isLocked,
+              let row = allRows.first(where: { $0.id == id }),
+              row.primaryType == .link, !isSecretShaped(row)
+        else { return }
+        openURLTask?.cancel()
+        openURLTask = Task { [weak self] in
+            guard let self else { return }
+            guard let detail = try? await self.query.fullPreview(for: id, now: self.now()),
+                  case .text(let text) = detail.body,
+                  !Task.isCancelled, !self.isLocked,
+                  let url = Self.openableURL(from: text)
+            else { return }
+            self.urlOpener(url)
+            self.close()
+        }
+    }
+
+    /// Pure and unit-tested: trim, parse, allow only http/https.
+    static func openableURL(from text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else { return nil }
+        return url
+    }
+
+    /// The single dispatch for both menu surfaces (.contextMenu and the ⌘. NSMenu).
+    func performMenuAction(_ action: RowMenuAction, rowID: UUID) {
+        guard !isLocked else { return }
+        switch action {
+        case .paste: pasteRow(id: rowID, asPlainText: false)
+        case .pastePlainText: pasteRow(id: rowID, asPlainText: true)
+        case .copyWithoutPasting: copyRow(id: rowID)
+        case .togglePin: togglePin(rowID: rowID)
+        case .setTTL(let choice): setTTL(rowID: rowID, choice: choice)
+        case .openURL: openLinkRow(id: rowID)
+        case .neverCaptureFromApp: neverCaptureFrom(rowID: rowID)
+        case .showDetails: showDetails(rowID: rowID)
+        case .delete: delete(rowID: rowID)
+        }
     }
 
     /// What a click on the row BODY should do, given the view settings. Pastes only
@@ -505,6 +628,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         expiryReloadHandle = nil
         revealedContent = [:]         // revealed plaintext re-masks on close (ux #8)
         revealTask?.cancel()
+        openURLTask?.cancel()
         pasteGateTask?.cancel()
         unlockTask?.cancel()          // ⎋ during the auth sheet: drop the pending unlock
         let idle = TimeInterval(settings.idleLockSeconds)

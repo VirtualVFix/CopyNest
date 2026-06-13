@@ -259,6 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             onPaste: { [weak self] id, asPlainText in self?.paste(rowID: id, asPlainText: asPlainText) },
             onPin: { [weak self] id in self?.pin(rowID: id) },
             onDelete: { [weak self] id in self?.delete(rowID: id) },
+            onCopy: { [weak self] id in self?.copy(rowID: id) },
+            onSetTTL: { [weak self] id, interval in self?.setTTL(rowID: id, interval: interval) },
             onUnlock: { [weak self] in
                 self?.mustAuthenticateOnOpen = false
                 self?.rebuildSearchIndexIfNeeded()
@@ -371,6 +373,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         Task { [weak self] in
             try? await store.delete(id: rowID)
             await self?.searchIndex?.remove(ids: [rowID])
+            await self?.refreshPanelIfNeeded()
+        }
+    }
+
+    /// "Copy without pasting" (ui-07): decrypt and place on the pasteboard with the same
+    /// markers as a paste (ConcealedType for secrets, source attribution, poller skip),
+    /// but no app activation and no synthesized ⌘V. The nil-request branch is the same
+    /// TTL-boundary feedback as paste (fix-03): the stale row drops, no alert, no decrypt.
+    private func copy(rowID: UUID) {
+        guard let query = historyQuery, let pasteCoordinator else { return }
+        Task { [weak self] in
+            guard let request = try? await query.pasteRequest(for: rowID) else {
+                await self?.refreshPanelIfNeeded()
+                return
+            }
+            await pasteCoordinator.copyToClipboard(request)
+            self?.panel?.hide()
+        }
+    }
+
+    /// Set (interval from NOW) or clear (nil) one row's TTL, then refresh so the TTL
+    /// badge and the panel's expiry schedule re-derive from the new value. Metadata
+    /// only; no decrypt, no index work (purge forwards removals when the row later dies).
+    private func setTTL(rowID: UUID, interval: TimeInterval?) {
+        guard let store else { return }
+        Task { [weak self] in
+            try? await store.setExpiry(interval.map { Date().addingTimeInterval($0) }, id: rowID)
             await self?.refreshPanelIfNeeded()
         }
     }

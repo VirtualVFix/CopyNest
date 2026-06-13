@@ -111,7 +111,7 @@ What exists today, grouped by area, with the file that owns it.
 | Inline row actions (Paste · Pin · Delete) | Shipped | `HistoryRowView` cluster on the active row (ui-03) |
 | Quick-strip mode | Shipped | `Panel/QuickStripView.swift`, `PanelDisplayMode` (ui-06) |
 | Quick numbers 1–9 | Shipped | row badges + panel key monitor, ⌘1-9 / bare 1-9 (ui-02) |
-| Row action context menu (⌘.) | Planned | no `.contextMenu` |
+| Row action context menu (⌃click / ⌘.) | Shipped (partial, ui-07) | `RowMenuModel` + `.contextMenu` + `RowMenuPresenter` (⌘. NSMenu); 9 entries wired, 5 hidden |
 
 ### D. Paste pipeline
 
@@ -343,10 +343,13 @@ The panel features that hang off those fields:
 rows; a local key monitor (while the panel is key) binds ⌘1–9, and bare 1–9 when
 search is empty, to paste that row. Highest value-to-cost change in the panel.
 
-**Row action menu** (#6): Planned. A `.contextMenu` (right-click / ⌃click) and the
-`⌘.` binding, holding the long tail: paste variants, pin, add tag, set TTL, move to
-secure, edit before paste, save to file, open URL, never-capture-from-app, delete.
-Several entries depend on other planned work (tags, edit, secure store).
+**Row action menu** (#6): Shipped (partial, ui-07). A `.contextMenu`
+(right-click / ⌃click) and the `⌘.` binding render one shared `RowMenuModel`.
+Wired: paste, paste-as-plain, copy-without-pasting (all through the feature-05
+gated funnel, so a credential still needs Touch ID), pin/unpin, set TTL (from now),
+open URL (link rows, http/https only), never-capture-from-app, show details, delete.
+Hidden until their owning plans land (not disabled): add tag, move to secure, edit
+before paste, save to file, paste-with-transform (feature-06).
 
 **Search** (#4): Partial today (substring over app name). Target: substring +
 token + fuzzy over the §6 FTS5 index, subsecond on 5000 items, with match

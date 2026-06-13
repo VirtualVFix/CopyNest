@@ -1,6 +1,6 @@
 # UI 07 · Row action context menu
 
-**Track:** UI  **Order:** 7  **Status:** Planned  **Depends on:** none (some entries need later features)
+**Track:** UI  **Order:** 7  **Status:** Done* (2026-06-13, 9 wired / 5 hidden; user live pass pending, see PROGRESS.md)  **Depends on:** none (some entries need later features)
 
 ## Goal
 

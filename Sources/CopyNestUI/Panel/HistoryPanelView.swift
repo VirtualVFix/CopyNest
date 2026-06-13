@@ -12,6 +12,10 @@ public struct HistoryPanelView: View {
     @ObservedObject var viewModel: HistoryPanelViewModel
     @State private var showViewOptions = false
     @State private var keyMonitor: Any?
+    /// The selected row's on-screen frame, fed by SelectedRowFrameKey, used only to
+    /// place the ⌘. NSMenu. nil when no row is selected or the selected row is
+    /// scrolled out of the lazy list; the presenter falls back to a header-relative point.
+    @State private var selectedRowFrame: CGRect?
 
     public init(viewModel: HistoryPanelViewModel) {
         self.viewModel = viewModel
@@ -38,6 +42,7 @@ public struct HistoryPanelView: View {
         }
         .onAppear { viewModel.onAppear(); installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
+        .onPreferenceChange(SelectedRowFrameKey.self) { selectedRowFrame = $0 }
     }
 
     private var fullBody: some View {
@@ -124,6 +129,15 @@ public struct HistoryPanelView: View {
                 return nil
             }
 
+            // ⌘. opens the action menu for the selected row (the keyboard mirror of ⌃click).
+            // Sits in the unlocked section so the locked branch's pass-through keeps the
+            // menu unreachable while locked.
+            if flags.contains(.command), event.charactersIgnoringModifiers == "." {
+                let window = event.window
+                MainActor.assumeIsolated { presentActionMenu(in: window) }
+                return nil
+            }
+
             // Arrow navigation, axis matched to the layout: ↑/↓ in the full list, ←/→ in the
             // quick strip (ArrowNavigation maps the keycode per mode; nil = not our axis).
             let navigated = MainActor.assumeIsolated { () -> Bool in
@@ -172,6 +186,25 @@ public struct HistoryPanelView: View {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
+        }
+    }
+
+    /// Pop the ⌘. menu for the selected row. Async dispatch lets the key-monitor
+    /// closure return before NSMenu's tracking loop starts. Full mode only (the strip
+    /// is the glance surface; see the plan's Non-goals).
+    @MainActor private func presentActionMenu(in window: NSWindow?) {
+        guard let window,
+              !viewModel.isLocked,
+              viewModel.displayMode == .full,
+              let id = viewModel.selectedID,
+              let row = viewModel.rows.first(where: { $0.id == id })
+        else { return }
+        let sections = RowMenuModel.sections(for: row, isLocked: viewModel.isLocked)
+        let frame = selectedRowFrame
+        DispatchQueue.main.async { [viewModel] in
+            RowMenuPresenter.popUp(sections: sections, at: frame, in: window) { action in
+                viewModel.performMenuAction(action, rowID: id)
+            }
         }
     }
 
@@ -269,7 +302,19 @@ public struct HistoryPanelView: View {
                                 ? viewModel.pasteRow(id: row.id, asPlainText: false)
                                 : viewModel.select(row.id)
                         }
+                        .contextMenu { RowContextMenuContent(row: row, viewModel: viewModel) }
                         .background(viewModel.selectedID == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
+                        // Track the selected row's frame so the ⌘. menu can pop at it. The
+                        // GeometryReader renders only behind the selected row (one writer of
+                        // the preference); the model and routing never depend on this frame.
+                        .background(
+                            viewModel.selectedID == row.id
+                                ? GeometryReader { proxy in
+                                    Color.clear.preference(key: SelectedRowFrameKey.self,
+                                                           value: proxy.frame(in: .global))
+                                  }
+                                : nil
+                        )
                         .id(row.id)
                         Divider()
                         // Pane-off Space peek: the same DetailPaneView, inline under its
@@ -314,6 +359,17 @@ public struct HistoryPanelView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+    }
+}
+
+/// Carries the selected row's frame up to the view so the ⌘. menu can pop at it. Only
+/// the selected row writes it (one source per change), so reduce keeps the first
+/// non-nil; the menu's correctness never depends on the value (it falls back to a
+/// header point), only its placement.
+private struct SelectedRowFrameKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        value = value ?? nextValue()
     }
 }
 

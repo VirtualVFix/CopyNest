@@ -31,7 +31,7 @@ honoring every cross-track dependency.
 | 10 | feature-09 OCR image text | F | F3 | done |
 | 11 | feature-04 Masked-while-recording | F | none | done* |
 | 12 | feature-05 Lock, Touch ID & panic | F | none | done* |
-| 13 | ui-07 Row action context menu | U | none | todo |
+| 13 | ui-07 Row action context menu | U | none | done* |
 | 14 | feature-06 Paste transform engine | F | none | todo |
 | 15 | ui-08 Menu-bar icon + rich popover | U | none | todo |
 | 16 | ui-09 Settings sidebar nav | U | U1 | todo |
@@ -969,6 +969,71 @@ prompt → plaintext until panel close; credential ↩ with
 ⌃⌥⌘L anywhere → panel gone, reopen requires auth regardless of the open flag;
 idle: open+close, wait `idleLockSeconds`, reopen requires auth iff the open
 flag is on; Settings open/close twice → menu-bar-only mode still restores.
+
+### ui-07 Row action context menu — done* (2026-06-13)
+
+`done*` = code done, built (0 warnings), unit-tested (329), simplified, reviewed
+(SHIP); **user live pass pending** (menu placement / ⌃click-vs-paste-on-select are
+visual). Detail in `ui-07-row-action-menu-detailed.md`.
+
+**What changed.**
+- **One menu, two surfaces.** `RowMenuModel.sections(for:isLocked:)` (pure, UI
+  layer) is the single source of truth, rendered by both the SwiftUI `.contextMenu`
+  (⌃click / right-click) and an AppKit `RowMenuPresenter` NSMenu popped from the
+  key monitor on ⌘. at the selected row's frame. `performMenuAction` is the one
+  dispatch, so the surfaces can't drift.
+- **9 entries wired:** Paste, Paste as plain text, Copy without pasting, Pin/Unpin,
+  Set TTL (1h/1d/7d/30d/Keep forever), Open URL (link rows only), Never capture
+  from this app, Show details, Delete. **5 hidden, not disabled** (Add tag, Move to
+  Secure, Edit before paste, Save to file, Paste with transform) — macOS reserves
+  disabled for "not applicable now"; the owning plans add them. Locked by
+  `testUnbuiltEntriesAreAbsent`.
+- **Copy without pasting** is a new full-content-to-pasteboard path, routed through
+  the SAME feature-05 `deliverGated` funnel as paste (generalized from `requestPaste`):
+  a secret-shaped row demands Touch ID when `requireTouchIDForCredentials`, a
+  revealed row skips the second prompt, nil gate fails closed. `PasteCoordinator.copyToClipboard`
+  stamps `ConcealedType` + `source` via the shared write path and reports its
+  changeCount to the poller (no self-recapture), with NO ⌘V synthesis (the
+  structural difference from paste IS the feature).
+- **Open URL** reads via the double-gated `fullPreview` (expiry, then mask before
+  decrypt), only for `.link` rows that aren't secret-shaped, and only opens
+  http/https (`openableURL` rejects every other scheme — a clipboard string can't
+  fire `file://`/`javascript:`/etc).
+- **Set TTL** is `ClipStore.setExpiry` (one UPDATE, concrete class only, no
+  `ClipStoring` ripple), intervals counted FROM NOW so a choice can't instantly
+  expire a row; pinned rows still survive past expiry; the new value flows through
+  the existing query gate + purge.
+- **Never capture from this app** inserts the row's `sourceBundleID` into
+  `deniedBundleIDs` via `setSettings` (publishes + persists + reaches the live
+  coordinator); a no-bundle row hides the entry. **Show details** selects (pane on)
+  or selects + opens the peek (pane off), idempotent.
+- **Lock gating at three layers:** the model returns `[]` when locked, the ⌘.
+  handler sits behind the lock branch, and every VM action method guards `!isLocked`.
+
+**Key invariants later plans must respect.**
+- `RowMenuModel` is the ONE place that decides which entries a row shows; add new
+  entries there (and route through an existing or clearly-gated VM method), never a
+  second menu builder.
+- A copy of a credential is as sensitive as a paste: any new pasteboard-write path
+  goes through `deliverGated` + the ConcealedType-stamping write, never a bare
+  `NSPasteboard` write.
+- `performMenuAction` decrypts/mutates nothing inline; it dispatches to gated
+  methods. Keep it that way.
+- `setExpiry` lives on the concrete `ClipStore` (it's an app-driven edit, not a
+  capture-seam concern); don't push it onto `ClipStoring`.
+
+**Review (SHIP).** Reviewer traced the copy chain (decrypt strictly after the
+gate), the ConcealedType stamp, the URL scheme allowlist, and the three lock
+layers; all hold. Non-blocking nit (now closed): the plan's doc-sync step was
+done after review — `ui-design.md` §6.4 / §6.5 and `feature-implementation.md`
+updated to SHIPPED. The hidden set was already locked in code, so the product
+never misadvertised.
+
+**User live checklist:** ⌃click a row → menu; ⌘. on the selected row → same menu
+at the row; Copy without pasting a credential → Touch ID prompt, clipboard holds
+it ConcealedType-marked (CopyNest doesn't re-capture); Open URL on a link →
+browser opens, panel closes; Set TTL → the row's countdown updates; Never capture
+from X → copying from X stops appearing; a ⌃click doesn't trigger paste-on-select.
 
 ## Live UI verification (2026-06-09)
 

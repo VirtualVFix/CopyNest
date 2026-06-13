@@ -243,4 +243,18 @@ public final class ClipStore: ClipStoring {
             try db.execute(sql: "UPDATE items SET pinned = ? WHERE id = ?", arguments: [pinned, id.uuidString])
         }
     }
+
+    /// Set or clear one row's TTL (ui-07 Set TTL). nil = keep forever, the same
+    /// explicit-user-keep power as pinning. Metadata-only UPDATE; the fix-02 query gate,
+    /// the purge cadences, and the panel's expiry reschedule all read the new value with
+    /// no further work. Deliberately NOT on ClipStoring: that protocol is the capture
+    /// seam, and capture never sets per-row TTLs.
+    public func setExpiry(_ expiresAt: Date?, id: UUID) async throws {
+        try await dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE items SET expires_at = ? WHERE id = ?",
+                arguments: [expiresAt?.timeIntervalSince1970, id.uuidString]
+            )
+        }
+    }
 }
