@@ -33,7 +33,7 @@ honoring every cross-track dependency.
 | 12 | feature-05 Lock, Touch ID & panic | F | none | done* |
 | 13 | ui-07 Row action context menu | U | none | done* |
 | 14 | feature-06 Paste transform engine | F | none | done |
-| 15 | ui-08 Menu-bar icon + rich popover | U | none | todo |
+| 15 | ui-08 Menu-bar icon + rich popover | U | none | done* |
 | 16 | ui-09 Settings sidebar nav | U | U1 | todo |
 | 17 | ui-10 Update notes | U | U8 | todo |
 | 18 | ui-11 Custom About + Acknowledgements | U | U8, U10 | todo |
@@ -1093,6 +1093,67 @@ concealed/resolve invariant, 6 store, 9 menu model+action). Review
 no JS injection, real watchdog, C-shim ABI) verified clean; the only finding was the
 2.5.1 distribution call-out above (not a code defect). simplify consolidated resolution
 into Core + dropped a dead `@Published`.
+
+### ui-08 Menu-bar icon states + rich popover — done* (2026-06-13)
+
+`done*` = code done, built (0 warnings), unit-tested (400), reviewed (SHIP after the
+nit-1 fix); **user live pass pending** (the NSStatusItem/NSPopover/badge rendering and
+the one-frame capture behavior aren't unit-reachable headless). Also closes the
+"menu-bar header count is stale" cross-cutting gap. Detail in
+`ui-08-menubar-icon-popover-detailed.md`.
+
+**What changed.**
+- **Rich popover replaces the `NSMenu`.** Left-click the menu-bar icon opens an
+  `NSPopover` (last clip + one-tap Paste, quick row Pause · Lock · Settings, count
+  header, Open history, iCloud status line, About, Quit); right-click keeps a minimal
+  fallback `NSMenu` (Open history · Settings · Quit) built with the shared
+  `ClosureMenuItem` (ui-07's `RowMenuPresenter` keeps compiling). Click model moved off
+  `statusItem.menu` to `statusItem.button.action` (the fix-01 menu-tracking-runloop
+  trap is gone). The popover rebuilds from live `paused`/`isLocked` on every open.
+- **The popover is a new clipboard-content surface, gated like the panel:**
+  (1) the last-clip preview routes through the shared `maskedDisplay` gate — a
+  credential/recording last clip renders masked, never plaintext (no new decrypt);
+  (2) its backing window gets `sharingType` from `ScreenCapturePolicy` in
+  `popoverDidShow` (release `.none`, never hard-coded, so the DEBUG opt-in still works);
+  (3) one-tap Paste routes through the SHIPPED gated funnel (`pasteRow` → `deliverGated`
+  → Touch ID for secrets → ConcealedType), a locked VM no-ops it.
+- **Icon states:** pure `MenuBarIconState` enum + a pure state→SF-Symbol map with
+  precedence locked > capturing > syncBusy > updateAvailable > idle; the ~150 ms
+  capture pulse uses an injected scheduler seam (pure state, impure timer). sync-busy
+  and update-sparkle are modeled but never set true (feature-12 / ui-10 stubs);
+  "What's New" hidden until ui-10.
+- **Stale-count fix (the cross-cutting gap):** new metadata-only `HistoryQuery.count(now:)`
+  (the 7TH `notExpiredCondition` carrier, no decrypt), fed on launch, after every
+  capture, and on popover-open; `togglePause` now passes the real count instead of 0.
+
+**Review (SHIP-WITH-NITS → nit-1 fixed).** The reviewer verified all seven security
+areas clean. Nit 1 (closed here): `pasteLastClip` resolved the last-clip id via a SECOND
+`recent(limit:1)` query after `reload()`, so a credential captured in the microsecond
+gap could skip Touch ID. Fixed with `HistoryPanelViewModel.newestRowID` (reads the head
+of the SAME `allRows` snapshot `reload()` built), + a regression test. The orchestrator
+also added (pre-review) the `onPopoverWillShow → rememberActiveApp` paste-target capture,
+so a one-tap Paste auto-pastes into the previously-focused app, not a stale target
+(mirrors the panel; the own-pid guard from fix-01 applies). Nit 2 (the one-frame capture
+window on popover show, before `sharingType` lands) is the plan's accepted Risk 1: the
+masked credential case is immune (no plaintext ever); deferred for v1 with a
+pre-built-`.none`-window mitigation noted.
+
+**Key invariants later plans must respect.**
+- The popover masks the last clip through `maskedDisplay` and pastes through
+  `deliverGated`. Any new menu-bar content surface reuses both, never a raw read/write.
+- Seven `notExpiredCondition` carriers now: recent, pasteRequest, fullPreview,
+  indexableEntries, attachOCRText, revealContentBypassingMask, count.
+- `MenuBarController` can't be constructed under `swift test` (real `NSStatusItem`),
+  so menu-bar logic lives in pure seams (`MenuBarIconState`, the pulse scheduler, the
+  popover model, `count`) that ARE testable. Keep new logic in those seams.
+- `newestRowID` is the single-snapshot last-clip resolver; don't reintroduce a second
+  `recent` read for the one-tap Paste.
+
+**Verification.** `swift build` (0 warnings) + `swift test` green: 400 tests (372 → 400:
+10 icon-state, 13 popover model incl. masked-last-clip + gated-paste, 4 `count` gate, 1
+`newestRowID`). Docs synced (`ui-design.md` §2/§5, `feature-implementation.md` §9), and
+the §2 surface inventory's other stale rows (preview pane, recording mask, lock,
+transform) brought to shipped reality while there.
 
 ## Live UI verification (2026-06-09)
 

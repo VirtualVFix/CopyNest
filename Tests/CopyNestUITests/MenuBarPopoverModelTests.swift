@@ -1,0 +1,282 @@
+// CopyNest: secure clipboard manager for macOS.
+// Copyright (C) 2026 CopyNest.
+// Licensed under the GNU GPL v3 or later; see the LICENSE file.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#if canImport(SwiftUI)
+import XCTest
+import Combine
+import GRDB
+import CryptoKit
+@testable import CopyNestCore
+@testable import CopyNestUI
+
+/// ui-08: the rich popover's content model and its one-tap Paste routing. Two security
+/// arguments these cases lock in:
+///   - the last clip renders through the EXISTING `maskedDisplay` gate (never a local
+///     `if`), so a credential or a live recording masks on this new surface exactly as it
+///     does in a panel row -- no plaintext leak. The empty-history case hides the block.
+///   - one-tap Paste reuses the SHIPPED gated funnel: a credential last clip routes
+///     through the same `pasteRow(id:)` -> `requestPaste` -> `deliverGated` the panel
+///     uses, so it demands Touch ID and cannot leak without a passing gate. The app's
+///     `pasteLastClip()` resolves the newest visible row and calls exactly this path, so
+///     the VM-level proof is the popover's paste guarantee.
+///
+/// The popover renders `maskedDisplay(for: model.lastClip, isMasked:
+/// model.isMaskedForRecording)` in `lastClipPreview`, so these assert that same call --
+/// the model + the shared shim ARE the masking decision; the SwiftUI body is a thin
+/// consumer (review/live-verified). NOT unit-reachable here, so review/live-verified:
+///   - the paste-target remember at popover-open (AppDelegate wires
+///     `MenuBarController.onPopoverWillShow` to `refreshMenuBarCount` + `rememberActiveApp`,
+///     which fires before the popover's Paste). AppDelegate is an NSApplicationDelegate
+///     that owns a real NSStatusItem/NSPopover and is not constructible under `swift test`
+///     (the window server abort), so the remember-before-paste ordering is review-verified;
+///     the credential-gates guarantee below is the popover's substantive paste contract.
+///   - the NSPopover show + the `popoverDidShow` sharingType set from `ScreenCapturePolicy`.
+@MainActor
+final class MenuBarPopoverModelTests: XCTestCase {
+    private let base = Date(timeIntervalSince1970: 1_750_000_000)
+
+    // MARK: - Row factory (mirrors HistoryPanelLockTests.makeRow)
+
+    private func makeRow(
+        id: UUID = UUID(),
+        primaryType: PrimaryType = .text,
+        redacted: Bool = false,
+        preview: String = "hello world"
+    ) -> HistoryRow {
+        HistoryRow(
+            id: id, primaryType: primaryType, sourceBundleID: nil, sourceAppName: nil,
+            capturedAt: base, expiresAt: nil, pinned: false, redacted: redacted,
+            byteSize: 0, preview: preview, labels: []
+        )
+    }
+
+    /// The masking decision the popover makes for its current model, byte-identical to
+    /// `MenuBarPopoverContent.lastClipPreview`.
+    private func display(for model: MenuBarPopoverModel) -> RowDisplayText? {
+        guard let row = model.lastClip else { return nil }
+        return maskedDisplay(for: row, isMasked: model.isMaskedForRecording)
+    }
+
+    // MARK: - Last-clip masking (the shared gate, no fork)
+
+    // 1. A plain text last clip shows its preview (the popover renders content for a
+    // non-secret, exactly like a row).
+    func testTextLastClipShowsPreview() {
+        let model = MenuBarPopoverModel(lastClip: makeRow(preview: "a copied note"))
+        XCTAssertEqual(display(for: model), .text("a copied note"),
+                       "a plain last clip renders its preview text")
+    }
+
+    // 2. A credential last clip is masked: the popover never shows a secret's plaintext,
+    // the same gate as a panel row (a credential's preview is already empty, so the gate
+    // masks it regardless).
+    func testCredentialLastClipIsMasked() {
+        let model = MenuBarPopoverModel(lastClip: makeRow(primaryType: .credential, preview: ""))
+        guard case .masked = display(for: model) else {
+            return XCTFail("a credential last clip must mask, never show plaintext")
+        }
+    }
+
+    // 2b. A redacted last clip masks too (the storeMasked / synced-row shape), through the
+    // same gate.
+    func testRedactedLastClipIsMasked() {
+        let model = MenuBarPopoverModel(lastClip: makeRow(redacted: true, preview: ""))
+        guard case .masked = display(for: model) else {
+            return XCTFail("a redacted last clip must mask")
+        }
+    }
+
+    // 3. A live recording masks EVERY last clip, even a plain one: the menu-bar surface
+    // hides on-air exactly like the panel (`isMaskedForRecording` flows into the gate).
+    func testRecordingMasksEveryLastClip() {
+        let model = MenuBarPopoverModel(
+            lastClip: makeRow(preview: "ordinary text"),
+            isMaskedForRecording: true
+        )
+        guard case .masked = display(for: model) else {
+            return XCTFail("a live recording must mask the menu-bar last clip too")
+        }
+    }
+
+    // 4. Empty history / fresh launch: lastClip == nil hides the last-clip block (the
+    // popover shows only the quick row + commands; `if let row = model.lastClip` gates it).
+    func testEmptyHistoryHidesLastClipBlock() {
+        let model = MenuBarPopoverModel(lastClip: nil)
+        XCTAssertNil(model.lastClip, "no last clip -> the model carries none to render")
+        XCTAssertNil(display(for: model), "the last-clip block is absent when there is no clip")
+    }
+
+    // MARK: - Quick-row + header state reflection (live, not stale)
+
+    // 5. The quick row reflects the live paused label: paused -> the Pause control reads
+    // "Resume" (the popover is rebuilt from the current `paused` on every open).
+    func testQuickRowReflectsPausedLabel() {
+        let paused = MenuBarPopoverModel(lastClip: nil, paused: true)
+        let running = MenuBarPopoverModel(lastClip: nil, paused: false)
+        XCTAssertTrue(paused.paused, "paused state flows into the model that titles the quick-row button")
+        XCTAssertFalse(running.paused)
+    }
+
+    // 6. The locked state flows into the model (it drives the icon's lock badge via
+    // updateState and any lock affordance in the popover).
+    func testLockedStateInModel() {
+        let locked = MenuBarPopoverModel(lastClip: nil, isLocked: true)
+        XCTAssertTrue(locked.isLocked, "isLocked flows into the model the icon reads for its lock badge")
+    }
+
+    // 7. The header count and the iCloud line render from the model: itemCount is carried
+    // verbatim; cloudStatusText is the "Synced" stub (feature-12 not built).
+    func testCountAndCloudStatusRender() {
+        let model = MenuBarPopoverModel(lastClip: nil, itemCount: 42, cloudStatusText: "Synced")
+        XCTAssertEqual(model.itemCount, 42, "the header shows the fed count")
+        XCTAssertEqual(model.cloudStatusText, "Synced", "the iCloud line renders the stub status")
+    }
+
+    // MARK: - One-tap Paste routing (the shipped gated funnel)
+
+    /// The gate spy from HistoryPanelLockTests: a scripted result + the recorded reasons,
+    /// so a test asserts both the count and that the credential reason fired.
+    final class FakeAuthGate: AuthGating, @unchecked Sendable {
+        var result: Bool
+        private(set) var reasons: [String] = []
+        init(result: Bool) { self.result = result }
+        func authenticate(reason: String) async -> Bool {
+            reasons.append(reason)
+            return result
+        }
+    }
+
+    /// A store-backed VM wired to the given gate, the panel's paste funnel. `pasteLastClip`
+    /// in the app resolves the newest visible row and calls `paste(rowID:)`, which is this
+    /// VM's `pasteRow(id:)` -> `requestPaste` -> `deliverGated`; driving that here proves
+    /// the popover's one-tap Paste gates a credential.
+    private func makeVM(
+        gate: AuthGating?,
+        requireForCredentials: Bool = true,
+        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in }
+    ) throws -> (vm: HistoryPanelViewModel, store: ClipStore, crypto: CryptoBox) {
+        var settings = AppSettings.default
+        settings.requireTouchIDForCredentials = requireForCredentials
+        let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        let store = try ClipStore(databasePath: ":memory:", crypto: crypto)
+        let query = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
+        let vm = HistoryPanelViewModel(
+            query: query,
+            settings: settings,
+            now: { self.base },
+            authGate: gate,
+            onPaste: { id, asPlain, _ in onPaste(id, asPlain) }
+        )
+        return (vm, store, crypto)
+    }
+
+    @discardableResult
+    private func insertCredential(_ text: String, into store: ClipStore, crypto: CryptoBox) async throws -> UUID {
+        let bytes = Data(text.utf8)
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: .credential,
+            byteSize: bytes.count,
+            contentHash: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }),
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        return item.id
+    }
+
+    // 8. A credential last clip's one-tap Paste consults the gate and fires onPaste only
+    // after a PASSING auth (the popover cannot leak a credential without Touch ID). This is
+    // the same funnel `pasteLastClip()` drives.
+    func testOneTapPasteCredentialGatePassFires() async throws {
+        let gate = FakeAuthGate(result: true)
+        var pasted: [(UUID, Bool)] = []
+        let (vm, store, crypto) = try makeVM(gate: gate, onPaste: { pasted.append(($0, $1)) })
+        let id = try await insertCredential("ghp_pastelastclip00000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: false)   // the path pasteLastClip routes through
+        await vm.pasteGateTask?.value
+
+        XCTAssertEqual(pasted.map(\.0), [id], "the last clip pastes once, only after the gate passes")
+        XCTAssertEqual(gate.reasons, ["paste a stored credential"], "the credential paste consulted the gate")
+    }
+
+    // 9. A credential last clip's one-tap Paste with a FAILING gate never reaches onPaste:
+    // a denied Touch ID means the popover delivers nothing.
+    func testOneTapPasteCredentialGateFailDoesNotFire() async throws {
+        let gate = FakeAuthGate(result: false)
+        var pasted = false
+        let (vm, store, crypto) = try makeVM(gate: gate, onPaste: { _, _ in pasted = true })
+        let id = try await insertCredential("ghp_neverpastes000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: false)
+        await vm.pasteGateTask?.value
+
+        XCTAssertFalse(pasted, "a failed gate blocks the one-tap Paste: no leak")
+        XCTAssertEqual(gate.reasons.count, 1, "the gate was consulted once before any paste")
+    }
+
+    // 10. A credential last clip's one-tap Paste with a NIL gate fails closed: nothing
+    // pastes (the popover can never deliver a secret without a working gate).
+    func testOneTapPasteCredentialNilGateFailsClosed() async throws {
+        var pasted = false
+        let (vm, store, crypto) = try makeVM(gate: nil, onPaste: { _, _ in pasted = true })
+        let id = try await insertCredential("ghp_nilgatefailsclosed00000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: false)
+        await vm.pasteGateTask?.value
+
+        XCTAssertFalse(pasted, "a nil gate fails closed for a credential one-tap Paste")
+    }
+
+    // 11. A plain (non-secret) last clip pastes unprompted: the gate is only for secrets,
+    // so the common case keeps today's instant behavior.
+    func testOneTapPastePlainClipUnprompted() async throws {
+        let gate = FakeAuthGate(result: true)
+        var pasted: [(UUID, Bool)] = []
+        let (vm, store, crypto) = try makeVM(gate: gate, onPaste: { pasted.append(($0, $1)) })
+        let bytes = Data("ordinary".utf8)
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: .text,
+            byteSize: bytes.count,
+            contentHash: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }),
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        await vm.reload()
+
+        vm.pasteRow(id: item.id, asPlainText: false)
+
+        XCTAssertNil(vm.pasteGateTask, "a non-secret last clip spawns no gate task")
+        XCTAssertEqual(pasted.map(\.0), [item.id], "a plain last clip pastes synchronously, no prompt")
+        XCTAssertTrue(gate.reasons.isEmpty, "no prompt for a non-secret last clip")
+    }
+
+    // 12. A row revealed this session pastes without a second prompt: the seconds-old grant
+    // covers the one-tap Paste, so a credential the user already unlocked in the panel pastes
+    // from the popover without re-prompting (the panel VM is the single source of truth the
+    // popover's paste drives through the app).
+    func testOneTapPasteRevealedCredentialNoSecondPrompt() async throws {
+        let gate = FakeAuthGate(result: true)
+        var pasted = false
+        let (vm, store, crypto) = try makeVM(gate: gate, onPaste: { _, _ in pasted = true })
+        let id = try await insertCredential("ghp_revealthenpastelastclip0000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+        XCTAssertEqual(gate.reasons.count, 1, "precondition: revealing prompted once")
+
+        vm.pasteRow(id: id, asPlainText: false)
+
+        XCTAssertNil(vm.pasteGateTask, "a revealed row needs no second gate for the one-tap Paste")
+        XCTAssertTrue(pasted, "the revealed grant lets the one-tap Paste fire")
+        XCTAssertEqual(gate.reasons.count, 1, "still one prompt total: the reveal covered the paste")
+    }
+}
+#endif

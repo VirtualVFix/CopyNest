@@ -167,6 +167,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // panel itself is ungated; with Touch-ID-on-open set, the first build waits for
         // the first successful unlock (nothing decrypts before auth, ux #9).
         if !settings.requireTouchIDOnOpen { rebuildSearchIndexIfNeeded() }
+
+        // Seed the menu-bar header with the real count at launch (metadata-only, no decrypt),
+        // fixing the "0 items" header against a populated DB. The first feed leaves
+        // lastKnownCount set, so no spurious capturing pulse fires for the launch seed.
+        refreshMenuBarCount()
     }
 
     /// Build (or rebuild after lock/degrade) the in-memory search index in the
@@ -189,7 +194,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             case .openSettings: self.openSettings()
             case .about: self.showAbout()
             case .quit: NSApp.terminate(nil)
+            case .pasteLastClip: self.pasteLastClip()
             }
+        }
+        // Refresh the count + last-clip model just before the popover opens, so a capture that
+        // landed while the menu sat idle is reflected (the count feed also runs on every capture).
+        // Also remember the paste target NOW (the click moment): the previously-focused app is
+        // still frontmost, so a one-tap Paste auto-pastes into it, not a stale target. Mirrors
+        // the panel's PanelShowPolicy.rememberPasteTarget; rememberActiveApp ignores our own pid.
+        self.menuBar?.onPopoverWillShow = { [weak self] in
+            self?.refreshMenuBarCount()
+            self?.pasteCoordinator?.rememberActiveApp()
         }
 
         // Global ⌥⌘V and the menu both run the same toggle (previously the hotkey was
@@ -198,6 +213,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // Global ⌃⌥⌘L panic: fires with the panel closed and CopyNest not frontmost.
         // The menu's Lock Now shares the same forceReauthOnNextOpen: true path.
         GlobalHotkey.registerPanicLock { [weak self] in self?.lockNow() }
+    }
+
+    /// Refresh the menu-bar header count + popover model from the current store/VM state. The
+    /// count is the metadata-only HistoryQuery.count (no decrypt); the last clip is the newest
+    /// VISIBLE row from the SAME gated recent() read the panel uses (its preview is already
+    /// empty for a secret). Fed on launch, after every capture, and on popover-open. The
+    /// controller flashes the capturing pulse when the count grew between feeds (a real commit).
+    private func refreshMenuBarCount() {
+        guard let query = historyQuery else { return }
+        Task { [weak self] in
+            let now = Date()
+            let count = (try? await query.count(now: now)) ?? 0
+            let last = (try? await query.recent(limit: 1, now: now))?.first
+            guard let self else { return }
+            self.menuBar?.updateState(
+                itemCount: count,
+                paused: self.paused,
+                syncStatus: self.paused ? "Paused" : "Up to date",
+                isLocked: self.panelVM?.isLocked ?? self.mustAuthenticateOnOpen,
+                lastClip: last,
+                isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
+                cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced"
+            )
+        }
+    }
+
+    /// One-tap Paste of the last clip from the popover. It must drive the SHARED panel VM's
+    /// gated `pasteRow` (not AppDelegate.paste directly): `deliverGated` lives on the VM and
+    /// AppDelegate.paste is its DOWNSTREAM onPaste target, so a direct call would skip the
+    /// Touch ID gate. So a credential demands Touch ID and re-places ConcealedType, a row
+    /// revealed this session pastes without a second prompt, a nil gate fails closed. The VM is
+    /// built + reloaded first (without showing the panel) so `deliverGated`'s secret-shape
+    /// check sees the row even on a fresh launch, reusing the one VM (decision 3).
+    private func pasteLastClip() {
+        buildPanelIfNeeded()                     // sets self.panelVM if it wasn't built yet (only when the query is ready)
+        guard let vm = panelVM else { return }
+        // A locked VM no-ops every action (including paste); don't quietly bypass it.
+        guard !vm.isLocked else { return }
+        Task {
+            await vm.reload()   // refresh allRows so deliverGated classifies the row correctly
+            // Resolve the last clip from the SAME snapshot reload() just built (not a second
+            // recent() read): a credential captured in the gap can't slip its paste past the gate.
+            guard let id = vm.newestRowID else { return }
+            vm.pasteRow(id: id, asPlainText: false)
+        }
     }
 
     /// The ⌥⌘V / menu matrix. Closed → open at the settings-default mode. Visible strip
@@ -243,23 +303,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // building the index decrypts every non-secret row, which must not happen
         // before the user authenticates.
         if !opensLocked { rebuildSearchIndexIfNeeded() }
-        if let panel {
-            // Re-derive the mode from settings on every open-from-hidden, then size the
-            // window to it BEFORE show so a quick-strip user sees the strip each fresh open
-            // (the panel is built once and retained, so this re-show branch must re-pick).
-            // Re-check Accessibility each open: a dev rebuild can revoke it (TCC identity
-            // churn), so the one-key-paste hint must reflect the current grant, not the
-            // value captured when the panel was first built.
-            panelVM?.showsAccessibilityHint = !AccessibilityPermission.isGranted
-            panelVM?.setLocked(opensLocked)       // locked-implies-wiped: drops last session's plaintext
-            panelVM?.requestOpen()
-            sizeWindowToMode()
-            panel.show()
-            panelVM?.onAppear()
-            if opensLocked { panelVM?.requestUnlock() }   // auto-prompt; Unlock button = retry
-            return
-        }
-        guard let query = historyQuery else { return }
+        guard let panel = buildPanelIfNeeded(), let vm = panelVM else { return }
+        // Re-derive the mode from settings on every open-from-hidden, then size the
+        // window to it BEFORE show so a quick-strip user sees the strip each fresh open
+        // (the panel is built once and retained, so this re-show branch must re-pick).
+        // Re-check Accessibility each open: a dev rebuild can revoke it (TCC identity
+        // churn), so the one-key-paste hint must reflect the current grant, not the
+        // value captured when the panel was first built.
+        vm.showsAccessibilityHint = !AccessibilityPermission.isGranted
+        vm.setLocked(opensLocked)             // locked-implies-wiped: drops last session's plaintext
+        vm.requestOpen()
+        sizeWindowToMode()
+        panel.show()
+        vm.onAppear()
+        if opensLocked { vm.requestUnlock() }     // auto-prompt; Unlock button = retry
+    }
+
+    /// Build the panel window + VM once and retain them, returning the window. Idempotent:
+    /// a second call returns the existing window without rebuilding (so `openPanel` and the
+    /// popover's gated paste share the ONE VM, the single source of truth for paste/reveal
+    /// state). Construction only; showing and the per-open mode/lock re-derivation stay in
+    /// `openPanel`. nil only if the query isn't ready yet (pre-bootstrap).
+    @discardableResult
+    private func buildPanelIfNeeded() -> PanelWindow? {
+        if let panel { return panel }
+        guard let query = historyQuery else { return nil }
         let vm = HistoryPanelViewModel(
             query: query,
             settings: settings,
@@ -278,14 +346,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             onUnlock: { [weak self] in
                 self?.mustAuthenticateOnOpen = false
                 self?.rebuildSearchIndexIfNeeded()
+                self?.refreshMenuBarCount()   // clear the lock badge once unlocked
             },
             onIdleLock: { [weak self] in self?.lockNow(forceReauthOnNextOpen: false) }
         )
-        vm.showsAccessibilityHint = !AccessibilityPermission.isGranted
-        vm.setLocked(opensLocked)
-        // Pick the mode from settings (or full while locked) before the first show so the
-        // panel appears at the right size with no resize flash.
-        vm.requestOpen()
+        // showsAccessibilityHint / requestOpen() are per-open state; openPanel sets them
+        // before every show. The builder only constructs, so a build-via-paste (the popover's
+        // gated path) doesn't touch hint/mode on a panel it never shows.
         self.panelVM = vm
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))
         self.panel = window
@@ -317,11 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             .sink { [weak self] isRecording in
                 self?.panelVM?.isMaskedForRecording = isRecording
             }
-        // The paste target is snapshotted by showOrToggleStrip's rememberPasteTarget step
-        // before this runs (and before the window takes key), so it isn't repeated here.
-        sizeWindowToMode()
-        window.show()
-        if opensLocked { vm.requestUnlock() }     // auto-prompt; Unlock button = retry
+        return window
     }
 
     /// Decrypt a row's full content and paste it: rewrite the system clipboard and, if
@@ -471,6 +534,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                     sourceAppName: frontmost?.localizedName
                 )
                 await self.refreshPanelIfNeeded()
+                // The poll callback is the one place the app learns a capture happened
+                // (fix-01's observability seam). Refresh the header count here so it tracks
+                // captures, and the controller flashes the capturing pulse when it grows.
+                // The callback runs off the main actor, so hop back to feed the controller.
+                await MainActor.run { self.refreshMenuBarCount() }
             }
         }
     }
@@ -492,6 +560,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // §6.4 in-memory hygiene: the search index dies with the lock. The post-unlock
         // rebuild now runs only behind the auth gate (openPanel / onUnlock).
         Task { await searchIndex?.wipe() }
+        // Re-feed so the menu-bar icon gains the lock badge promptly (the model reads isLocked).
+        refreshMenuBarCount()
     }
 
     private func togglePause() {
@@ -501,7 +571,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         } else if let poller, let coordinator {
             startPolling(poller, coordinator: coordinator)
         }
-        menuBar?.updateState(itemCount: 0, paused: paused, syncStatus: paused ? "Paused" : "Up to date")
+        // Refresh with the REAL count (and the live last clip) so pausing no longer zeroes
+        // the header; the quick row's Pause/Resume label flips from the fed `paused`.
+        refreshMenuBarCount()
     }
 
     private var settingsWindow: NSWindow?

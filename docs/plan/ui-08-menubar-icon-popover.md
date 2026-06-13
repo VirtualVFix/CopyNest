@@ -1,6 +1,6 @@
 # UI 08 · Menu-bar icon states + rich popover
 
-**Track:** UI  **Order:** 8  **Status:** Planned  **Depends on:** none
+**Track:** UI  **Order:** 8  **Status:** Done* (2026-06-13; user live pass pending, see PROGRESS.md)  **Depends on:** none
 
 ## Goal
 

@@ -144,6 +144,13 @@ public final class HistoryPanelViewModel: ObservableObject {
     var openURLTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private var allRows: [HistoryRow] = []
+
+    /// The newest visible (non-expired) row's id, from the SAME snapshot `reload()` built.
+    /// The menu-bar one-tap Paste resolves the last clip through this, not a second
+    /// `recent` query, so the id and `deliverGated`'s secret-shape classification come from
+    /// one `allRows` snapshot: a credential captured between two reads can't slip its paste
+    /// past Touch ID. `allRows` is newest-first (`recent` order).
+    public var newestRowID: UUID? { allRows.first?.id }
     /// In-flight detail load. Internal, not private, so tests `await detailTask?.value`
     /// for determinism instead of sleeping (the fix-03 rule: no sleeps, no timeouts).
     var detailTask: Task<Void, Never>?

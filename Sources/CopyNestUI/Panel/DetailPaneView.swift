@@ -76,9 +76,7 @@ struct DetailPaneView: View {
                     .font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(.secondary)
-            Text(String(repeating: "▓", count: count))
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(.secondary)
+            MaskedBlocks(count: count)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

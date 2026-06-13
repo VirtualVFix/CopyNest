@@ -6,9 +6,11 @@
 #if canImport(AppKit)
 import AppKit
 import SwiftUI
+import Combine
+import CopyNestCore
 
 @MainActor
-public final class MenuBarController: NSObject {
+public final class MenuBarController: NSObject, NSPopoverDelegate {
     public enum Action: Sendable {
         case openHistory
         case lockNow
@@ -16,64 +18,183 @@ public final class MenuBarController: NSObject {
         case openSettings
         case quit
         case about
+        case pasteLastClip
     }
+
+    /// Schedules one MainActor revert after a delay and returns a cancellation handle.
+    /// Production wraps a sleeping Task; tests inject a spy that fires on command (the fix-03/
+    /// feature-05 injected-scheduler style: the pulse STATE is testable, the timer is not).
+    public typealias ButtonPulseScheduler = @MainActor (
+        _ after: TimeInterval, _ revert: @escaping @MainActor () -> Void
+    ) -> AnyCancellable
 
     private let statusItem: NSStatusItem
     private let onAction: @MainActor (Action) -> Void
+    private let pulse: ButtonPulseScheduler
+    private var pulseHandle: AnyCancellable?
+    private var isCapturePulsing = false
+    private var locked = false
+    private var syncBusy = false            // feature-12 stub; never set true in v1
+    private var updateAvailable = false     // ui-10 stub; never set true in v1
+    private let popover = NSPopover()
+    private var popoverModel = MenuBarPopoverModel(lastClip: nil)
+    /// The last count fed through updateState, so a real capture (count grew) flashes the
+    /// capturing pulse. nil until the first feed, so the launch seed (nil -> N) does not
+    /// pulse; only an increase between two real feeds does (the plan's count-grew heuristic).
+    private var lastKnownCount: Int?
+
     public private(set) var paused: Bool = false
     public private(set) var itemCount: Int = 0
     public private(set) var syncStatus: String = "Up to date"
+    /// Called when the popover is about to show, so the app can refresh the count/model.
+    public var onPopoverWillShow: (() -> Void)?
 
-    public init(onAction: @escaping @MainActor (Action) -> Void) {
+    public init(
+        pulse: @escaping ButtonPulseScheduler = MenuBarController.systemPulseScheduler,
+        onAction: @escaping @MainActor (Action) -> Void
+    ) {
+        self.pulse = pulse
         self.onAction = onAction
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         configureButton()
-        rebuildMenu()
+        configurePopover()
+        applyIcon()                 // idle at first
     }
 
-    public func updateState(itemCount: Int, paused: Bool, syncStatus: String) {
+    public func updateState(
+        itemCount: Int,
+        paused: Bool,
+        syncStatus: String,
+        isLocked: Bool,
+        lastClip: HistoryRow?,
+        isMaskedForRecording: Bool,
+        cloudStatusText: String
+    ) {
+        // A real capture is the only thing that grows the visible count between two feeds;
+        // flash the capturing badge on it (skipped/duplicate copies don't grow the count).
+        if let previous = lastKnownCount, itemCount > previous { pulseCapture() }
+        lastKnownCount = itemCount
+
         self.itemCount = itemCount
         self.paused = paused
         self.syncStatus = syncStatus
-        rebuildMenu()
+        self.locked = isLocked
+        self.popoverModel = MenuBarPopoverModel(
+            lastClip: lastClip,
+            isMaskedForRecording: isMaskedForRecording,
+            paused: paused,
+            isLocked: isLocked,
+            itemCount: itemCount,
+            cloudStatusText: cloudStatusText
+        )
+        // If the popover is open, reflect the fresh model live (e.g. a capture while it's up).
+        if popover.isShown { popover.contentViewController = makeContentController() }
+        applyIcon()
     }
 
     private func configureButton() {
-        if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "CopyNest")
-            button.image?.isTemplate = true
-            button.toolTip = "CopyNest (⌥⌘V)"
-        }
+        guard let button = statusItem.button else { return }
+        button.toolTip = "CopyNest (⌥⌘V)"
+        // Off statusItem.menu (which fired actions during menu tracking, fix-01/ui-06) and onto
+        // a button action: left-click toggles the popover, right-click pops the fallback menu.
+        button.target = self
+        button.action = #selector(statusItemClicked)
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
 
-    private func rebuildMenu() {
-        let menu = NSMenu()
-        menu.addItem(NSMenuItem.sectionHeader(title: "CopyNest · \(itemCount) items"))
-        menu.addItem(.separator())
+    private func configurePopover() {
+        popover.behavior = .transient           // click-outside dismisses, like a menu
+        popover.delegate = self                 // for the sharingType set on show (decision 1)
+        // contentViewController set/refreshed on each open from the current model.
+    }
 
+    @objc private func statusItemClicked() {
+        guard let event = NSApp.currentEvent else { return togglePopover() }
+        if event.type == .rightMouseUp { showFallbackMenu() } else { togglePopover() }
+    }
+
+    private func togglePopover() {
+        if popover.isShown { popover.performClose(nil); return }
+        showPopover()
+    }
+
+    private func showPopover() {
+        onPopoverWillShow?()        // app refreshes the count + model just-in-time
+        popover.contentViewController = makeContentController()
+        guard let button = statusItem.button else { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    private func makeContentController() -> NSViewController {
+        NSHostingController(
+            rootView: MenuBarPopoverContent(model: popoverModel) { [weak self] action in
+                self?.popover.performClose(nil)        // a chosen action closes the popover
+                self?.onAction(action)
+            }
+        )
+    }
+
+    /// NSPopoverDelegate: the content window exists once shown, so set its sharingType HERE.
+    /// The popover shows clipboard content, so it gets the SAME screen-capture exclusion as the
+    /// panel, through the SAME ScreenCapturePolicy (release = .none, debug opt-in = .readOnly).
+    /// Never hard-code .none here: the debug automation path must be able to screenshot it.
+    public func popoverDidShow(_ notification: Notification) {
+        popover.contentViewController?.view.window?.sharingType =
+            ScreenCapturePolicy.allowsCaptureOfProtectedWindows ? .readOnly : .none
+    }
+
+    /// Right-click escape hatch: the few "just get me out" commands, in case the popover can't
+    /// surface under some Space configs. Built with the SHARED ClosureMenuItem (so that type
+    /// stays used and ui-07's RowMenuPresenter keeps compiling). Popped, not assigned to
+    /// statusItem.menu, so it never reinstates the during-tracking action firing fix-01 removed.
+    private func showFallbackMenu() {
+        let menu = NSMenu()
         addItem(menu, title: "Open history…", keyEquivalent: "v", modifiers: [.option, .command]) { [weak self] in
             self?.onAction(.openHistory)
         }
-        addItem(menu, title: "Lock now", keyEquivalent: "l", modifiers: [.control, .option, .command]) { [weak self] in
-            self?.onAction(.lockNow)
-        }
-        addItem(menu, title: paused ? "Resume capture" : "Pause capture", keyEquivalent: "") { [weak self] in
-            self?.onAction(.togglePause)
-        }
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem.sectionHeader(title: "iCloud Sync: \(syncStatus)"))
-        menu.addItem(.separator())
         addItem(menu, title: "Settings…", keyEquivalent: ",") { [weak self] in
             self?.onAction(.openSettings)
         }
-        addItem(menu, title: "About CopyNest", keyEquivalent: "") { [weak self] in
-            self?.onAction(.about)
-        }
+        menu.addItem(.separator())
         addItem(menu, title: "Quit", keyEquivalent: "q") { [weak self] in
             self?.onAction(.quit)
         }
-        statusItem.menu = menu
+        guard let button = statusItem.button else { return }
+        // Pop just under the status item; popUp(positioning:) blocks while tracking but does
+        // NOT reinstate statusItem.menu, so the during-tracking firing fix-01 removed stays gone.
+        let origin = NSPoint(x: 0, y: button.bounds.height + 4)
+        menu.popUp(positioning: nil, at: origin, in: button)
+    }
+
+    private func currentIconState() -> MenuBarIconState {
+        MenuBarIconState.resolve(
+            paused: paused,
+            locked: locked,
+            capturing: isCapturePulsing,
+            syncBusy: syncBusy,
+            updateAvailable: updateAvailable
+        )
+    }
+
+    /// Compose the layered SF Symbol image from the pure state and assign it. The pure
+    /// (base, badge) comes from MenuBarIconState.symbol; this method only builds the NSImage
+    /// (base template + a small tinted badge in the spec'd corner) and assigns button.image.
+    private func applyIcon() {
+        let (base, badge) = currentIconState().symbol
+        statusItem.button?.image = Self.composeIcon(base: base, badge: badge)
+    }
+
+    /// Flip to the capturing badge briefly on a real capture, reverting via the injected
+    /// scheduler. State-only here (pure-testable: isCapturePulsing true then false); the
+    /// animation is the timer. Re-pulsing while already pulsing just resets the revert.
+    public func pulseCapture() {
+        isCapturePulsing = true
+        applyIcon()
+        pulseHandle = pulse(0.15) { [weak self] in
+            self?.isCapturePulsing = false
+            self?.applyIcon()
+        }
     }
 
     private func addItem(_ menu: NSMenu, title: String, keyEquivalent: String, modifiers: NSEvent.ModifierFlags = [.command], action: @escaping @MainActor () -> Void) {
@@ -81,12 +202,90 @@ public final class MenuBarController: NSObject {
         item.keyEquivalentModifierMask = modifiers
         menu.addItem(item)
     }
+
+    /// The impure edge: build the layered status-item image from the pure (base, badge) spec.
+    /// No badge -> a plain template glyph (AppKit tints it live with the menu bar). A badge
+    /// forces the composition below, which handles its own appearance adaptation.
+    private static func composeIcon(base: String, badge: BadgeSpec?) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        guard let baseImage = NSImage(systemSymbolName: base, accessibilityDescription: "CopyNest")?
+            .withSymbolConfiguration(config) else { return nil }
+        guard let badge,
+              let badgeImage = NSImage(systemSymbolName: badge.symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 7, weight: .bold)) else {
+            baseImage.isTemplate = true
+            return baseImage
+        }
+
+        // A colored badge forces a non-template composed image; a template would flatten the
+        // badge tint into one menu-bar color. So the base can't ride AppKit's template tinting
+        // either, and is drawn in `labelColor` instead, which resolves to the menu bar's
+        // appearance at draw time (dark/light, Increase Contrast) the same way a template would.
+        let size = baseImage.size
+        let composed = NSImage(size: size)
+        composed.lockFocus()
+        baseImage.tinted(with: .labelColor).draw(in: NSRect(origin: .zero, size: size))
+
+        let badgeSide = min(size.width, size.height) * 0.6
+        let tinted = badgeImage.tinted(with: nsColor(for: badge.tint))
+        let badgeOrigin: NSPoint
+        switch badge.corner {
+        case .topTrailing:
+            badgeOrigin = NSPoint(x: size.width - badgeSide, y: size.height - badgeSide)
+        case .bottomTrailing:
+            badgeOrigin = NSPoint(x: size.width - badgeSide, y: 0)
+        }
+        tinted.draw(in: NSRect(origin: badgeOrigin, size: NSSize(width: badgeSide, height: badgeSide)))
+        composed.unlockFocus()
+        composed.isTemplate = false
+        return composed
+    }
+
+    private static func nsColor(for tint: BadgeSpec.Tint) -> NSColor {
+        switch tint {
+        case .capturing: return .systemGreen
+        case .neutral:   return .secondaryLabelColor
+        case .accent:    return .controlAccentColor
+        case .update:    return .systemIndigo
+        }
+    }
+
+    /// Production scheduler: one cancellable Task that sleeps `after` seconds, then reverts on
+    /// the MainActor. The twin of HistoryPanelViewModel.systemExpiryScheduler. Cancellation
+    /// (a re-pulse) aborts the sleep; a cancel landing after sleep-end is caught by isCancelled.
+    @MainActor
+    public static func systemPulseScheduler(
+        after: TimeInterval,
+        revert: @escaping @MainActor () -> Void
+    ) -> AnyCancellable {
+        let task = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(after)) } catch { return }
+            guard !Task.isCancelled else { return }
+            revert()
+        }
+        return AnyCancellable { task.cancel() }
+    }
+}
+
+private extension NSImage {
+    /// Return a copy of the symbol image tinted with `color`, for the corner badge.
+    func tinted(with color: NSColor) -> NSImage {
+        let image = NSImage(size: size)
+        image.lockFocus()
+        color.set()
+        let rect = NSRect(origin: .zero, size: size)
+        draw(in: rect)
+        rect.fill(using: .sourceAtop)
+        image.unlockFocus()
+        image.isTemplate = false
+        return image
+    }
 }
 
 /// NSMenuItem that owns its handler (target-action over a stored closure), so callers
 /// need no shared mutable target table. A @MainActor NSMenuItem subclass keeps the @objc
 /// action main-actor-isolated under Swift 6 strict concurrency. Shared by the status-bar
-/// menu here and the ui-07 row action menu (RowMenuPresenter).
+/// right-click fallback menu here and the ui-07 row action menu (RowMenuPresenter).
 @MainActor
 final class ClosureMenuItem: NSMenuItem {
     private let handler: @MainActor () -> Void

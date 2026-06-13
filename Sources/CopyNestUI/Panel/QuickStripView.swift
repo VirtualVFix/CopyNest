@@ -121,11 +121,7 @@ private struct StripCell: View {
     @ViewBuilder private var previewText: some View {
         switch maskedDisplay(for: row, isMasked: isMasked) {
         case .masked(let count):
-            Text(String(repeating: "▓", count: count))
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .truncationMode(.tail)
+            MaskedBlocks(count: count, fontSize: 11.5, lineLimit: 2)
         case .text(let preview):
             Text(preview)
                 .font(.system(size: 11.5))

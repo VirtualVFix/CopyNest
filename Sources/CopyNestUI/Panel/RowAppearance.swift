@@ -51,6 +51,23 @@ struct QuickNumberBadge: View {
     }
 }
 
+/// The `▓` block rendering for a masked preview. Shared by every surface that shows a
+/// masked clip (the list row, the strip cell, the detail body, the popover's last clip),
+/// so none can diverge into a softer mask. The count always comes from
+/// `maskedDisplay`/`detailDisplay`; this view only repeats the block.
+struct MaskedBlocks: View {
+    let count: Int
+    var fontSize: CGFloat = 13
+    var lineLimit: Int? = nil
+    var body: some View {
+        Text(String(repeating: "▓", count: count))
+            .font(.system(size: fontSize, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .lineLimit(lineLimit)
+            .truncationMode(.tail)
+    }
+}
+
 extension PrimaryType {
     /// The one per-type color. The icon chip and the color bar BOTH read this, so the
     /// bar can never drift from the chip (ui-04 done-criterion).

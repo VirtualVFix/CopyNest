@@ -784,5 +784,18 @@ final class HistoryPanelViewModelTests: XCTestCase {
         XCTAssertEqual(detailDisplay(for: detail(body: .text("a\nb")), isMasked: false), .text("a\nb"), "newlines preserved")
         XCTAssertEqual(detailDisplay(for: detail(body: .text("")), isMasked: false), .text("(empty)"), "empty body -> marker")
     }
+
+    // ui-08: the menu-bar one-tap Paste resolves the last clip through `newestRowID`,
+    // from the same snapshot `reload()` built, so a credential can't slip its paste past
+    // the gate in the gap between two reads (the review's nit-1 fix).
+    func testNewestRowIDIsNilBeforeReloadAndNewestAfter() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore()
+        XCTAssertNil(vm.newestRowID, "no rows loaded yet")
+        _ = try await insertTextItem("older", into: store, crypto: crypto)
+        let newest = try await insertTextItem("newer", into: store, crypto: crypto)
+        await vm.reload()
+        XCTAssertEqual(vm.newestRowID, newest, "resolves the newest row from the reloaded snapshot")
+        XCTAssertEqual(vm.newestRowID, vm.rows.first?.id, "matches the head of the loaded rows")
+    }
 }
 #endif

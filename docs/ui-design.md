@@ -53,24 +53,23 @@ For permissions and full build requirements per row, see
 | # | Surface | Opens via | Status | Source |
 |---|---|---|---|---|
 | 0 | View settings (preview, density, indicator, inline/strip, paste-on-select) | View tab + panel popover | **SHIPPED** (preview-pane + paste-on-select toggles enable with ui-05) | `Settings/SettingsView.swift`, `Panel/HistoryPanelView.swift` |
-| 1 | Menu-bar menu | Click menu-bar icon | **SHIPPED** | `MenuBar/MenuBarController.swift` |
-| 1 | Menu-bar icon state overlays | (automatic) | **PLANNED** | `MenuBar/MenuBarController.swift` |
-| 1 | Rich popover (last clip + quick row) | Click menu-bar icon | **PLANNED** | `MenuBar/MenuBarController.swift` (plain `NSMenu` today) |
+| 1 | Menu-bar icon state overlays | (automatic) | **SHIPPED (partial)** (ui-08): idle / capturing pulse / locked wired; sync-busy + update sparkle modeled but never set (feature-12 / ui-10 stubs) | `MenuBar/MenuBarIconState.swift`, `MenuBar/MenuBarController.swift` |
+| 1 | Rich popover (last clip + quick row) | Left-click menu-bar icon | **SHIPPED** (ui-08): replaces the `NSMenu`; right-click keeps a minimal fallback menu | `MenuBar/MenuBarPopoverContent.swift`, `MenuBar/MenuBarController.swift` |
 | 2 | History panel — default view | ⌥⌘V | **SHIPPED** | `Panel/HistoryPanelView.swift`, `Panel/PanelWindow.swift`, `Panel/HistoryPanelViewModel.swift`, `Panel/HistoryRowView.swift` |
 | 2 | Category pills + filtering | (in panel) | **SHIPPED** | `Components/CategoryPill.swift`, `Panel/HistoryPanelViewModel.swift` |
 | 2 | Paste on select (preview off) | Click a row | **SHIPPED** (logic; the toggle enables with ui-05) | `Panel/HistoryPanelViewModel.swift` (`tapAction`) |
 | 3 | Fast access: quick numbers 1–9 | (in panel) | **SHIPPED** | `Panel/HistoryRowView.swift`, `Panel/HistoryPanelView.swift` (key monitor) |
 | 3 | Fast access: inline actions / quick strip | View setting | **SHIPPED** | `Panel/HistoryRowView.swift`, `Panel/QuickStripView.swift` |
 | 4 | Search-active state | Type in panel | **PARTIAL** | `Panel/HistoryPanelView.swift`, `Panel/HistoryPanelViewModel.swift` |
-| 5 | Preview pane / Space peek | Preview on, or Space on a row | **PLANNED** | — |
+| 5 | Preview pane / Space peek | Preview on, or Space on a row | **SHIPPED** (ui-05) | `Panel/DetailPaneView.swift`, `HistoryPanelViewModel` (`togglePeek`, `fullPreview`) |
 | 6 | Row action menu | ⌃click / ⌘. | **SHIPPED** (partial, ui-07) | §6.4 |
-| 7 | Screen-recording masked mode | (automatic) | **PARTIAL** | `Security/ScreenRecordingDetector.swift` (heuristic detector wired to the mask, fix-02; SCStream + Touch ID re-reveal are feature-04) |
-| 8 | Credential masking + inline reveal | (in panel) | **PARTIAL** | `Panel/HistoryRowView.swift` (mask only; no Touch ID) |
-| 9 | Lock / Touch-ID-to-open / panic | (automatic, ⌃⌥⌘L) | **PARTIAL** | `AppDelegate.lockNow` hides only; no wipe or re-auth |
+| 7 | Screen-recording masked mode | (automatic) | **SHIPPED** (feature-04) | `Security/ScreenRecordingDetector.swift` heuristic wired to the mask across rows/strip/pane/peek; SCStream deliberately not used (TCC); Touch ID reveal is feature-05 |
+| 8 | Credential masking + inline reveal | (in panel) | **SHIPPED** (feature-05) | `Panel/HistoryRowView.swift` mask + the eye/⌘R reveal gated by `Security/AuthGate.swift` |
+| 9 | Lock / Touch-ID-to-open / panic | (automatic, ⌃⌥⌘L) | **SHIPPED** (feature-05) | `Panel/LockView.swift`, `AppDelegate.lockNow` wipes + re-auths; idle timer + panic hotkey |
 | 10 | Onboarding (4 screens) | First launch | **SHIPPED** | `Onboarding/OnboardingView.swift` |
 | 11 | Settings window (General/Capture/Security/Sync/Keyboard) | ⌘, | **SHIPPED** | `Settings/SettingsView.swift`, `Settings/WatchedFoldersList.swift` |
 | 11 | Settings: View tab + sidebar nav | ⌘, | **PLANNED** | `TabView` today |
-| 12 | Paste transform (JavaScriptCore) | Transform ▾ / wand / ⌥⌘↩ | **PLANNED** | — |
+| 12 | Paste transform (JavaScriptCore) | Transform ▾ / wand / ⌥⌘↩ | **SHIPPED** (feature-06; authoring UI deferred) | `CopyNestCore/Transform/`, `RowMenuModel` submenu |
 | 13 | Update notes (window / popover / banner) | After update; What's New menu | **PLANNED** | — |
 | 14 | About window (custom) + Acknowledgements | About CopyNest | **PARTIAL** | `AppDelegate.showAbout` (standard panel only) |
 | — | Screenshot relay (watched folders) | Settings → Capture | **SHIPPED** | `Capture/ScreenshotWatcher.swift`, `Security/FolderAccess.swift`, `Settings/WatchedFoldersList.swift` |
@@ -124,46 +123,80 @@ Conventions used in the sketches below:
 
 ### 5.1 Icon states
 
-**Status: PLANNED.** Today the menu-bar icon is hardcoded to the
-`doc.on.clipboard` symbol; `updateState(itemCount:paused:syncStatus:)` only
-changes the menu text, never the icon graphic. The capturing pulse, locked "L",
-and rotating sync arrow below are not yet drawn.
+**Status: SHIPPED (partial)** (ui-08, `MenuBar/MenuBarIconState.swift` +
+`MenuBar/MenuBarController.swift`). The icon is a pure `MenuBarIconState` mapped to
+a layered SF Symbol (base `doc.on.clipboard` template glyph + an optional tinted
+corner badge). Precedence, highest first: **locked > capturing > syncBusy >
+updateAvailable > idle** (locked must show even mid-capture; capturing is the only
+real transient today). The pure `resolve()` + `symbol` mapping is unit-tested; the
+NSImage composition and the `button.image` assignment are the impure edge.
+
+Wired today: **idle** (no badge), **capturing** (a ~150 ms green dot on a real
+capture commit, driven by the count growing between poll-callback feeds; a
+duplicate/skipped copy does not pulse), and **locked** (a gray lock badge from the
+fed `isLocked`). Stubs (modeled + mapped, never set true in v1): **syncBusy**
+(accent rotating arrow; feature-12 CloudKit is blocked) and **updateAvailable**
+(indigo sparkle; ui-10 update notes not built). Pause has no icon badge: it shows
+in the popover quick row's Pause/Resume label.
 
 ```
 Idle:        ┌─────────────────┐
-             │ … ⌘ 100% [bat] [CN] │   ← [CN] is the app icon, monochrome, template-tinted
+             │ … ⌘ 100% [bat] [CN] │   ← [CN] is the clipboard glyph, template-tinted
              └─────────────────┘
 
-Capturing:   [CN]·   (subtle pulsing dot, ~150ms, only when a new item is committed)
+Capturing:   [CN]·   (green dot, ~150 ms, only when a new item is committed)
 
-Locked:      [CN]L   (small lock overlay; only shown when idle-auto-lock is active)
+Locked:      [CN]L   (gray lock badge; shown whenever isLocked is fed true)
 
-Sync busy:   [CN]↻   (rotating arrow overlay, only visible while CloudKit is pushing)
+Sync busy:   [CN]↻   (accent rotating arrow; STUB, never set in v1 — feature-12)
+
+Update:      [CN]✦   (indigo sparkle; STUB, never set in v1 — ui-10)
 ```
 
-### 5.2 Menu
+### 5.2 Popover
 
-**Status: SHIPPED** (`MenuBar/MenuBarController.swift`). All items below exist
-and map to a `MenuBarController.Action` case. **Reality:** the "iCloud Sync"
-lines render, but sync itself is a no-op placeholder (`CloudSyncService`), so the
-status is cosmetic for now.
+**Status: SHIPPED** (ui-08, `MenuBar/MenuBarPopoverContent.swift` +
+`MenuBar/MenuBarController.swift`). **Left-click** the icon opens a rich
+**popover** (replacing the old `NSMenu`); **right-click** pops a minimal fallback
+menu (Open history · Settings · Quit) for the "just get me out" case. The status
+item moved off `statusItem.menu` to a `button.action` with `sendAction(on:
+[.leftMouseUp, .rightMouseUp])`, sidestepping the during-menu-tracking action
+firing fix-01 removed. The popover is rebuilt from the live `paused`/`isLocked` on
+every open, so the quick-row label and lock state are never stale. The panel
+itself still uses ⌥⌘V.
 
-Click opens a **menu** (the panel itself uses ⌥⌘V):
+**Security:** the popover shows the last clip (clipboard content on a new
+on-screen surface), so its backing window is screen-capture-excluded exactly like
+the panel: `popoverDidShow` sets `sharingType` from
+`ScreenCapturePolicy.allowsCaptureOfProtectedWindows` (release `.none`, the only
+flip is the `#if DEBUG` automation opt-in), never a hard-coded literal. The
+last-clip preview routes through the shared `maskedDisplay` gate (a credential or a
+live recording masks to `▓`, no new decrypt path). One-tap **Paste** drives the
+panel VM's gated `pasteRow` (deliverGated → onPaste → PasteCoordinator), so a
+credential demands Touch ID and re-places ConcealedType; Paste closes the popover.
+
+**Count is live:** the "CopyNest · N items" header is fed by the metadata-only
+`HistoryQuery.count(now:)` (carries `notExpiredCondition`, no decrypt) on launch,
+after every capture, and on popover-open. This fixed the prior stale "0 items"
+header (the count was only ever pushed from `togglePause` with `itemCount: 0`).
+
+The "iCloud Sync" line renders the VM's `cloudStatusText` ("Synced"); sync itself
+is still a no-op placeholder (`CloudSyncService`), so it is cosmetic. **What's New**
+is intentionally absent (hidden, not disabled) until ui-10 ships the update-notes
+surface and a `lastSeenVersion`.
 
 ```
 ┌────────────────────────────────────────┐
-│  CopyNest · 25 items                   │
+│  [icon] last clip preview…   [ Paste ] │  ← masked ▓ if credential / recording
 │  ────────────────────────────────────  │
-│  Open history…              ⌥⌘V        │
-│  Lock now                   ⌃⌥⌘L       │
-│  Pause capture                         │
+│  [Pause]  [Lock]  [Settings]           │  ← quick row (these live ONLY here)
 │  ────────────────────────────────────  │
-│  iCloud Sync: Up to date               │
-│  Last sync: 12 sec ago • 3 devices     │
+│  CopyNest · 25 items                   │  ← live count (notExpiredCondition)
+│  Open history…                         │
 │  ────────────────────────────────────  │
-│  Settings…                  ⌘,         │
+│  iCloud Sync: Synced                   │  ← cosmetic stub (feature-12)
 │  About CopyNest                        │
-│  Quit                       ⌘Q         │
+│  Quit                                  │
 └────────────────────────────────────────┘
 ```
 

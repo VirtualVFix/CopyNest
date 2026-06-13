@@ -129,8 +129,8 @@ What exists today, grouped by area, with the file that owns it.
 | Feature | Status | Location |
 |---|---|---|
 | Menu-bar menu | Shipped | `MenuBar/MenuBarController.swift` |
-| Icon state overlays (capturing / locked / sync / update) | Planned | icon is a static `doc.on.clipboard`; only menu text changes |
-| Rich popover (last clip + quick row) | Planned | currently a plain `NSMenu` |
+| Icon state overlays (capturing / locked / sync / update) | Shipped (partial) | ui-08: idle / capturing pulse / locked wired; sync + update modeled but never set (feature-12 / ui-10 stubs). `MenuBar/MenuBarIconState.swift` |
+| Rich popover (last clip + quick row) | Shipped | ui-08: left-click opens the popover (screen-capture-excluded, masked last clip, gated one-tap Paste); right-click = minimal fallback menu; live count. What's New hidden until ui-10. `MenuBar/MenuBarPopoverContent.swift` |
 | Onboarding, 4 steps | Shipped | `Onboarding/OnboardingView.swift` |
 | Settings: General / Capture / Security / Sync / Keyboard | Shipped | `Settings/SettingsView.swift` |
 | Settings: View tab | Shipped | `Settings/SettingsView.swift` (ui-01) |
@@ -416,16 +416,29 @@ flowchart TD
 Onboarding (4 steps) and the five settings tabs are shipped. The menu bar and the
 settings shell both grow.
 
-**Icon state overlays** (#1): Planned. `MenuBarController.updateState` changes only
-the menu text today; the icon is a static `doc.on.clipboard`. Draw layered SF Symbol
-overlays for idle, capturing (~150 ms green pulse on commit), locked (gray lock
-badge), sync busy (rotating arrow), and update (sparkle badge). No permission.
+**Icon state overlays** (#1): Shipped (partial) (ui-08). A pure `MenuBarIconState`
+(`MenuBar/MenuBarIconState.swift`) maps to a layered SF Symbol (base
+`doc.on.clipboard` template + an optional tinted corner badge); precedence is
+locked > capturing > syncBusy > updateAvailable > idle. Wired: idle, capturing
+(~150 ms green pulse on a real commit, driven by the visible count growing between
+poll feeds via an injected `ButtonPulseScheduler`), and locked (gray lock badge
+from the fed `isLocked`). Stubs (mapped, never set in v1): sync busy (accent arrow,
+feature-12) and update (indigo sparkle, ui-10). Pause shows in the quick-row label,
+not the icon. No permission.
 
-**Rich popover** (#1): Planned. Replace the plain `NSMenu` with a popover (NSPopover
-or a borderless SwiftUI-hosting window) anchored to the status item: the last clip
-with a one-tap Paste, a quick row (Pause · Lock · Settings), then the count header,
-Open history, the iCloud status line, What's New, About, and Quit. Lock, Pause, and
-Settings live only in the quick row, not repeated below.
+**Rich popover** (#1): Shipped (ui-08, `MenuBar/MenuBarPopoverContent.swift`). An
+`NSPopover` hosting SwiftUI replaces the `NSMenu`: left-click opens it, right-click
+pops a minimal fallback menu (Open history · Settings · Quit) built with the shared
+`ClosureMenuItem`. The status item moved off `statusItem.menu` to a `button.action`
+with `sendAction(on: [.leftMouseUp, .rightMouseUp])` (sidesteps the fix-01
+during-tracking firing). Content: the last clip + a one-tap Paste, a quick row
+(Pause · Lock · Settings, only here), the live count header, Open history, the
+iCloud status line, About, and Quit. **Security:** the popover's backing window is
+screen-capture-excluded via `ScreenCapturePolicy` in `popoverDidShow` (never a
+hard-coded `.none`); the last clip masks through the shared `maskedDisplay` gate
+(credential / recording → `▓`, no new decrypt); one-tap Paste drives the panel VM's
+gated `pasteRow` (Touch ID for a credential, ConcealedType stamped). What's New is
+hidden (not disabled) until ui-10; sync/update icon states are stubs.
 
 **Settings: View tab + sidebar nav**: Planned. Add the View tab from §7 and move
 the chrome from a top `TabView` to a sidebar (variant B). No permission. Location:

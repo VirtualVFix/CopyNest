@@ -184,9 +184,7 @@ struct HistoryRowView: View {
         // decrypts it), so it masks like a redacted row instead of rendering "(empty)".
         switch maskedDisplay(for: row, isMasked: isMasked, revealedText: revealedText) {
         case .masked(let count):
-            Text(String(repeating: "▓", count: count))
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(.secondary)
+            MaskedBlocks(count: count)
         case .text(let preview):
             Text(highlightedPreview(preview, needle: searchNeedle))
                 .font(.system(size: metrics.previewFontSize))

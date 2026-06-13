@@ -323,6 +323,20 @@ public actor HistoryQuery {
         }
     }
 
+    /// The count of VISIBLE rows for the menu-bar header. Carries notExpiredCondition (the
+    /// SAME visibility gate recent() uses), so the header counts exactly what the panel would
+    /// show: expired unpinned rows are excluded, pinned rows past TTL still count. Metadata
+    /// only -- COUNT over the items table, no payload read, no decrypt.
+    public func count(now: Date = Date()) async throws -> Int {
+        try await dbQueue.read { db in
+            try Int.fetchOne(
+                db,
+                sql: "SELECT COUNT(*) FROM items WHERE \(Self.notExpiredCondition)",
+                arguments: [now.timeIntervalSince1970]
+            ) ?? 0
+        }
+    }
+
     /// Mask-by-default gate. Runs before any decrypt so a secret-shaped row is never
     /// opened for preview; the masked row keeps `preview == ""` and renders as `▓▓▓`.
     /// Internal (not private) so the capture path can reuse the SAME predicate when it
