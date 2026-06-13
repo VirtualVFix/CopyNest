@@ -32,7 +32,7 @@ honoring every cross-track dependency.
 | 11 | feature-04 Masked-while-recording | F | none | done* |
 | 12 | feature-05 Lock, Touch ID & panic | F | none | done* |
 | 13 | ui-07 Row action context menu | U | none | done* |
-| 14 | feature-06 Paste transform engine | F | none | todo |
+| 14 | feature-06 Paste transform engine | F | none | done |
 | 15 | ui-08 Menu-bar icon + rich popover | U | none | todo |
 | 16 | ui-09 Settings sidebar nav | U | U1 | todo |
 | 17 | ui-10 Update notes | U | U8 | todo |
@@ -1034,6 +1034,65 @@ at the row; Copy without pasting a credential → Touch ID prompt, clipboard hol
 it ConcealedType-marked (CopyNest doesn't re-capture); Open URL on a link →
 browser opens, panel closes; Set TTL → the row's countdown updates; Never capture
 from X → copying from X stops appearing; a ⌃click doesn't trigger paste-on-select.
+
+### feature-06 Paste transform engine — done (2026-06-13)
+
+Reshape a clip just before it pastes, with the credential-skip and the runaway-script
+abort both real. Detail in `feature-06-paste-transform-engine-detailed.md`. Planning ran
+on Opus this round (Fable was unavailable in the session); all other steps Opus per the
+user's mid-session routing change.
+
+**What changed.**
+- **`TransformEngine` actor** (Core/Transform): 8 PURE-Swift built-ins (trim/collapse,
+  strip-rich→plain, smart→straight quotes, JSON pretty/minify, base64 enc/dec, URL
+  decode) that never touch JavaScriptCore, plus a user-JS path. The JS runs in a FRESH
+  `JSContext` per call with NO host objects added (the whole sandbox is "add nothing":
+  no require/fetch/process/fs/net), the input bound as a JS VALUE argument (never
+  string-interpolated into source, so a clip can't inject code), and the output
+  validated as a string.
+- **The watchdog is real.** A ~200 ms abort via `JSContextGroupSetExecutionTimeLimit`
+  on a C-API-constructed context group (`JSContextGroupCreate` →
+  `JSGlobalContextCreateInGroup` → `JSContext(jsGlobalContextRef:)`). That symbol is
+  private (declared only in WebKit's `JSContextRefPrivate.h`), so a new `CJSCPrivate`
+  C target re-declares the exact prototype and links JavaScriptCore. A `while(true)`
+  script is interrupted and throws in ~0.2 s, proven by a REAL-JSContext test.
+- **THE security invariant: a concealed paste is NEVER transformed.** Guarded at three
+  layers: `RowMenuModel` hides "Paste with transform" for secret-shaped rows;
+  `AppDelegate.paste` guards `!request.concealed` before resolving any transform; and
+  `TransformEngine.transformedPaste` returns the ORIGINAL bytes for a concealed request.
+  Proven by byte-equality tests. A transformed paste is plain-text-only (the transform
+  operated on plain text; rich/image formats are dropped) and `concealed: false`.
+- **Transform output never persists** (stored clip stays the original ciphertext;
+  transform runs on the decrypted copy at paste time, in memory, never logged).
+- **`TransformStore`** (JSON→UserDefaults like SettingsStore): user scripts default
+  DISABLED, per-`sourceBundleID` auto-apply rules; resolution (explicit pick → rule →
+  none) lives in Core (`TransformConfig.resolve`), unit-tested for precedence.
+- **ui-07 menu + hotkey:** the previously-hidden "Paste with transform" submenu now
+  lists the built-ins + enabled user scripts; ⌥⌘↩ pastes with the last transform
+  (session-only `lastTransformID`, cleared on lock).
+
+**Key invariants later plans must respect.**
+- A concealed/secret-shaped request is never transformed (the done-criterion). Any new
+  transform trigger reuses the engine guard, never bypasses it.
+- The JS sandbox adds NO host objects and binds input as a value. Never `setObject` a
+  host bridge onto the context; never `evaluateScript` a string built from clip content.
+- The watchdog must stay armed for every JS path. Don't add a JS execution path that
+  skips the group/time-limit setup.
+- **App Store 2.5.1 (private symbol):** distribution decision recorded in `findings.md`
+  and `feature-implementation.md` §4. Recommendation: ship Developer ID / notarized
+  (App Sandbox kept, not 2.5.1-gated); if MAS is required, swap to a public-API
+  cooperative interrupt behind the engine seam. Don't drop the shim without a
+  replacement watchdog.
+- The authoring UI (a script manager window) is DEFERRED to a follow-up; the engine,
+  built-ins, rules, menu entry, and hotkey ship now.
+
+**Verification.** `swift build` (0 warnings) + `swift test` green: 372 tests (329 → 372:
+14 built-ins, 8 real-JSContext sandbox/watchdog incl. the `while(true)` abort, 5+1
+concealed/resolve invariant, 6 store, 9 menu model+action). Review
+(`copynest-review-changes`): SHIP-WITH-NITS — all four high-risk axes (concealed skip,
+no JS injection, real watchdog, C-shim ABI) verified clean; the only finding was the
+2.5.1 distribution call-out above (not a code defect). simplify consolidated resolution
+into Core + dropped a dead `@Published`.
 
 ## Live UI verification (2026-06-09)
 

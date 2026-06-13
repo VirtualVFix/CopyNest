@@ -135,7 +135,7 @@ final class HistoryPanelLockTests: XCTestCase {
             now: { clock.now },
             scheduleReload: { spy.schedule($0, $1) },
             authGate: gate,
-            onPaste: onPaste,
+            onPaste: { id, asPlain, _ in onPaste(id, asPlain) },
             onUnlock: onUnlock,
             onIdleLock: onIdleLock
         )

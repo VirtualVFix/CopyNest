@@ -60,7 +60,7 @@ final class HistoryPanelViewModelTests: XCTestCase {
             settings: settings,
             onClose: onClose,
             onSettingsChange: onSettingsChange,
-            onPaste: onPaste,
+            onPaste: { id, asPlain, _ in onPaste(id, asPlain) },
             onPin: onPin,
             onDelete: onDelete
         )

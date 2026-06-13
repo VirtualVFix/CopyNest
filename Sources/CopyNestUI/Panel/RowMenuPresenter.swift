@@ -16,7 +16,8 @@ struct RowContextMenuContent: View {
     @ObservedObject var viewModel: HistoryPanelViewModel
 
     var body: some View {
-        let sections = RowMenuModel.sections(for: row, isLocked: viewModel.isLocked)
+        let sections = RowMenuModel.sections(for: row, isLocked: viewModel.isLocked,
+                                             transforms: viewModel.availableTransforms)
         ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
             if index > 0 { Divider() }
             ForEach(section) { entry in
@@ -51,6 +52,7 @@ struct RowContextMenuContent: View {
         switch entry.keyHint {
         case .returnKey: base.keyboardShortcut(.return, modifiers: [])
         case .optionReturn: base.keyboardShortcut(.return, modifiers: .option)
+        case .optionCommandReturn: base.keyboardShortcut(.return, modifiers: [.option, .command])
         case nil: base
         }
     }
@@ -92,6 +94,9 @@ enum RowMenuPresenter {
         guard entry.submenu.isEmpty else {
             let parent = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
             parent.image = NSImage(systemSymbolName: entry.systemImage, accessibilityDescription: nil)
+            // A submenu parent can still advertise a hotkey (the ⌥⌘↩ "paste with last transform"
+            // applies to the Transform submenu). NSMenu shows the equivalent on the parent row.
+            applyKeyHint(entry.keyHint, to: parent)
             let sub = NSMenu()
             sub.autoenablesItems = false
             for child in entry.submenu { sub.addItem(item(for: child, onAction: onAction)) }
@@ -102,17 +107,24 @@ enum RowMenuPresenter {
             if let action = entry.action { onAction(action) }
         }
         item.image = NSImage(systemSymbolName: entry.systemImage, accessibilityDescription: nil)
-        switch entry.keyHint {
+        applyKeyHint(entry.keyHint, to: item)
+        return item
+    }
+
+    private static func applyKeyHint(_ hint: RowMenuEntry.KeyHint?, to item: NSMenuItem) {
+        switch hint {
         case .returnKey:
             item.keyEquivalent = "\r"
             item.keyEquivalentModifierMask = []      // default is .command; clear it
         case .optionReturn:
             item.keyEquivalent = "\r"
             item.keyEquivalentModifierMask = [.option]
+        case .optionCommandReturn:
+            item.keyEquivalent = "\r"
+            item.keyEquivalentModifierMask = [.option, .command]
         case nil:
             break
         }
-        return item
     }
 }
 #endif

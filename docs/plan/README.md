@@ -20,7 +20,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 3 | [FTS5 search](feature-03-fts5-search.md) | Done | F1 |
 | 4 | [Masked-while-recording wiring](feature-04-masked-while-recording.md) | Done (user live pass pending) | none |
 | 5 | [Lock, Touch ID & panic](feature-05-lock-touchid-panic.md) | Done (user live pass pending) | none |
-| 6 | [Paste transform engine](feature-06-paste-transform-engine.md) | Planned | none |
+| 6 | [Paste transform engine](feature-06-paste-transform-engine.md) | Done (engine + built-ins + JS sandbox; authoring UI deferred) | none |
 | 7 | [macOS 26 detect APIs](feature-07-macos26-detect-apis.md) | Planned | none |
 | 8 | [NaturalLanguage PII tagging](feature-08-natural-language-pii.md) | Planned | none |
 | 9 | [OCR image text (Vision)](feature-09-ocr-image-text.md) | Done | F3 |

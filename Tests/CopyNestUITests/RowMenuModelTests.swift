@@ -189,17 +189,87 @@ final class RowMenuModelTests: XCTestCase {
         XCTAssertTrue(otherDestructive.isEmpty, "only Delete is destructive")
     }
 
-    // 11. The five unbuilt entries are absent (hidden, not disabled): their backing
-    // features do not exist. feature-06 will deliberately break this by adding Transform.
+    // 11. The remaining unbuilt entries are absent (hidden, not disabled): their backing
+    // features do not exist. feature-06 added "Paste with transform" (now dropped from this
+    // set and covered by the transform-submenu cases below); the other four stay absent.
     func testUnbuiltEntriesAreAbsent() {
         // Exercise both a plain and a link row so neither shape sneaks one in.
         for row in [makeRow(), makeRow(primaryType: .link), makeRow(primaryType: .credential)] {
             let titles = Set(RowMenuModel.sections(for: row, isLocked: false).flatMap { $0 }.map(\.title))
             for absent in ["Add tag\u{2026}", "Add tag...", "Move to Secure",
                            "Edit before paste\u{2026}", "Edit before paste...",
-                           "Paste with transform", "Save to file\u{2026}", "Save to file..."] {
+                           "Save to file\u{2026}", "Save to file..."] {
                 XCTAssertFalse(titles.contains(absent), "\(absent) must not appear (its feature is not built)")
             }
+        }
+    }
+
+    // MARK: - feature-06: the "Paste with transform" submenu
+
+    // 13. A non-secret row with available transforms gains the "Paste with transform"
+    // submenu; its children are exactly the handed-in transform list, each dispatching
+    // .pasteWithTransform(id).
+    func testPlainRowShowsTransformSubmenu() {
+        let transforms: [Transform] = [.builtin(.trimWhitespace), .builtin(.jsonPretty)]
+        let sections = RowMenuModel.sections(for: makeRow(), isLocked: false, transforms: transforms)
+
+        let parent = entry(sections, id: "transform")
+        XCTAssertNotNil(parent, "a non-secret row with transforms gains the submenu parent")
+        XCTAssertEqual(parent?.title, "Paste with transform")
+        XCTAssertNil(parent?.action, "the submenu parent carries no direct action")
+        XCTAssertEqual(parent?.keyHint, .optionCommandReturn, "the parent advertises the ⌥⌘↩ last-transform hint")
+
+        XCTAssertEqual(parent?.submenu.map(\.title), ["Trim & collapse whitespace", "JSON pretty-print"],
+                       "the children list the handed-in transforms")
+        XCTAssertEqual(parent?.submenu.compactMap(\.action),
+                       [.pasteWithTransform(BuiltinTransform.trimWhitespace.id),
+                        .pasteWithTransform(BuiltinTransform.jsonPretty.id)],
+                       "each child dispatches pasteWithTransform with its id")
+        XCTAssertTrue(parent?.submenu.allSatisfy { $0.keyHint == nil } ?? false,
+                      "the children carry no key hint (the hint lives on the parent)")
+    }
+
+    // 14. THE invariant at the menu layer: a secret-shaped row (credential or redacted) is
+    // offered NO transform entry, because a credential is never transformed. Even with a full
+    // transform list, the entry must be absent.
+    func testSecretShapedRowHidesTransformSubmenu() {
+        let transforms: [Transform] = [.builtin(.trimWhitespace)]
+        for secret in [makeRow(primaryType: .credential), makeRow(primaryType: .text, redacted: true)] {
+            let sections = RowMenuModel.sections(for: secret, isLocked: false, transforms: transforms)
+            XCTAssertNil(entry(sections, id: "transform"),
+                         "a secret-shaped row must not offer Paste with transform (a credential is never transformed)")
+            // It is still a normal menu otherwise (the gate is at action time, not visibility).
+            XCTAssertNotNil(entry(sections, id: "paste"), "the row is still pasteable (gated, not hidden)")
+        }
+    }
+
+    // 15. An empty transforms list omits the entry entirely (no dead submenu parent).
+    func testNoTransformsHidesSubmenu() {
+        let sections = RowMenuModel.sections(for: makeRow(), isLocked: false, transforms: [])
+        XCTAssertNil(entry(sections, id: "transform"), "no transforms available -> no submenu parent")
+        // And the default (no transforms arg) also omits it, so pre-feature-06 callers are unchanged.
+        XCTAssertNil(entry(RowMenuModel.sections(for: makeRow(), isLocked: false), id: "transform"),
+                     "the defaulted (empty) transforms list surfaces no submenu")
+    }
+
+    // 16. The children are the built-ins plus ONLY enabled user scripts: built through the
+    // same TransformConfig.availableTransforms() the app feeds the model, so a disabled script
+    // never reaches the menu (defense in depth on the store's enabled gate).
+    func testTransformSubmenuListsBuiltinsAndEnabledScriptsOnly() {
+        let enabled = UserScript(name: "Shout", source: "function transform(i){ return i.toUpperCase() }", enabled: true)
+        let disabled = UserScript(name: "Hidden", source: "function transform(i){ return i }", enabled: false)
+        let config = TransformConfig(userScripts: [enabled, disabled])
+        let transforms = config.availableTransforms()
+
+        let sections = RowMenuModel.sections(for: makeRow(), isLocked: false, transforms: transforms)
+        let childTitles = entry(sections, id: "transform")?.submenu.map(\.title) ?? []
+
+        XCTAssertEqual(childTitles.count, BuiltinTransform.allCases.count + 1,
+                       "the 8 built-ins plus the one ENABLED script")
+        XCTAssertTrue(childTitles.contains("Shout"), "the enabled user script appears")
+        XCTAssertFalse(childTitles.contains("Hidden"), "the disabled user script is excluded")
+        for builtin in BuiltinTransform.allCases {
+            XCTAssertTrue(childTitles.contains(builtin.title), "\(builtin.title) is offered")
         }
     }
 

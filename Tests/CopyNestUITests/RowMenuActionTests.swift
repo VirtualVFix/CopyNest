@@ -76,7 +76,7 @@ final class RowMenuActionTests: XCTestCase {
     private func makeVM(
         gate: AuthGating?,
         settings: AppSettings = .default,
-        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
+        onPaste: @escaping (UUID, Bool, TransformID?) -> Void = { _, _, _ in },
         onCopy: @escaping (UUID) -> Void = { _ in },
         onSetTTL: @escaping (UUID, TimeInterval?) -> Void = { _, _ in },
         urlOpener: @escaping @MainActor (URL) -> Void = { _ in },
@@ -172,7 +172,7 @@ final class RowMenuActionTests: XCTestCase {
     // 1. `.paste` dispatches to the paste path with the full-format flag.
     func testPerformPasteRoutesToOnPasteFullFormat() async throws {
         var pasted: [(UUID, Bool)] = []
-        let (vm, store, _, crypto, _) = try makeVM(gate: FakeAuthGate(result: true), onPaste: { pasted.append(($0, $1)) })
+        let (vm, store, _, crypto, _) = try makeVM(gate: FakeAuthGate(result: true), onPaste: { id, asPlain, _ in pasted.append((id, asPlain)) })
         let id = try await insertTextItem("plain", into: store, crypto: crypto)
         await vm.reload()
 
@@ -186,7 +186,7 @@ final class RowMenuActionTests: XCTestCase {
     // 2. `.pastePlainText` dispatches with the plain-text flag set.
     func testPerformPastePlainRoutesAsPlainText() async throws {
         var pasted: [(UUID, Bool)] = []
-        let (vm, store, _, crypto, _) = try makeVM(gate: FakeAuthGate(result: true), onPaste: { pasted.append(($0, $1)) })
+        let (vm, store, _, crypto, _) = try makeVM(gate: FakeAuthGate(result: true), onPaste: { id, asPlain, _ in pasted.append((id, asPlain)) })
         let id = try await insertTextItem("plain", into: store, crypto: crypto)
         await vm.reload()
 
@@ -202,7 +202,7 @@ final class RowMenuActionTests: XCTestCase {
         var pasted = false, copied = false, ttlSet = false, settingsPropagated = false, opened = false, closed = false
         let (vm, store, _, crypto, _) = try makeVM(
             gate: gate,
-            onPaste: { _, _ in pasted = true },
+            onPaste: { _, _, _ in pasted = true },
             onCopy: { _ in copied = true },
             onSetTTL: { _, _ in ttlSet = true },
             urlOpener: { _ in opened = true },
@@ -491,6 +491,106 @@ final class RowMenuActionTests: XCTestCase {
         await vm.openURLTask?.value
 
         XCTAssertTrue(opener.opened.isEmpty, "an expired row's fullPreview is nil, so Open URL opens nothing")
+    }
+
+    // MARK: - feature-06: Paste with transform (dispatch + the last-transform memory)
+
+    // 19. `.pasteWithTransform(id)` routes through the gated paste seam and reaches onPaste
+    // carrying the transform id (so the app can resolve it). A non-secret row delivers
+    // synchronously, exactly like a plain paste.
+    func testPasteWithTransformRoutesToOnPasteWithID() async throws {
+        var pasted: [(UUID, Bool, TransformID?)] = []
+        let (vm, store, _, crypto, _) = try makeVM(gate: FakeAuthGate(result: true),
+                                                   onPaste: { pasted.append(($0, $1, $2)) })
+        let id = try await insertTextItem("transform me", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.performMenuAction(.pasteWithTransform(BuiltinTransform.trimWhitespace.id), rowID: id)
+
+        XCTAssertNil(vm.pasteGateTask, "a non-secret transform paste spawns no gate task")
+        XCTAssertEqual(pasted.count, 1, "onPaste fires once")
+        XCTAssertEqual(pasted.first?.0, id)
+        XCTAssertEqual(pasted.first?.1, false, "a transform paste is full-format mode (asPlainText == false)")
+        XCTAssertEqual(pasted.first?.2, BuiltinTransform.trimWhitespace.id, "the transform id rides through the seam")
+    }
+
+    // 20. The pick is recorded as the session's last transform (the ⌥⌘↩ memory).
+    func testPasteWithTransformRecordsLastTransform() async throws {
+        let (vm, store, _, crypto, _) = try makeVM(gate: FakeAuthGate(result: true))
+        let id = try await insertTextItem("remember the transform", into: store, crypto: crypto)
+        await vm.reload()
+        XCTAssertNil(vm.lastTransformID, "precondition: no last transform yet")
+
+        vm.pasteWithTransform(rowID: id, transform: BuiltinTransform.jsonMinify.id)
+
+        XCTAssertEqual(vm.lastTransformID, BuiltinTransform.jsonMinify.id, "the pick becomes the session's last transform")
+    }
+
+    // 21. The credential gate STILL runs before a transform paste: a secret-shaped row with
+    // the gate on fires onPaste only after a passing auth (the transform never bypasses the
+    // gate). This is belt-and-braces alongside the menu hiding the entry for secret rows.
+    func testPasteWithTransformSecretRowGatesFirst() async throws {
+        let gate = FakeAuthGate(result: true)
+        var pasted: [(UUID, Bool, TransformID?)] = []
+        let (vm, store, _, crypto, _) = try makeVM(gate: gate, onPaste: { pasted.append(($0, $1, $2)) })
+        let id = try await insertCredentialItem("ghp_transformasecret00000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteWithTransform(rowID: id, transform: BuiltinTransform.trimWhitespace.id)
+        XCTAssertTrue(pasted.isEmpty, "the paste is deferred behind the auth gate, not fired synchronously")
+        await vm.pasteGateTask?.value
+
+        XCTAssertEqual(pasted.count, 1, "onPaste fires once, only after the gate passed")
+        XCTAssertEqual(pasted.first?.2, BuiltinTransform.trimWhitespace.id, "the transform id still rides through")
+        XCTAssertEqual(gate.reasons, ["paste a stored credential"], "the credential gate ran before the transform paste")
+    }
+
+    // 21b. A failing gate on a secret transform paste never reaches onPaste (fail closed):
+    // the transform cannot smuggle a credential past the gate.
+    func testPasteWithTransformSecretGateFailDoesNotPaste() async throws {
+        let gate = FakeAuthGate(result: false)
+        var pasted = false
+        let (vm, store, _, crypto, _) = try makeVM(gate: gate, onPaste: { _, _, _ in pasted = true })
+        let id = try await insertCredentialItem("ghp_nogatebypass000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteWithTransform(rowID: id, transform: BuiltinTransform.trimWhitespace.id)
+        await vm.pasteGateTask?.value
+
+        XCTAssertFalse(pasted, "a failed gate never fires onPaste, even for a transform paste")
+        XCTAssertEqual(gate.reasons.count, 1, "the gate was consulted once before any paste")
+    }
+
+    // 22. The ⌥⌘↩ path: with a seeded lastTransformID, pasteSelected(transform:) threads it
+    // through to onPaste (the "paste with last transform" hotkey).
+    func testPasteSelectedWithLastTransformPastesThroughIt() async throws {
+        var pasted: [(UUID, Bool, TransformID?)] = []
+        let (vm, store, _, crypto, _) = try makeVM(gate: FakeAuthGate(result: true),
+                                                   onPaste: { pasted.append(($0, $1, $2)) })
+        let id = try await insertTextItem("paste with last", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(id)
+        let last = BuiltinTransform.base64Encode.id
+
+        vm.pasteSelected(asPlainText: false, transform: last)
+
+        XCTAssertEqual(pasted.count, 1, "the ⌥⌘↩ path fires onPaste once")
+        XCTAssertEqual(pasted.first?.0, id)
+        XCTAssertEqual(pasted.first?.2, last, "the last transform id is threaded through pasteSelected")
+    }
+
+    // 23. The lock wipe nils lastTransformID: the ⌥⌘↩ memory is session state, dropped on lock
+    // like every other in-memory plaintext holder.
+    func testLockWipeClearsLastTransform() async throws {
+        let (vm, store, _, crypto, _) = try makeVM(gate: FakeAuthGate(result: true))
+        let id = try await insertTextItem("then lock", into: store, crypto: crypto)
+        await vm.reload()
+        vm.pasteWithTransform(rowID: id, transform: BuiltinTransform.urlDecode.id)
+        XCTAssertNotNil(vm.lastTransformID, "precondition: a last transform was recorded")
+
+        vm.setLocked(true)
+
+        XCTAssertNil(vm.lastTransformID, "locking wipes the session's last-transform memory")
     }
 }
 #endif

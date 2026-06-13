@@ -17,6 +17,7 @@ enum RowMenuAction: Equatable {
     case copyWithoutPasting
     case togglePin
     case setTTL(RowMenuTTL)
+    case pasteWithTransform(TransformID)   // feature-06
     case openURL
     case neverCaptureFromApp
     case showDetails
@@ -59,8 +60,9 @@ struct RowMenuEntry: Identifiable, Equatable {
     var submenu: [RowMenuEntry] = []
 
     enum KeyHint: Equatable {
-        case returnKey       // ↩
-        case optionReturn    // ⌥↩
+        case returnKey            // ↩
+        case optionReturn         // ⌥↩
+        case optionCommandReturn  // ⌥⌘↩ (paste with the last transform; feature-06)
     }
 }
 
@@ -73,7 +75,10 @@ enum RowMenuModel {
     /// Sections in display order; renderers put a separator between sections.
     /// Empty while locked: the locked panel renders no rows and the ⌘. handler sits
     /// behind the lock gate, so this is defense in depth, not the primary barrier.
-    static func sections(for row: HistoryRow, isLocked: Bool) -> [[RowMenuEntry]] {
+    /// `transforms` is the available list (built-ins + enabled user scripts) the app passes
+    /// from the TransformStore; it defaults to empty so callers that predate feature-06 (and the
+    /// existing matrix tests) compile unchanged and surface no transform submenu.
+    static func sections(for row: HistoryRow, isLocked: Bool, transforms: [Transform] = []) -> [[RowMenuEntry]] {
         guard !isLocked else { return [] }
         var sections: [[RowMenuEntry]] = []
 
@@ -99,6 +104,23 @@ enum RowMenuModel {
                                           systemImage: "timer", action: .setTTL($0))
                          })
         ])
+
+        // "Paste with transform" submenu: a credential cannot be transformed (the done-criterion),
+        // so it is offered ONLY for non-secret rows, and only when at least one transform exists.
+        // The ⌥⌘↩ hint sits on the submenu PARENT (the hotkey applies the last transform); the
+        // children carry no hint.
+        if !isSecretShaped(row), !transforms.isEmpty {
+            sections.append([
+                RowMenuEntry(id: "transform", title: "Paste with transform",
+                             systemImage: "wand.and.stars",
+                             keyHint: .optionCommandReturn,
+                             submenu: transforms.map { t in
+                                 RowMenuEntry(id: "transform-\(t.id.rawValue)", title: t.displayTitle,
+                                              systemImage: "wand.and.stars",
+                                              action: .pasteWithTransform(t.id))
+                             })
+            ])
+        }
 
         // Open URL only for link rows that are not secret-shaped: a redacted or
         // credential-labelled link must not offer a content-reading action. The read

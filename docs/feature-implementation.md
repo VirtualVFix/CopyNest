@@ -18,7 +18,8 @@ It is the implementation companion to the three design documents:
 
 When this doc and the code disagree, the code wins and this doc is updated. The
 status column was checked against `Sources/CopyNestCore/` and
-`Sources/CopyNestUI/` on 2026-06-08.
+`Sources/CopyNestUI/` on 2026-06-13 (after fix-03, ui-05, feature-03/04/05/06/09,
+ui-07).
 
 ---
 
@@ -67,7 +68,7 @@ What exists today, grouped by area, with the file that owns it.
 | Source deny-list (never capture from app X) | Shipped | `Models/Settings.swift` `deniedBundleIDs`, `CaptureCoordinator.handle` |
 | Classifier: 12 regex formats + Luhn | Shipped | `Classifier/FormatMatcher.swift`, `Luhn` |
 | Classifier: Shannon entropy layer | Shipped | `Classifier/ShannonEntropy.swift`, `Classifier/Classifier.swift` |
-| NaturalLanguage PII tagging layer | Planned | absent |
+| NaturalLanguage PII tagging layer | Planned | absent (feature-08) |
 | OCR (Vision) over image clips | Planned | absent |
 | macOS 26 `detectPatterns` / `detectValues` / `accessBehavior` | Planned | absent |
 | Screenshot relay (watched folders, FSEvents) | Shipped | `Capture/ScreenshotWatcher.swift`, `Capture/WatchedFolder.swift`, `Security/FolderAccess.swift`, `Settings/WatchedFoldersList.swift` |
@@ -82,16 +83,16 @@ What exists today, grouped by area, with the file that owns it.
 | GRDB store: capacity cap, dedupe, pin | Shipped | `Storage/ClipStore.swift`, `Storage/HistoryQuery.swift` |
 | Per-category TTL + purge | Shipped | `categoryTTLs` set the TTL; expired unpinned rows are hidden by the query gate (`HistoryQuery.recent`/`pasteRequest`) and `ClipStore.purgeExpired` runs on every capture and panel open (fix-02) |
 | Decrypted preview text on rows | Shipped | `HistoryQuery.previewText` (feature-01); secret rows masked before decrypt |
-| FTS5 search over content + OCR | Planned | absent |
+| FTS5 search over content + OCR | Shipped | in-memory trigram `Storage/SearchIndex.swift` (feature-03) + OCR payload via `Transform`-free `indexableEntries` (feature-09) |
 | SQLCipher whole-DB encryption | Planned | `prepareDatabase` no-op; `PRAGMA key` commented out |
 | Secure Enclave key wrap | Planned | absent (key is a plain Keychain item) |
 | Panel screen-capture opt-out (`sharingType = .none`) | Shipped | `Panel/PanelWindow.swift` |
 | Screen-recording detection | Shipped | `Security/ScreenRecordingDetector.swift` (heuristic); feeds the panel VM via AppDelegate (fix-02) |
 | Masked-while-recording mode | Shipped (feature-04) | rows, strip, pane, and peek mask + banner while recording; SCStream deliberately not used (TCC prompt); Touch ID re-reveal is feature-05 |
 | Credential masking render (`▓▓▓`) | Shipped | `Panel/HistoryRowView.swift` |
-| Credential inline reveal + Touch ID | Planned | no `LocalAuthentication` anywhere |
-| Idle auto-lock + panic wipe | Partial | `AppDelegate.lockNow` hides panel only, no memory wipe |
-| Touch-ID-to-open lock screen | Planned | settings flags exist, unused |
+| Credential inline reveal + Touch ID | Shipped | `Security/AuthGate.swift` + the eye / ⌘R reveal, gated (feature-05) |
+| Idle auto-lock + panic wipe | Shipped | `lockNow` wipes the VM plaintext + search index; ⌃⌥⌘L panic + idle timer (feature-05) |
+| Touch-ID-to-open lock screen | Shipped | `Panel/LockView.swift` + `requireTouchIDOnOpen` (feature-05) |
 
 ### C. History panel & view settings
 
@@ -99,12 +100,12 @@ What exists today, grouped by area, with the file that owns it.
 |---|---|---|
 | ⌥⌘V history panel (search header, rows, footer) | Shipped | `Panel/HistoryPanelView.swift`, `PanelWindow.swift`, `HistoryPanelViewModel.swift`, `HistoryRowView.swift` |
 | Category pills + live filtering | Shipped | `Components/CategoryPill.swift`, `HistoryPanelViewModel` |
-| Search (substring) | Partial | `HistoryQuery` LIKE on app/bundle + `HistoryPanelViewModel.refilter` substring over the decrypted preview; FTS5 is feature-03 |
+| Search (content, trigram FTS5) | Shipped | in-memory `SearchIndex` over decrypted text, narrows the gated rows; source-app union + highlight (feature-03) |
 | Global hotkey + LaunchAgent | Shipped | `KeyboardShortcuts` global ⌥⌘V (rebindable); `SMAppService` login item via `LoginItem/` (feature-02) |
 | View settings (tab + popover, one source of truth) | Shipped | `Settings/SettingsView.swift` View tab + panel popover share `ViewSettingsControls` (ui-01) |
 | Paste on select | Shipped (logic) | `HistoryPanelViewModel.tapAction` (ui-03); the toggle enables with ui-05 |
-| Preview pane (master-detail) | Planned | ui-05 in progress |
-| Preview peek (Space) | Planned | ui-05 in progress |
+| Preview pane (master-detail) | Shipped | `Panel/DetailPaneView.swift` + mask-gated `fullPreview` (ui-05) |
+| Preview peek (Space) | Shipped | in-list peek via `togglePeek` (ui-05) |
 | Row density (compact / comfortable / rich) | Shipped | `Panel/RowAppearance.swift` `RowDensityMetrics` (ui-04) |
 | Type indicator: icon chip | Shipped | `HistoryRowView` |
 | Type indicator: color-bar option | Shipped | `Panel/RowAppearance.swift` `indicatorColor` (ui-04) |
@@ -121,7 +122,7 @@ What exists today, grouped by area, with the file that owns it.
 | Auto-paste (synthesized ⌘V via `CGEventPost`) | Shipped | `Security/AutoPaster.swift` |
 | Accessibility gate (`AXIsProcessTrusted`) | Shipped | `Security/AccessibilityPermission.swift` |
 | Format preservation (all UTIs vs plain text) | Shipped | `PasteCoordinator.Mode` |
-| Paste transform (JavaScriptCore + built-ins) | Planned | absent |
+| Paste transform (JavaScriptCore + built-ins) | Shipped (feature-06: engine + 8 built-ins + user-JS sandbox + ⌥⌘↩; authoring UI deferred) | `CopyNestCore/Transform/` |
 
 ### E. Menu bar, onboarding, settings
 
@@ -140,7 +141,7 @@ What exists today, grouped by area, with the file that owns it.
 
 | Feature | Status | Location |
 |---|---|---|
-| Paste transform | Planned | absent |
+| Paste transform | Shipped (feature-06) | `CopyNestCore/Transform/{Transform,TransformEngine}.swift`, `Storage/TransformStore.swift` |
 | Update notes (window / popover / banner) | Planned | absent; no `lastSeenVersion` field |
 | About window (custom) | Partial | `AppDelegate.showAbout` calls `orderFrontStandardAboutPanel` |
 | Acknowledgements sheet | Planned | absent |
@@ -173,7 +174,7 @@ string.
 | `LocalAuthentication` (`LAContext`) | Framework, no entitlement on macOS | Touch ID open + reveal | yes | yes | Planned |
 | `CGWindowListCopyWindowInfo` | CoreGraphics API | recording detection (owner-name heuristic) | owner name: no permission; window title: needs Screen Recording | same | Partial |
 | `ScreenCaptureKit` `SCStream` | Framework + Screen Recording TCC | precise recording detection (alternative) | Screen Recording prompt | Screen Recording prompt | Not used, deliberately |
-| `JavaScriptCore` (`JSContext`) | Framework, no entitlement | paste transform | yes | yes | Planned |
+| `JavaScriptCore` (`JSContext`) | Framework, no entitlement | paste transform | yes | yes | Shipped (feature-06; watchdog uses a private JSC symbol via the `CJSCPrivate` shim, see §4 risk) |
 | `com.apple.security.cs.allow-jit` | Hardened Runtime entitlement (optional) | JSC JIT speed (falls back to interpreter without it) | yes | yes | Optional |
 | `SMAppService` login item / LaunchAgent | ServiceManagement, no entitlement | launch at login, background capture | yes | yes | Planned |
 | `KeyboardShortcuts` / `RegisterEventHotKey` | Carbon hotkey, sandbox-safe, no entitlement | global ⌥⌘V | yes | yes | Declared, unused |
@@ -221,6 +222,7 @@ are ordered by how likely they are to draw a reviewer question.
 | Auto-paste (synthesized ⌘V) | **Moderate–high** | Simulating keystrokes into another app reads as automation; reviewers may ask what it is for. | Reviewer notes + 30-second demo. Accessibility is a runtime grant, not review-gated. Fallback: default the toggle **off** and present it as advanced (a one-line change). See design §7.5. |
 | Pasteboard read | **Moderate** | A clipboard manager reads `NSPasteboard` outside a paste gesture. | Clear `NSPasteboardUsageDescription`, `accessBehavior` "always allow" requested once in onboarding, detect-before-read so reads are minimal. Apple permits clipboard managers. |
 | Paste transform (run user JS) | **Moderate** | Guideline 2.5.2 forbids downloading and running code that changes app behavior. | Scripts run in Apple's `JavaScriptCore` sandbox (no `require`, fs, network, or `process`), are user-authored or bundled, never fetched by default, and only reshape pasted text. They do not change the app's purpose. Imported scripts start disabled and show their source. |
+| Paste transform watchdog (private JSC symbol) | **Moderate (2.5.1, distribution decision)** | The ~200 ms runaway-script abort uses `JSContextGroupSetExecutionTimeLimit`, a JavaScriptCore symbol exported in the binary but declared only in WebKit's private `JSContextRefPrivate.h` (re-declared via the `CJSCPrivate` shim). Private-API use is a **2.5.1** rejection vector for the Mac App Store, separate from the 2.5.2 framing above. | **Recommended:** distribute as Developer ID / notarized (option c), which keeps the App Sandbox but is not gated by 2.5.1 — the natural fit for a security utility. If the Mac App Store is later required, fall back to a public-API cooperative interrupt (a `Task` timeout abandoning the JS thread; weaker, leaks the thread on a true `while(true)` until process exit). The current watchdog is the strongest *technical* choice; the call is a distribution decision, not a code fix. See feature-06 plan + `findings.md`. |
 | Screen-recording masked mode | **Low** | Uses `CGWindowList` owner names only. | No Screen Recording TCC prompt; no `SCStream`. Purely a privacy feature, which review favors. |
 | Screenshot relay | **Low** | Watches user-granted folders. | Standard security-scoped-bookmark pattern; the user grants each folder explicitly. |
 | CloudKit E2EE sync | **Low** | Needs the iCloud entitlement set and a provisioned container. | Standard CloudKit private DB. Ciphertext only; document the zero-knowledge model in review notes. |

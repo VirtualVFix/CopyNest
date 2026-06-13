@@ -1,6 +1,6 @@
 # Feature 06 · Paste transform engine
 
-**Track:** Feature  **Order:** 6  **Status:** Planned  **Depends on:** none
+**Track:** Feature  **Order:** 6  **Status:** Done (2026-06-13, see PROGRESS.md; App Store 2.5.1 distribution note in findings.md)  **Depends on:** none
 
 ## Goal
 

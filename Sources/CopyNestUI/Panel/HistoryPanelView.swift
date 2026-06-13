@@ -117,6 +117,17 @@ public struct HistoryPanelView: View {
                 return nil
             }
 
+            // ⌥⌘↩ -> paste the selected row with the last-used transform (feature-06). Placed
+            // BEFORE the bare Return handler so ⌥⌘↩ is not read as a plain ⌥↩ plain-text paste.
+            // No-ops when there is no last transform this session.
+            if event.keyCode == 36, flags.contains(.command), flags.contains(.option) {
+                MainActor.assumeIsolated {
+                    guard let last = viewModel.lastTransformID else { return }
+                    viewModel.pasteSelected(asPlainText: false, transform: last)
+                }
+                return nil
+            }
+
             if event.keyCode == 36 { // Return -> paste selected; ⌥↩ -> plain text
                 MainActor.assumeIsolated { viewModel.pasteSelected(asPlainText: isOption) }
                 return nil
@@ -199,7 +210,8 @@ public struct HistoryPanelView: View {
               let id = viewModel.selectedID,
               let row = viewModel.rows.first(where: { $0.id == id })
         else { return }
-        let sections = RowMenuModel.sections(for: row, isLocked: viewModel.isLocked)
+        let sections = RowMenuModel.sections(for: row, isLocked: viewModel.isLocked,
+                                             transforms: viewModel.availableTransforms)
         let frame = selectedRowFrame
         DispatchQueue.main.async { [viewModel] in
             RowMenuPresenter.popUp(sections: sections, at: frame, in: window) { action in

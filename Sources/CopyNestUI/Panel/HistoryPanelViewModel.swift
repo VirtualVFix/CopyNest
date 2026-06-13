@@ -54,6 +54,14 @@ public final class HistoryPanelViewModel: ObservableObject {
     @Published public var isMaskedForRecording: Bool = false
     @Published public var showsAccessibilityHint: Bool = false
     @Published public var cloudStatusText: String = "Synced"
+    /// The transforms the row menu offers (built-ins + enabled user scripts), handed in by the
+    /// app from the TransformStore. Set once at init and read at menu-build time; not @Published
+    /// because it never changes during a session (a future live-reload would add that).
+    public private(set) var availableTransforms: [Transform] = []
+    /// The most-recently-applied transform this session, for the ⌥⌘↩ "paste with last transform"
+    /// hotkey. In-memory only (no persisted "last transform" in v1; see Non-goals). Cleared by
+    /// the lock wipe like any session state.
+    public private(set) var lastTransformID: TransformID?
     /// Which layout the panel renders: the wide-short quick strip or the full list.
     /// Default `.full` so a VM built without quick-strip (every test, and a
     /// non-quick-strip user) behaves exactly as today. Set from settings on every open
@@ -113,8 +121,9 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// fan out). Defaulted to a no-op so tests can build a view model without it.
     private let onSettingsChange: (AppSettings) -> Void
     /// Asks the app to paste a row by id (the app owns decrypt + pasteboard + ⌘V).
-    /// Args: row id, and whether to paste plain text only. No-op default for tests.
-    private let onPaste: (UUID, Bool) -> Void
+    /// Args: row id, whether to paste plain text only, and the transform to apply (nil = a plain
+    /// paste, or a source-app rule the app decides; feature-06). No-op default for tests.
+    private let onPaste: (UUID, Bool, TransformID?) -> Void
     /// Asks the app to pin/unpin a row. The app reads the row's current `pinned` and
     /// writes the negation (single writer), then refreshes the panel. No-op default.
     private let onPin: (UUID) -> Void
@@ -160,12 +169,13 @@ public final class HistoryPanelViewModel: ObservableObject {
         authGate: AuthGating? = nil,
         onClose: @escaping () -> Void = {},
         onSettingsChange: @escaping (AppSettings) -> Void = { _ in },
-        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
+        onPaste: @escaping (UUID, Bool, TransformID?) -> Void = { _, _, _ in },
         onPin: @escaping (UUID) -> Void = { _ in },
         onDelete: @escaping (UUID) -> Void = { _ in },
         onCopy: @escaping (UUID) -> Void = { _ in },
         onSetTTL: @escaping (UUID, TimeInterval?) -> Void = { _, _ in },
         urlOpener: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) },
+        availableTransforms: [Transform] = [],
         onUnlock: @escaping () -> Void = {},
         onIdleLock: @escaping () -> Void = {}
     ) {
@@ -183,6 +193,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         self.onCopy = onCopy
         self.onSetTTL = onSetTTL
         self.urlOpener = urlOpener
+        self.availableTransforms = availableTransforms
         self.onUnlock = onUnlock
         self.onIdleLock = onIdleLock
         // Use the values the publishers deliver, never self.searchText / self.activeFilter.
@@ -209,11 +220,11 @@ public final class HistoryPanelViewModel: ObservableObject {
         Binding(get: { self.settings }, set: { self.setSettings($0) })
     }
 
-    /// Paste the currently selected row. `asPlainText` maps to ⌥↩. No-op if nothing
-    /// is selected (e.g. an empty list).
-    public func pasteSelected(asPlainText: Bool) {
+    /// Paste the currently selected row. `asPlainText` maps to ⌥↩. `transform` carries the
+    /// ⌥⌘↩ "last transform" id (nil for a plain ↩/⌥↩). No-op if nothing is selected.
+    public func pasteSelected(asPlainText: Bool, transform: TransformID? = nil) {
         guard let id = selectedID else { return }
-        requestPaste(id: id, asPlainText: asPlainText)
+        requestPaste(id: id, asPlainText: asPlainText, transform: transform)
     }
 
     /// Paste the row at a zero-based position in the visible list (the quick-number
@@ -235,9 +246,9 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// gate on must pass auth before onPaste fires; a row revealed this session is
     /// pre-authed (revealedContent[id] is the proof of a seconds-old grant). Closes
     /// the infra-02 deferral of Touch-ID-gated credential paste.
-    private func requestPaste(id: UUID, asPlainText: Bool) {
+    private func requestPaste(id: UUID, asPlainText: Bool, transform: TransformID? = nil) {
         deliverGated(id: id, reason: "paste a stored credential") { [weak self] in
-            self?.onPaste(id, asPlainText)
+            self?.onPaste(id, asPlainText, transform)
         }
     }
 
@@ -250,6 +261,15 @@ public final class HistoryPanelViewModel: ObservableObject {
         deliverGated(id: id, reason: "copy a stored credential") { [weak self] in
             self?.onCopy(id)
         }
+    }
+
+    /// "Paste with transform" (the ui-07 menu entry + ⌥⌘↩). Records the pick as the session's
+    /// last transform (for ⌥⌘↩), then funnels through the same gated path as a plain paste. A
+    /// concealed row never reaches a transform app-side, and the menu also never offers this
+    /// entry for a secret-shaped row, so a credential cannot be transformed.
+    public func pasteWithTransform(rowID: UUID, transform: TransformID) {
+        lastTransformID = transform
+        requestPaste(id: rowID, asPlainText: false, transform: transform)
     }
 
     /// The one content-delivery gate (feature-05's requestPaste, generalized for ui-07's
@@ -316,6 +336,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         searchMatchedRows = []
         selectedID = nil
         searchText = ""               // a typed needle can itself be sensitive (feature-03 rule)
+        lastTransformID = nil         // session state: the ⌥⌘↩ memory drops on lock like the rest
     }
 
     /// Run the auth gate and unlock on success. One attempt in flight at a time (a
@@ -465,6 +486,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         case .copyWithoutPasting: copyRow(id: rowID)
         case .togglePin: togglePin(rowID: rowID)
         case .setTTL(let choice): setTTL(rowID: rowID, choice: choice)
+        case .pasteWithTransform(let id): pasteWithTransform(rowID: rowID, transform: id)
         case .openURL: openLinkRow(id: rowID)
         case .neverCaptureFromApp: neverCaptureFrom(rowID: rowID)
         case .showDetails: showDetails(rowID: rowID)

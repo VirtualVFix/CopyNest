@@ -7,6 +7,36 @@ the security lens: if a finding touches clipboard data, say so.
 
 ## Findings
 
+### The transform watchdog uses a PRIVATE JavaScriptCore symbol: a 2.5.1 distribution decision, not a code fix (2026-06-13)
+
+feature-06's ~200 ms runaway-script abort uses `JSContextGroupSetExecutionTimeLimit`,
+which is exported by the JavaScriptCore binary but declared ONLY in WebKit's private
+`JSContextRefPrivate.h` (the macOS SDK doesn't ship it). CopyNest re-declares the exact
+prototype in the `CJSCPrivate` C shim and links it. The shim's signature was verified
+byte-for-byte against WebKit's real declaration (return type, param order, the
+`bool (JSContextRef, void*)` callback), so there's no ABI risk.
+
+The catch is distribution, not correctness: private-API use is an App Store **Guideline
+2.5.1** rejection vector (Apple's static binary scan sees the undefined symbol). This is
+SEPARATE from the 2.5.2 "downloaded code" concern the plan and `feature-implementation.md`
+§4 already addressed. The security review surfaced it; it was a conscious call, not an
+oversight.
+
+**Recommendation (recorded, not yet actioned):** distribute as Developer ID / notarized,
+which keeps the App Sandbox but isn't gated by 2.5.1 — the natural fit for a clipboard
+security tool. The current watchdog is the strongest *technical* option, so keep it.
+If the Mac App Store becomes a hard requirement, swap the JS watchdog for a public-API
+cooperative interrupt (a `Task` timeout that abandons the JS worker thread; weaker, leaks
+that thread on a true `while(true)` until process exit) BEHIND the `TransformEngine` seam
+so nothing else changes. Do NOT remove the `CJSCPrivate` shim without that replacement in
+place: a JS transform with no watchdog can hang the paste path.
+
+Files: `Sources/CJSCPrivate/`, `Sources/CopyNestCore/Transform/TransformEngine.swift`,
+`Package.swift`, `docs/feature-implementation.md` §4.
+
+Security: positive (the watchdog prevents a runaway user script from hanging the app);
+the only open item is the distribution-channel decision above.
+
 ### One paste-targeting test is order-dependent: `NSRunningApplication.current.processIdentifier` is -1 under `--filter` (2026-06-13)
 
 `PasteCoordinatorTests.testOwnProcessFrontmostDoesNotClobberPreviousTarget` passes

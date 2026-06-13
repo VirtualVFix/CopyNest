@@ -47,6 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var promptedAccessibilityThisSession: Bool = false
     private let loginItems = LoginItemController(manager: SMAppServiceLoginItemManager())
     private let settingsStore = SettingsStore()
+    /// The paste-transform engine and its persisted config (feature-06). The engine runs off the
+    /// main actor; the config holds the user scripts + per-source-app rules loaded in bootstrap.
+    /// Both are nil/empty until bootstrap so a paste before launch finishes simply doesn't transform.
+    private var transformEngine: TransformEngine?
+    private var transformConfig: TransformConfig = .empty
+    private let transformStore = TransformStore()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // LSUIElement equivalent.
@@ -82,6 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // than the in-memory defaults. The login-item flag is re-hydrated from OS
         // state below, since that registration can drift from the stored flag.
         self.settings = settingsStore.load()
+
+        // Load the transforms config and build the engine (feature-06). Default is empty: no
+        // user scripts and no rules, so JS never runs until a user adds and enables a script.
+        transformConfig = transformStore.load()
+        transformEngine = TransformEngine(userScripts: transformConfig.userScripts)
 
         let keyStore = KeychainMasterKeyStore()
         let (key, keyID) = try keyStore.loadOrCreate()
@@ -256,11 +267,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             authGate: SystemAuthGate(),
             onClose: { [weak self] in self?.panel?.hide() },
             onSettingsChange: { [weak self] in self?.update(settings: $0) },
-            onPaste: { [weak self] id, asPlainText in self?.paste(rowID: id, asPlainText: asPlainText) },
+            onPaste: { [weak self] id, asPlainText, transform in
+                self?.paste(rowID: id, asPlainText: asPlainText, transform: transform)
+            },
             onPin: { [weak self] id in self?.pin(rowID: id) },
             onDelete: { [weak self] id in self?.delete(rowID: id) },
             onCopy: { [weak self] id in self?.copy(rowID: id) },
             onSetTTL: { [weak self] id, interval in self?.setTTL(rowID: id, interval: interval) },
+            availableTransforms: transformConfig.availableTransforms(),
             onUnlock: { [weak self] in
                 self?.mustAuthenticateOnOpen = false
                 self?.rebuildSearchIndexIfNeeded()
@@ -316,9 +330,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// re-captured. The panel hides once the paste is queued, EXCEPT when auto-paste needs
     /// the Accessibility grant we don't have: then it stays open showing the hint (a hint on
     /// a hidden panel is useless) and we prompt for the grant once per session.
-    private func paste(rowID: UUID, asPlainText: Bool) {
+    ///
+    /// `transform` is non-nil for an explicit "Paste with transform" pick; when nil, a
+    /// source-app rule may still apply (feature-06). The transform NEVER runs on a concealed
+    /// request (the credential's original plaintext pastes, ConcealedType intact) and produces
+    /// plain-text-only output; the stored clip is never touched (history keeps the original).
+    private func paste(rowID: UUID, asPlainText: Bool, transform: TransformID? = nil) {
         guard let query = historyQuery, let pasteCoordinator else { return }
         let autoPaste = settings.autoPasteEnabled
+        let config = transformConfig
+        let engine = transformEngine
         Task { [weak self] in
             guard let request = try? await query.pasteRequest(for: rowID) else {
                 // The row stopped being pasteable between render and click, usually a TTL
@@ -328,8 +349,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 await self?.refreshPanelIfNeeded()
                 return
             }
+            // The concealed guard is BOTH here (don't even resolve a transform for a secret) and
+            // inside transformedPaste (defense in depth). Resolution precedence lives on the
+            // config: explicit pick first, then a source-app rule, then none.
+            var toWrite = request
+            if !request.concealed, let engine,
+               let picked = config.resolve(explicit: transform, bundleID: request.sourceBundleID) {
+                toWrite = await engine.transformedPaste(request, transform: picked)
+            }
             let result = await pasteCoordinator.paste(
-                request,
+                toWrite,
+                // A transformed request is already plain-text-only; ⌥↩ still forces plain text here.
                 mode: asPlainText ? .plainTextOnly : .fullFormats,
                 autoPasteEnabled: autoPaste
             )
