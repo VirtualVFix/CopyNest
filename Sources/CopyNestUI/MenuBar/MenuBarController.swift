@@ -19,6 +19,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         case quit
         case about
         case pasteLastClip
+        case whatsNew
     }
 
     /// Schedules one MainActor revert after a delay and returns a cancellation handle.
@@ -35,7 +36,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private var isCapturePulsing = false
     private var locked = false
     private var syncBusy = false            // feature-12 stub; never set true in v1
-    private var updateAvailable = false     // ui-10 stub; never set true in v1
+    private var updateAvailable = false     // set by ui-10's unseen-notes flag via updateState
     private let popover = NSPopover()
     private var popoverModel = MenuBarPopoverModel(lastClip: nil)
     /// The last count fed through updateState, so a real capture (count grew) flashes the
@@ -69,7 +70,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         isLocked: Bool,
         lastClip: HistoryRow?,
         isMaskedForRecording: Bool,
-        cloudStatusText: String
+        cloudStatusText: String,
+        updateAvailable: Bool          // ui-10: unseen-notes flag (was a hard-coded-false stub)
     ) {
         // A real capture is the only thing that grows the visible count between two feeds;
         // flash the capturing badge on it (skipped/duplicate copies don't grow the count).
@@ -80,13 +82,15 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         self.paused = paused
         self.syncStatus = syncStatus
         self.locked = isLocked
+        self.updateAvailable = updateAvailable     // resolve() maps this to the indigo sparkle
         self.popoverModel = MenuBarPopoverModel(
             lastClip: lastClip,
             isMaskedForRecording: isMaskedForRecording,
             paused: paused,
             isLocked: isLocked,
             itemCount: itemCount,
-            cloudStatusText: cloudStatusText
+            cloudStatusText: cloudStatusText,
+            updateAvailable: updateAvailable        // drives the popover's What's New row
         )
         // If the popover is open, reflect the fresh model live (e.g. a capture while it's up).
         if popover.isShown { popover.contentViewController = makeContentController() }

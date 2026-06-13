@@ -127,6 +127,18 @@ private struct GeneralTab: View {
             Section {
                 Toggle("Launch CopyNest at login", isOn: $settings.launchAtLogin)
             }
+            Section("Updates") {
+                // Opt-OUT: ticked = don't auto-pop. Binds to the INVERSE of the stored
+                // preference, the same inversion the What's New window's checkbox uses, so
+                // the two never disagree (both write settings.showUpdateNotesOnLaunch).
+                Toggle("Never show update notes again", isOn: Binding(
+                    get: { !settings.showUpdateNotesOnLaunch },
+                    set: { settings.showUpdateNotesOnLaunch = !$0 }
+                ))
+                Text("Turning this off only stops the pop-up. What's New stays in the menu-bar icon, badged, until you've seen the latest notes.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             Section {
                 Toggle("Show menu-bar icon", isOn: .constant(true))
                 Toggle("Start panel in search-focused mode", isOn: .constant(true))

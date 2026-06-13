@@ -54,6 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var transformConfig: TransformConfig = .empty
     private let transformStore = TransformStore()
 
+    // Update notes (ui-10). The loader reads the bundled release-notes.json once (Bundle.module
+    // in production); the store holds the lastSeenVersion marker the launch check advances. The
+    // window is built once and retained, like the Settings window.
+    private let updateNotesStore = UpdateNotesStore()
+    private let releaseNotes = ReleaseNotesLoader()
+    private var whatsNewWindow: NSWindow?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // LSUIElement equivalent.
 
@@ -172,6 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // fixing the "0 items" header against a populated DB. The first feed leaves
         // lastKnownCount set, so no spurious capturing pulse fires for the launch seed.
         refreshMenuBarCount()
+
+        // Decide whether to pop the What's New notes, badge, or silently advance the marker
+        // (ui-10). Runs last in bootstrap, after the menu is up; re-feeds the menu bar itself.
+        runUpdateNotesCheckAtLaunch()
     }
 
     /// Build (or rebuild after lock/degrade) the in-memory search index in the
@@ -195,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             case .about: self.showAbout()
             case .quit: NSApp.terminate(nil)
             case .pasteLastClip: self.pasteLastClip()
+            case .whatsNew: self.showWhatsNew()
             }
         }
         // Refresh the count + last-clip model just before the popover opens, so a capture that
@@ -234,7 +246,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 isLocked: self.panelVM?.isLocked ?? self.mustAuthenticateOnOpen,
                 lastClip: last,
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
-                cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced"
+                cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced",
+                updateAvailable: self.hasUnseenUpdateNotes
             )
         }
     }
@@ -625,6 +638,106 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(nil)
+    }
+
+    // MARK: - Update notes (ui-10)
+
+    /// The current marketing version from the bundle ("0.1.0"). A missing key (never in a real
+    /// build) reads as "0.0.0", which the decision treats as not-an-advance, so nothing pops.
+    private var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    }
+
+    /// The pure update-notes decision for the CURRENT state (version, marker, flag, whether the
+    /// version has notes). One place builds the four inputs so the launch check and the badge
+    /// query can't drift apart.
+    private var currentUpdateOutcome: UpdateNotesDecision.Outcome {
+        UpdateNotesDecision.evaluate(
+            currentVersion: currentVersion,
+            lastSeenVersion: updateNotesStore.lastSeenVersion,
+            showUpdateNotesOnLaunch: settings.showUpdateNotesOnLaunch,
+            hasNotesForCurrent: releaseNotes.notes.entry(for: currentVersion) != nil
+        )
+    }
+
+    /// Whether there are notes the user hasn't seen (drives the menu-bar sparkle + What's New
+    /// row). A badge-only query the menu feed can call any time; it never auto-shows.
+    private var hasUnseenUpdateNotes: Bool { currentUpdateOutcome.badge }
+
+    /// On launch: decide whether to pop the notes, badge, or silently advance the marker. Runs
+    /// after the store/menu are up; does not block launch (the notes file is small and bundled).
+    private func runUpdateNotesCheckAtLaunch() {
+        let outcome = currentUpdateOutcome
+        if outcome.storeSilently {
+            updateNotesStore.lastSeenVersion = currentVersion   // fresh install / no-notes advance
+        }
+        if outcome.autoShow {
+            showWhatsNew()                                       // writes lastSeenVersion on show
+        }
+        // The badge needs no extra call beyond this re-feed: refreshMenuBarCount reads
+        // hasUnseenUpdateNotes, so the sparkle lights immediately even before the first capture.
+        refreshMenuBarCount()
+    }
+
+    /// The willClose observer for the (reused) What's New window. Kept SEPARATE from the
+    /// Settings observer: both windows flip the policy to .regular while up and restore
+    /// .accessory on close, and sharing one observer would let closing one window clobber the
+    /// other's restore (a lingering Dock icon). Registered once; never removed (the window
+    /// lives for the app's lifetime, isReleasedWhenClosed = false).
+    private var whatsNewCloseObserver: NSObjectProtocol?
+
+    /// Present the What's New window (the auto-popup and the menu's What's New both call this).
+    /// Writes lastSeenVersion = current ON SHOW (the user has been given the notes), then
+    /// re-feeds the menu bar so the sparkle + the What's New row clear immediately. Shows no
+    /// clipboard content, so no ScreenCapturePolicy exclusion (decision 7). Reuses the
+    /// openSettings window pattern: build once, retain, flip to .regular while up so an
+    /// .accessory app's window can become key, back to .accessory on its own close.
+    private func showWhatsNew() {
+        let version = currentVersion
+        guard let entry = releaseNotes.notes.entry(for: version) else { return }  // nothing to show
+
+        // The viewed transition: mark seen on show, then clear the badge.
+        updateNotesStore.lastSeenVersion = version
+        refreshMenuBarCount()
+
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if let whatsNewWindow {
+            whatsNewWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        // One inversion point per surface: the checkbox is opt-OUT, so it binds to the inverse
+        // of showUpdateNotesOnLaunch and routes the write back through update(settings:).
+        let suppressBinding = Binding(
+            get: { [weak self] in !(self?.settings.showUpdateNotesOnLaunch ?? true) },
+            set: { [weak self] suppress in
+                guard let self else { return }
+                var s = self.settings
+                s.showUpdateNotesOnLaunch = !suppress
+                self.update(settings: s)
+            }
+        )
+        let view = WhatsNewView(version: version, entry: entry, suppressAutoPopup: suppressBinding) {
+            [weak self] in self?.whatsNewWindow?.close()
+        }
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = "What's New in CopyNest"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.whatsNewWindow = window
+        restoreAccessoryPolicyWhenWhatsNewCloses(window)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Drops back to .accessory once the What's New window closes. Mirrors the Settings
+    /// restorer but stores its own observer so the two windows don't clobber each other.
+    private func restoreAccessoryPolicyWhenWhatsNewCloses(_ window: NSWindow) {
+        whatsNewCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
+        }
     }
 
     private static func databaseDirectory() throws -> URL {

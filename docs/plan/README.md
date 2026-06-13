@@ -42,7 +42,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 7 | [Row action context menu](ui-07-row-action-menu.md) | Done (partial: 9 wired, 5 hidden; user live pass pending) | none |
 | 8 | [Menu-bar icon states + rich popover](ui-08-menubar-icon-popover.md) | Done (sync-busy + sparkle stubbed; user live pass pending) | none |
 | 9 | [Settings sidebar nav](ui-09-settings-sidebar-nav.md) | Done (user live pass pending) | U1 |
-| 10 | [Update notes](ui-10-update-notes.md) | Planned | U8 |
+| 10 | [Update notes](ui-10-update-notes.md) | Done (window form; popover/banner deferred; user live pass pending) | U8 |
 | 11 | [Custom About + Acknowledgements](ui-11-about-window.md) | Partial | U8, U10 |
 
 ## Fix track (inserted)

@@ -18,6 +18,7 @@ struct MenuBarPopoverModel: Equatable {
     var isLocked: Bool = false
     var itemCount: Int = 0
     var cloudStatusText: String = "Synced"  // stub today (feature-12 not built)
+    var updateAvailable: Bool = false       // ui-10: there are notes the user hasn't seen
 }
 
 struct MenuBarPopoverContent: View {
@@ -40,8 +41,12 @@ struct MenuBarPopoverContent: View {
             // the VM's `cloudStatusText` ("Synced").
             Text("iCloud Sync: \(model.cloudStatusText)")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
-            // NOTE: "What's New" is intentionally ABSENT (hidden, not disabled): ui-10 and
-            // `lastSeenVersion` don't exist yet (the ui-07 hidden-not-disabled precedent).
+            // "What's New" is shown ONLY when there are unseen notes (ui-07 hidden-not-disabled,
+            // now driven by ui-10's real flag instead of a hard-coded omission). It opens the
+            // What's New window and clears once viewed.
+            if model.updateAvailable {
+                commandRow("What's New", systemImage: "sparkles", action: .whatsNew)
+            }
             commandRow("About CopyNest", systemImage: "info.circle", action: .about)
             commandRow("Quit", systemImage: "power", action: .quit)
         }

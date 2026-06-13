@@ -1,0 +1,19 @@
+{
+  "versions": {
+    "0.1.0": {
+      "date": "June 2026",
+      "features": [
+        "Search your history by content, including text inside images (OCR, opt-in).",
+        "Lock with Touch ID, a panic hotkey (⌃⌥⌘L), and idle auto-lock.",
+        "Right-click any row for paste, copy, pin, set TTL, open URL, and more.",
+        "Reshape a clip before it pastes with the new transform engine.",
+        "A richer menu-bar popover: the last clip, a one-tap paste, and a quick row."
+      ],
+      "fixes": [
+        "Per-category retention (TTL) now actually expires and purges old clips.",
+        "History masks while a screen recording is active.",
+        "Credential rows re-mask the instant the panel closes."
+      ]
+    }
+  }
+}

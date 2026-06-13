@@ -33,7 +33,15 @@ let package = Package(
                 .product(name: "GRDB", package: "GRDB.swift"),
                 "CJSCPrivate"
             ],
-            path: "Sources/CopyNestCore"
+            path: "Sources/CopyNestCore",
+            resources: [
+                // The bundled update notes (ui-10), read via Bundle.module in ReleaseNotesLoader.
+                // `.process` copies it flat into the target's resource bundle, which is exactly
+                // what bundle.url(forResource:withExtension:) expects. The signable .app gets it
+                // for free because project.yml pulls CopyNestCore as a package product, so this
+                // resource bundle travels in -- do NOT also list it in project.yml's app sources.
+                .process("Resources/release-notes.json")
+            ]
         ),
         .target(
             name: "CopyNestUI",

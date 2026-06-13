@@ -133,11 +133,13 @@ NSImage composition and the `button.image` assignment are the impure edge.
 
 Wired today: **idle** (no badge), **capturing** (a ~150 ms green dot on a real
 capture commit, driven by the count growing between poll-callback feeds; a
-duplicate/skipped copy does not pulse), and **locked** (a gray lock badge from the
-fed `isLocked`). Stubs (modeled + mapped, never set true in v1): **syncBusy**
-(accent rotating arrow; feature-12 CloudKit is blocked) and **updateAvailable**
-(indigo sparkle; ui-10 update notes not built). Pause has no icon badge: it shows
-in the popover quick row's Pause/Resume label.
+duplicate/skipped copy does not pulse), **locked** (a gray lock badge from the
+fed `isLocked`), and **updateAvailable** (ui-10: an indigo sparkle when there are
+bundled release notes the user hasn't seen; `updateState(updateAvailable:)` carries
+the flag, computed from `UpdateNotesDecision`, and it clears the moment the notes are
+viewed). Stub (modeled + mapped, never set true in v1): **syncBusy** (accent rotating
+arrow; feature-12 CloudKit is blocked). Pause has no icon badge: it shows in the
+popover quick row's Pause/Resume label.
 
 ```
 Idle:        ┌─────────────────┐
@@ -148,9 +150,9 @@ Capturing:   [CN]·   (green dot, ~150 ms, only when a new item is committed)
 
 Locked:      [CN]L   (gray lock badge; shown whenever isLocked is fed true)
 
-Sync busy:   [CN]↻   (accent rotating arrow; STUB, never set in v1 — feature-12)
+Sync busy:   [CN]↻   (accent rotating arrow; STUB, never set in v1 - feature-12)
 
-Update:      [CN]✦   (indigo sparkle; STUB, never set in v1 — ui-10)
+Update:      [CN]✦   (indigo sparkle; SHIPPED ui-10 - lit while there are unseen notes)
 ```
 
 ### 5.2 Popover
@@ -863,10 +865,16 @@ items are skipped. Build detail and the App Store note (guideline 2.5.2) are in
 
 ## 14. Update notes (ux-design.html #13)
 
-**Status: PLANNED (new).** After an update the user sees what changed: new features
-first, then fixes. On launch the app compares a stored `lastSeenVersion` to
-`CFBundleShortVersionString`; if it advanced and the auto-popup is on, the notes
-show once.
+**Status: SHIPPED (window form; ui-10).** After an update the user sees what changed:
+new features first, then fixes. On launch the app compares a stored `lastSeenVersion`
+(its own `UpdateNotesStore`, key `ai.copynest.lastSeenVersion.v1`) to
+`CFBundleShortVersionString`; if it advanced and the auto-popup is on, the notes show
+once. A pure `UpdateNotesDecision` answers "auto-show?" / "badge?" / "store silently?",
+and a fresh install (`lastSeenVersion == nil`) is NOT greeted with a changelog (it just
+records the marker). Notes ship in the CopyNestCore bundle (`release-notes.json`, read
+via an injectable `ReleaseNotesLoader`). The window (form A) is reused as both the launch
+auto-popup and the menu's What's New target; the in-popover card (B) and the panel banner
+(C) are deferred.
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -885,11 +893,14 @@ show once.
 └──────────────────────────────────────────────────────────┘
 ```
 
-Three forms: a window (A, default), a popover under the menu-bar icon (B, manual
-open), and a slim dismissible panel banner (C). A `showUpdateNotesOnLaunch` setting
-plus the "Never show update notes again" checkbox suppress only the auto-popup. A
-**What's New** menu item and an icon badge stay until the current notes are viewed,
-so the notes are never lost. Notes ship in the app bundle, so there is no fetch and
+Three forms were specced: a window (A, **shipped** as both the auto-popup and the
+menu-triggered surface), a popover under the menu-bar icon (B, deferred), and a slim
+dismissible panel banner (C, deferred). The `showUpdateNotesOnLaunch` setting (General ▸
+Updates) plus the "Never show update notes again" checkbox suppress only the auto-popup:
+the **What's New** popover entry and the indigo sparkle badge stay until the current notes
+are viewed, so the notes are never lost (viewing writes `lastSeenVersion = current` on
+show). The window shows only bundled release-note strings, no clipboard content, so it
+needs no screen-capture exclusion. Notes ship in the app bundle, so there is no fetch and
 no new permission.
 
 ## 15. About (ux-design.html #14)

@@ -129,8 +129,8 @@ What exists today, grouped by area, with the file that owns it.
 | Feature | Status | Location |
 |---|---|---|
 | Menu-bar menu | Shipped | `MenuBar/MenuBarController.swift` |
-| Icon state overlays (capturing / locked / sync / update) | Shipped (partial) | ui-08: idle / capturing pulse / locked wired; sync + update modeled but never set (feature-12 / ui-10 stubs). `MenuBar/MenuBarIconState.swift` |
-| Rich popover (last clip + quick row) | Shipped | ui-08: left-click opens the popover (screen-capture-excluded, masked last clip, gated one-tap Paste); right-click = minimal fallback menu; live count. What's New hidden until ui-10. `MenuBar/MenuBarPopoverContent.swift` |
+| Icon state overlays (capturing / locked / sync / update) | Shipped (partial) | ui-08 + ui-10: idle / capturing pulse / locked / update (indigo sparkle on unseen notes) wired; sync modeled but never set (feature-12 stub). `MenuBar/MenuBarIconState.swift` |
+| Rich popover (last clip + quick row) | Shipped | ui-08: left-click opens the popover (screen-capture-excluded, masked last clip, gated one-tap Paste); right-click = minimal fallback menu; live count. ui-10 added the What's New row, shown when unseen notes exist. `MenuBar/MenuBarPopoverContent.swift` |
 | Onboarding, 4 steps | Shipped | `Onboarding/OnboardingView.swift` |
 | Settings: General / Capture / Security / Sync / Keyboard | Shipped | `Settings/SettingsView.swift` |
 | Settings: View tab | Shipped | `Settings/SettingsView.swift` (ui-01) |
@@ -142,7 +142,7 @@ What exists today, grouped by area, with the file that owns it.
 | Feature | Status | Location |
 |---|---|---|
 | Paste transform | Shipped (feature-06) | `CopyNestCore/Transform/{Transform,TransformEngine}.swift`, `Storage/TransformStore.swift` |
-| Update notes (window / popover / banner) | Planned | absent; no `lastSeenVersion` field |
+| Update notes (window form) | Shipped (ui-10) | `CopyNestCore/Updates/{ReleaseNotes,UpdateNotesDecision}.swift`, `Storage/UpdateNotesStore.swift`, `CopyNestUI/Updates/WhatsNewView.swift`; popover (B) / banner (C) deferred |
 | About window (custom) | Partial | `AppDelegate.showAbout` calls `orderFrontStandardAboutPanel` |
 | Acknowledgements sheet | Planned | absent |
 
@@ -421,10 +421,11 @@ settings shell both grow.
 `doc.on.clipboard` template + an optional tinted corner badge); precedence is
 locked > capturing > syncBusy > updateAvailable > idle. Wired: idle, capturing
 (~150 ms green pulse on a real commit, driven by the visible count growing between
-poll feeds via an injected `ButtonPulseScheduler`), and locked (gray lock badge
-from the fed `isLocked`). Stubs (mapped, never set in v1): sync busy (accent arrow,
-feature-12) and update (indigo sparkle, ui-10). Pause shows in the quick-row label,
-not the icon. No permission.
+poll feeds via an injected `ButtonPulseScheduler`), locked (gray lock badge from the
+fed `isLocked`), and update (indigo sparkle, ui-10: lit while there are bundled notes
+the user hasn't seen, fed through `updateState(updateAvailable:)`, cleared on view).
+Stub (mapped, never set in v1): sync busy (accent arrow, feature-12). Pause shows in
+the quick-row label, not the icon. No permission.
 
 **Rich popover** (#1): Shipped (ui-08, `MenuBar/MenuBarPopoverContent.swift`). An
 `NSPopover` hosting SwiftUI replaces the `NSMenu`: left-click opens it, right-click
@@ -437,8 +438,9 @@ iCloud status line, About, and Quit. **Security:** the popover's backing window 
 screen-capture-excluded via `ScreenCapturePolicy` in `popoverDidShow` (never a
 hard-coded `.none`); the last clip masks through the shared `maskedDisplay` gate
 (credential / recording → `▓`, no new decrypt); one-tap Paste drives the panel VM's
-gated `pasteRow` (Touch ID for a credential, ConcealedType stamped). What's New is
-hidden (not disabled) until ui-10; sync/update icon states are stubs.
+gated `pasteRow` (Touch ID for a credential, ConcealedType stamped). The What's New
+row (ui-10) is shown when there are unseen notes (still hidden-not-disabled, now
+flag-driven) and opens the What's New window; the sync icon state is still a stub.
 
 **Settings: View tab + sidebar nav**: Shipped. The View tab shipped in ui-01; the
 sidebar shipped in ui-09. The chrome moved from a top `TabView` to a
@@ -453,16 +455,26 @@ matching the UX doc.
 
 ## 10. New proposed surfaces (area F)
 
-**Update notes** (#13): Planned. On launch, compare a stored `lastSeenVersion` to
-`CFBundleShortVersionString`; if it advanced and the auto-popup is on, show the
-notes once, then store the new version. New features first, then fixes. Notes ship
-in the bundle (small JSON/markdown), so no fetch and no permission. Three forms: a
-window (A, default), a popover (B, manual open from the menu), and a panel banner
-(C). A `showUpdateNotesOnLaunch: Bool` setting and a "Never show update notes again"
-checkbox suppress only the auto-popup; the What's New menu item and the icon badge
-stay until the current notes are viewed. Locations: new `Updates/WhatsNewView.swift`
-+ `Updates/ReleaseNotes.swift`, `Models/Settings.swift` (`showUpdateNotesOnLaunch`),
-menu item + badge in `MenuBar/MenuBarController.swift`.
+**Update notes** (#13): Shipped (window form, ui-10). On launch, compare a stored
+`lastSeenVersion` (its own `UpdateNotesStore`, key `ai.copynest.lastSeenVersion.v1`,
+NOT in `AppSettings`) to `CFBundleShortVersionString`; if it advanced and the auto-popup
+is on, show the notes once. The branch logic is a pure `UpdateNotesDecision` (with a
+numeric dotted `Version.compare`, so `1.10 > 1.9`): a fresh install (`lastSeenVersion ==
+nil`) records the marker silently and is NOT greeted with a changelog; an advance with
+notes badges always and auto-shows only when the flag is on; equal/downgrade do nothing
+(downgrade keeps the high-water mark). New features first, then fixes. Notes ship in the
+CopyNestCore bundle (`Resources/release-notes.json`, read via an injectable
+`ReleaseNotesLoader` so tests inject bytes and never touch the real bundle), so no fetch
+and no permission. Of the three specced forms, only the window (A) ships, reused as both
+the auto-popup and the menu-triggered surface; the popover card (B) and panel banner (C)
+are deferred. The `showUpdateNotesOnLaunch: Bool` setting (default true; General ▸ Updates
+opt-out) and the window's "Never show update notes again" checkbox suppress only the
+auto-popup; the What's New popover entry and the indigo sparkle stay until the current
+notes are viewed (viewing writes `lastSeenVersion = current` on show). Locations:
+`CopyNestCore/Updates/{ReleaseNotes,UpdateNotesDecision}.swift`,
+`CopyNestCore/Storage/UpdateNotesStore.swift`, `CopyNestUI/Updates/WhatsNewView.swift`,
+`Models/Settings.swift` (`showUpdateNotesOnLaunch`); the badge + What's New row in
+`MenuBar/MenuBarController.swift`; the launch check + window in `App/AppDelegate.swift`.
 
 **About window** (#14): Partial today, custom panel planned. Replace `orderFrontStandardAboutPanel`
 with a SwiftUI About panel: icon, name, version + build (`CFBundleShortVersionString`

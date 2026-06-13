@@ -35,7 +35,7 @@ honoring every cross-track dependency.
 | 14 | feature-06 Paste transform engine | F | none | done |
 | 15 | ui-08 Menu-bar icon + rich popover | U | none | done* |
 | 16 | ui-09 Settings sidebar nav | U | U1 | done* |
-| 17 | ui-10 Update notes | U | U8 | todo |
+| 17 | ui-10 Update notes | U | U8 | done* |
 | 18 | ui-11 Custom About + Acknowledgements | U | U8, U10 | todo |
 | 19 | feature-07 macOS 26 detect APIs | F | none | todo |
 | 20 | feature-08 NaturalLanguage PII tagging | F | none | todo |
@@ -1176,6 +1176,56 @@ round-trip). Review: SHIP (read the diff; the six bodies and bindings are untouc
 `detail(for:)` switch keeps each branch one subview to dodge a type-check timeout). Docs
 synced (`ui-design.md` §3/§8, `feature-implementation.md` §2/§9). No security surface
 (no clipboard content, paste path, or crypto touched).
+
+### ui-10 Update notes — done* (2026-06-13)
+
+`done*` = code done, built (0 warnings), unit-tested (438), reviewed (SHIP after the
+project.yml guard-comment nit); user live pass of the What's New window pending. Detail
+in `ui-10-update-notes-detailed.md`. Low security surface (bundled notes, no network, no
+clipboard content).
+
+**What changed.**
+- **Version-compare + decision (pure, the core):** `Version.compare` is numeric per dotted
+  component (`1.10 > 1.9`, not lexical; zero-pads; non-numeric → 0), feeding
+  `UpdateNotesDecision.evaluate(current:lastSeen:showOnLaunch:) -> (autoShow, badge,
+  storeSilently)`. Fresh install (nil lastSeen) NEVER auto-pops and never badges, but
+  stores the current version silently, so the first real upgrade is the first pop
+  (onboarding greets a first-run user, not a changelog). Opt-out (flag off) → no auto-pop
+  but the badge + menu stay until viewed (the done-criterion).
+- **`ReleaseNotes` + bundling:** a Codable (versions → {features, fixes}) loaded from a
+  bundled `release-notes.json` (features above fixes; v0.1.0 entry shipped). The loader is
+  injectable (`init(data:)` for tests) with a production `init()` reading `Bundle.module`.
+  The JSON ships on the `CopyNestCore` SPM target via `.process`; project.yml pulls
+  CopyNestCore as a package PRODUCT so the resource travels into the .app automatically
+  (NO sources entry, which would double-bundle and break `Bundle.module`). A real-bundle
+  canary test proves it ships.
+- **`lastSeenVersion`** lives in a tiny `UpdateNotesStore` (UserDefaults key
+  `ai.copynest.lastSeenVersion.v1`), NOT in AppSettings — it's app-version bookkeeping, not
+  a preference (so it won't ride feature-12's iCloud settings sync). `showUpdateNotesOnLaunch`
+  IS a preference (AppSettings, default true, three-touch-point pattern).
+- **What's New window (form A)** reused for the launch auto-show and the menu trigger;
+  viewing writes `lastSeenVersion = current` ON SHOW, then re-feeds the menu bar so the
+  sparkle + entry clear. Its OWN close observer (`whatsNewCloseObserver`), separate from
+  the Settings one, so one window's close can't clobber the other's Dock-icon restore.
+- **ui-08 activation:** `updateState` gained `updateAvailable` (sets the ex-stub → indigo
+  sparkle); the popover un-hides "What's New" when set; `Action.whatsNew` dispatches.
+  `refreshMenuBarCount` passes `hasUnseenUpdateNotes`, so launch/capture/open/lock/pause
+  all feed the real badge.
+
+**Deferred (non-goals):** popover form B and panel banner form C (the window covers both
+the auto-show and manual-open need); no remote changelog (bundled only).
+
+**Verification.** `swift build` (0 warnings) + `swift test` green: 438 tests (405 → 438:
+17 decision/version-compare incl. `1.10 > 1.9` and fresh-install-no-pop, 9 loader incl.
+malformed-degrades + the real-bundle canary, 4 store, 3 settings back-compat). Review:
+SHIP; the observer fix is correct (separate restorers), bundling correct, fresh-install
+policy correct. Added the project.yml guard comment the review flagged.
+
+**Key invariants later plans must respect.**
+- `lastSeenVersion` stays OUT of AppSettings (app-version state, not synced preference).
+- A bundled resource read by Core code rides `Bundle.module` on the CopyNestCore SPM
+  target; never add it to the app target's project.yml sources (double-bundle trap).
+- Version comparisons go through `Version.compare` (numeric), never string `<`.
 
 ## Live UI verification (2026-06-09)
 

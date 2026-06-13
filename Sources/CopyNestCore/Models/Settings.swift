@@ -39,6 +39,12 @@ public struct AppSettings: Codable, Hashable, Sendable {
     // newly captured images so search can find them. Default false; see `.default`.
     public var ocrImageText: Bool
 
+    // Update notes (ui-10). When true, an upgrade pops the What's New window once on
+    // launch; the "Never show update notes again" opt-out (General) flips it false.
+    // It gates ONLY the auto-popup: the menu-bar sparkle + What's New entry persist
+    // until the current notes are viewed regardless of this flag. Default true; see `.default`.
+    public var showUpdateNotesOnLaunch: Bool
+
     public static let defaultDeniedBundleIDs: Set<String> = [
         "com.agilebits.onepassword7",
         "com.agilebits.onepassword-osx-helper",
@@ -76,6 +82,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.quickStripMode = try c.decodeIfPresent(Bool.self, forKey: .quickStripMode) ?? fallback.quickStripMode
         self.pasteOnSelect = try c.decodeIfPresent(Bool.self, forKey: .pasteOnSelect) ?? fallback.pasteOnSelect
         self.ocrImageText = try c.decodeIfPresent(Bool.self, forKey: .ocrImageText) ?? fallback.ocrImageText
+        self.showUpdateNotesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .showUpdateNotesOnLaunch) ?? fallback.showUpdateNotesOnLaunch
     }
 
     public init(
@@ -103,7 +110,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         inlineActions: Bool = true,
         quickStripMode: Bool = false,
         pasteOnSelect: Bool = false,
-        ocrImageText: Bool = false
+        ocrImageText: Bool = false,
+        showUpdateNotesOnLaunch: Bool = true
     ) {
         self.maxItems = maxItems
         self.maxImageBytes = maxImageBytes
@@ -130,6 +138,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.quickStripMode = quickStripMode
         self.pasteOnSelect = pasteOnSelect
         self.ocrImageText = ocrImageText
+        self.showUpdateNotesOnLaunch = showUpdateNotesOnLaunch
     }
 
     public static let `default` = AppSettings(
@@ -170,7 +179,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
         pasteOnSelect: false,
         // Consent-first and cost-aware: recognizing text in every image is extra work
         // and extra derived content; the user opts in (CLAUDE.md §6 concealed-by-default).
-        ocrImageText: false
+        ocrImageText: false,
+        // The notes pop on an upgrade by default; opt out in General settings. Defaulting
+        // to true on absence is safe (unlike a capture toggle): it only shows a changelog.
+        showUpdateNotesOnLaunch: true
     )
 }
 

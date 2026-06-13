@@ -1,6 +1,6 @@
 # UI 10 · Update notes
 
-**Track:** UI  **Order:** 10  **Status:** Planned  **Depends on:** U8 (menu item + icon badge)
+**Track:** UI  **Order:** 10  **Status:** Done* (2026-06-13; window form A; popover B / banner C deferred; user live pass pending)  **Depends on:** U8 (menu item + icon badge)
 
 ## Goal
 
