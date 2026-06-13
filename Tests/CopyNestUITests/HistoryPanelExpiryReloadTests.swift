@@ -73,7 +73,10 @@ final class HistoryPanelExpiryReloadTests: XCTestCase {
     /// fresh spy, returning both so a test can advance the clock and inspect the schedule.
     /// The `now`/`scheduleReload` pair is the production-mirroring seam: both are injected
     /// so the schedule date and the expiry gate read the same instant.
-    private func makeVM(searchIndex: SearchIndexing? = nil) throws -> (
+    private func makeVM(
+        searchIndex: SearchIndexing? = nil,
+        settings: AppSettings = .default
+    ) throws -> (
         vm: HistoryPanelViewModel, store: ClipStore, query: HistoryQuery,
         crypto: CryptoBox, clock: MutableClock, spy: ExpirySchedulerSpy
     ) {
@@ -84,6 +87,7 @@ final class HistoryPanelExpiryReloadTests: XCTestCase {
         let query = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
         let vm = HistoryPanelViewModel(
             query: query,
+            settings: settings,
             now: { clock.now },
             scheduleReload: { spy.schedule($0, $1) },
             searchIndex: searchIndex
@@ -272,7 +276,12 @@ final class HistoryPanelExpiryReloadTests: XCTestCase {
     // MARK: - 7. A hidden panel runs no timer
 
     func testPanelDidHideCancelsPendingSchedule() async throws {
-        let (vm, store, _, crypto, _, spy) = try makeVM()
+        // Idle auto-lock off (feature-05 arms it on hide through the same scheduler seam);
+        // this case isolates the expiry-reload-cancellation contract, so it must not also
+        // see the idle re-arm. The idle-lock arming is covered by HistoryPanelLockTests.
+        var settings = AppSettings.default
+        settings.idleLockSeconds = 0
+        let (vm, store, _, crypto, _, spy) = try makeVM(settings: settings)
 
         try await insertTextItem("expiring", expiresAt: base.addingTimeInterval(50), into: store, crypto: crypto)
         await vm.reload()

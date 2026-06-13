@@ -30,7 +30,7 @@ honoring every cross-track dependency.
 | 9 | feature-03 FTS5 search | F | F1 | done |
 | 10 | feature-09 OCR image text | F | F3 | done |
 | 11 | feature-04 Masked-while-recording | F | none | done* |
-| 12 | feature-05 Lock, Touch ID & panic | F | none | todo |
+| 12 | feature-05 Lock, Touch ID & panic | F | none | done* |
 | 13 | ui-07 Row action context menu | U | none | todo |
 | 14 | feature-06 Paste transform engine | F | none | todo |
 | 15 | ui-08 Menu-bar icon + rich popover | U | none | todo |
@@ -897,6 +897,78 @@ panel visibility (cheap, but gate-on-visibility is a candidate optimization).
 **User live checklist:** start a QuickTime (or ⇧⌘5) recording → open the panel →
 rows/strip/pane mask + banner shows; stop → restore; no Screen Recording
 permission prompt on a clean TCC state.
+
+### feature-05 Lock, Touch ID & panic — done* (2026-06-13)
+
+`done*` = code done, built (0 warnings), unit-tested (292), simplified, reviewed
+(S1 fixed); **user live pass pending** (real Touch ID/password prompts need the
+live machine; checklist below). Detail in `feature-05-lock-touchid-panic-detailed.md`.
+
+**What changed.**
+- **Auth seam:** `AuthGating` + `SystemAuthGate` (Core/Security):
+  `.deviceOwnerAuthentication` (biometry with password fallback per ux #9), a
+  FRESH `LAContext` per evaluation (no grant caching), fail-closed on every
+  error path, no entitlement. Never constructed in tests.
+- **Locked state:** VM `isLocked`; **`setLocked(true)` always runs the full
+  plaintext wipe** ("locked implies wiped" is the single invariant): detail,
+  peekedID, revealedContent, allRows/rows/searchMatchedRows, selectedID,
+  searchText, and ALL task handles cancelled (incl. `unlockTask`, so a resolving
+  gate can't unlock a wiped panel). Locked panel renders only `LockView` (same
+  capture-protected window), forced `.full`; key monitor passes only ⎋/↩; no
+  reload (guarded AT `reload()` itself — see S1 below), no index rebuild while
+  locked; launch index build gated when `requireTouchIDOnOpen`.
+- **The reveal:** `HistoryQuery.revealContentBypassingMask(for:now:)` — THE one
+  sanctioned `shouldMaskPreview` bypass (sixth `notExpiredCondition` carrier, so
+  an expired secret can't resurrect; loud contract comment; exactly one call
+  site). `toggleReveal` runs the auth gate FIRST; revealed plaintext lives in
+  one VM dict, rendered via the `revealedText:` slot on `maskedDisplay`/
+  `detailDisplay`. Precedence: **recording mask > reveal > credential mask**.
+  The strip never receives `revealedText`. Cleared on hide and lock, pruned on
+  reload.
+- **Gated credential paste** (closes the infra-02/ui-03 deferral): all three
+  paste methods funnel through `requestPaste`; secret-shaped rows (shared
+  `isSecretShaped` predicate) consult the gate when `requireTouchIDForCredentials`
+  is on; a revealed row pastes without a second prompt; non-secrets never prompt.
+- **Panic:** `.panicLock` (⌃⌥⌘L, global, rebindable Recorder in Keyboard tab);
+  menu Lock Now shares `lockNow(forceReauthOnNextOpen: true)`: flag → hide →
+  wipe → `searchIndex.wipe()`. `mustAuthenticateOnOpen` clears only on
+  successful auth. In-flight `ocrTask` deliberately untouched (late index add
+  no-ops against the wiped queue; the encrypted attach is wanted).
+- **Idle auto-lock:** `idleLockSeconds` (existing setting) armed in
+  `panelDidHide` via the fix-03 scheduler seam, cancelled on open;
+  `idleLockSeconds = 0` arms nothing.
+- **Sendable cleanup:** `restoreAccessoryPolicyWhenSettingsCloses` rebuilt with
+  an instance-stored observer — kills the last two build warnings (suite now
+  builds at ZERO warnings) and fixes the latent restore-once bug (the
+  activation policy stopped restoring after the first Settings close).
+
+**Review (SHIP-WITH-NITS → fixed).** S1 (medium): `reload()` had no `isLocked`
+guard, so a capture tick during the pre-auth window repopulated decrypted
+previews behind the lock screen. Fixed at the source (`guard !isLocked` in
+`reload()`, covering every caller) + `testReloadWhileLockedStaysEmpty`. The
+unlock-task hardening nit applied. Reviewer verified auth-before-decrypt on all
+three gates, the bypass's single call site, wipe completeness, and
+recording>reveal precedence in both shims.
+
+**Key invariants later plans must respect.**
+- `revealContentBypassingMask` keeps exactly ONE call site (post-gate
+  `toggleReveal`). Any new reveal surface reuses `revealedContent`, never the
+  read directly. The API isn't compiler-gated; review + the single-call-site
+  check are the protection.
+- Six `notExpiredCondition` carriers now: recent, pasteRequest, fullPreview,
+  indexableEntries, attachOCRText, revealContentBypassingMask.
+- Security-state guards live AT the data entry point (`reload()`), not only at
+  UI callers (the S1 lesson, see findings.md).
+- `isSecretShaped` (UI) is the one secret-shape predicate for gates (paste,
+  reveal, row eye); don't re-derive.
+
+**User live checklist:** ⌥⌘V with `requireTouchIDOnOpen` on → LockView → Touch
+ID/password unlocks (cancel keeps it locked+empty); eye on a credential row →
+prompt → plaintext until panel close; credential ↩ with
+`requireTouchIDForCredentials` on → prompt (revealed row: no second prompt);
+⌃⌥⌘L anywhere → panel gone, reopen requires auth regardless of the open flag;
+idle: open+close, wait `idleLockSeconds`, reopen requires auth iff the open
+flag is on; Settings open/close twice → menu-bar-only mode still restores.
 
 ## Live UI verification (2026-06-09)
 

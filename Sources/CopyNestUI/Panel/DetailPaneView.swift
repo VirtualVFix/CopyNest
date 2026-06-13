@@ -19,6 +19,9 @@ struct DetailPaneView: View {
     /// The master-detail column pins to `paneWidth`; the in-list peek (pane off) spans the
     /// single-column list, so it leaves the width to its container.
     var fixedPaneWidth: Bool = true
+    /// Post-auth revealed plaintext for this detail (feature-05), or nil. Passed into
+    /// `detailDisplay`'s sanctioned bypass slot; nil by default keeps masking.
+    var revealedText: String? = nil
 
     var body: some View {
         Group {
@@ -57,7 +60,7 @@ struct DetailPaneView: View {
     /// The body routes ONLY through `detailDisplay` (the one mask gate); a masked body
     /// gets the lock + caption, never `detail.body` directly.
     @ViewBuilder private func bodyArea(for detail: ItemDetail) -> some View {
-        switch detailDisplay(for: detail, isMasked: isMaskedForRecording) {
+        switch detailDisplay(for: detail, isMasked: isMaskedForRecording, revealedText: revealedText) {
         case .masked(let count):
             maskedBody(count: count)
         case .text(let text):

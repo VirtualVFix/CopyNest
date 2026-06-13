@@ -18,11 +18,17 @@ struct HistoryRowView: View {
     var quickNumber: Int? = nil
     /// ui-03: when on, the selected/hovered row grows a Paste·Pin·Delete cluster.
     var inlineActions: Bool = false
+    /// Post-auth revealed plaintext for this row (feature-05), or nil. Passed straight
+    /// into `maskedDisplay`'s sanctioned bypass slot; nil by default keeps masking.
+    var revealedText: String? = nil
     /// Inline-cluster callbacks. The row passes only its `id` semantics up; it never
     /// reads `row.preview` to act, so a masked credential row stays masked.
     var onPasteRow: () -> Void = {}
     var onPinRow: () -> Void = {}
     var onDeleteRow: () -> Void = {}
+    /// Toggle the inline reveal (the eye / ⌘R). No-op default so a non-reveal call site
+    /// (the strip cell) compiles unchanged.
+    var onToggleReveal: () -> Void = {}
     /// The active search needle (trimmed), highlighted inside the preview's `.text`
     /// branch only. Empty by default, so a no-search render is byte-identical.
     var searchNeedle: String = ""
@@ -67,6 +73,13 @@ struct HistoryRowView: View {
     /// Kept as a separate `@ViewBuilder` so `body` stays inside the type-checker budget.
     @ViewBuilder private var inlineActionCluster: some View {
         HStack(spacing: 8) {
+            if isSecretShaped(row) {
+                inlineActionButton(
+                    systemName: revealedText == nil ? "eye" : "eye.slash",
+                    help: revealedText == nil ? "Reveal (Touch ID)" : "Hide",
+                    action: onToggleReveal
+                )
+            }
             inlineActionButton(
                 systemName: "arrow.right.doc.on.clipboard",
                 help: "Paste",
@@ -169,7 +182,7 @@ struct HistoryRowView: View {
         // The mask gate is the shared `maskedDisplay` helper, so the strip cell can't
         // diverge from the row. A credential carries an empty preview (feature-01 never
         // decrypts it), so it masks like a redacted row instead of rendering "(empty)".
-        switch maskedDisplay(for: row, isMasked: isMasked) {
+        switch maskedDisplay(for: row, isMasked: isMasked, revealedText: revealedText) {
         case .masked(let count):
             Text(String(repeating: "▓", count: count))
                 .font(.system(size: 13, design: .monospaced))

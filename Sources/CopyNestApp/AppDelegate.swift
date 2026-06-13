@@ -152,8 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         settings.launchAtLogin = loginItems.isEnabled
 
         // Populate the search index in the background; search falls back to the
-        // preview-substring predicate until it lands.
-        rebuildSearchIndexIfNeeded()
+        // preview-substring predicate until it lands. Build it at launch only when the
+        // panel itself is ungated; with Touch-ID-on-open set, the first build waits for
+        // the first successful unlock (nothing decrypts before auth, ux #9).
+        if !settings.requireTouchIDOnOpen { rebuildSearchIndexIfNeeded() }
     }
 
     /// Build (or rebuild after lock/degrade) the in-memory search index in the
@@ -182,6 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // Global ⌥⌘V and the menu both run the same toggle (previously the hotkey was
         // unwired and the menu called openPanel directly).
         GlobalHotkey.registerShowHistory { [weak self] in self?.showOrToggleStrip() }
+        // Global ⌃⌥⌘L panic: fires with the panel closed and CopyNest not frontmost.
+        // The menu's Lock Now shares the same forceReauthOnNextOpen: true path.
+        GlobalHotkey.registerPanicLock { [weak self] in self?.lockNow() }
     }
 
     /// The ⌥⌘V / menu matrix. Closed → open at the settings-default mode. Visible strip
@@ -221,10 +226,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func openPanel() {
-        purgeExpiredClips()
-        // Restore the index after a lock (no-op once it's live). Until feature-05 adds
-        // the auth gate, panel open is the post-lock rebuild trigger.
-        rebuildSearchIndexIfNeeded()
+        purgeExpiredClips()                       // metadata-only deletion; safe while locked
+        let opensLocked = settings.requireTouchIDOnOpen || mustAuthenticateOnOpen
+        // The post-lock rebuild moves behind the gate (the feature-03 hand-off):
+        // building the index decrypts every non-secret row, which must not happen
+        // before the user authenticates.
+        if !opensLocked { rebuildSearchIndexIfNeeded() }
         if let panel {
             // Re-derive the mode from settings on every open-from-hidden, then size the
             // window to it BEFORE show so a quick-strip user sees the strip each fresh open
@@ -233,10 +240,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             // churn), so the one-key-paste hint must reflect the current grant, not the
             // value captured when the panel was first built.
             panelVM?.showsAccessibilityHint = !AccessibilityPermission.isGranted
+            panelVM?.setLocked(opensLocked)       // locked-implies-wiped: drops last session's plaintext
             panelVM?.requestOpen()
             sizeWindowToMode()
             panel.show()
             panelVM?.onAppear()
+            if opensLocked { panelVM?.requestUnlock() }   // auto-prompt; Unlock button = retry
             return
         }
         guard let query = historyQuery else { return }
@@ -244,15 +253,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             query: query,
             settings: settings,
             searchIndex: searchIndex,
+            authGate: SystemAuthGate(),
             onClose: { [weak self] in self?.panel?.hide() },
             onSettingsChange: { [weak self] in self?.update(settings: $0) },
             onPaste: { [weak self] id, asPlainText in self?.paste(rowID: id, asPlainText: asPlainText) },
             onPin: { [weak self] id in self?.pin(rowID: id) },
-            onDelete: { [weak self] id in self?.delete(rowID: id) }
+            onDelete: { [weak self] id in self?.delete(rowID: id) },
+            onUnlock: { [weak self] in
+                self?.mustAuthenticateOnOpen = false
+                self?.rebuildSearchIndexIfNeeded()
+            },
+            onIdleLock: { [weak self] in self?.lockNow(forceReauthOnNextOpen: false) }
         )
         vm.showsAccessibilityHint = !AccessibilityPermission.isGranted
-        // Pick the mode from settings before the first show so the panel appears at the
-        // right size with no resize flash.
+        vm.setLocked(opensLocked)
+        // Pick the mode from settings (or full while locked) before the first show so the
+        // panel appears at the right size with no resize flash.
         vm.requestOpen()
         self.panelVM = vm
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))
@@ -289,6 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // before this runs (and before the window takes key), so it isn't repeated here.
         sizeWindowToMode()
         window.show()
+        if opensLocked { vm.requestUnlock() }     // auto-prompt; Unlock button = retry
     }
 
     /// Decrypt a row's full content and paste it: rewrite the system clipboard and, if
@@ -399,11 +416,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    private func lockNow() {
+    /// True after a panic / Lock Now until the next successful unlock: the next panel
+    /// open must authenticate even when requireTouchIDOnOpen is off ("I locked it;
+    /// unlocking takes me"). Also covers a panic fired before the VM ever existed.
+    private var mustAuthenticateOnOpen = false
+
+    /// Panic (⌃⌥⌘L), the menu's Lock Now (both forceReauthOnNextOpen: true), and the
+    /// idle timer (false: wipe always, re-auth only if requireTouchIDOnOpen). Order:
+    /// flag, snap-hide (onHide clears revealed + schedules), VM wipe, index wipe.
+    /// ocrTask is deliberately not cancelled: a late index add no-ops against the
+    /// wiped index, and the encrypted attach is wanted (see the plan's decision 7).
+    private func lockNow(forceReauthOnNextOpen: Bool = true) {
+        if forceReauthOnNextOpen { mustAuthenticateOnOpen = true }
         panel?.hide()
-        // §6.4 in-memory hygiene: the search index dies with the lock. The next panel
-        // open rebuilds it (feature-05 will gate that behind auth and add the
-        // remaining wipes: panelVM detail/peekedID and re-auth on open).
+        panelVM?.setLocked(true)
+        // §6.4 in-memory hygiene: the search index dies with the lock. The post-unlock
+        // rebuild now runs only behind the auth gate (openPanel / onUnlock).
         Task { await searchIndex?.wipe() }
     }
 
@@ -444,16 +472,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// The willClose observer for the (reused) Settings window. Registered once when
+    /// the window is first created and intentionally never removed: the window lives
+    /// for the app's lifetime (isReleasedWhenClosed = false). The previous shape
+    /// removed it inside the handler via a mutable `token` local, which was both the
+    /// Swift 6 Sendable warning and a bug: after the first close the observer was
+    /// gone, so later Settings closes left the .regular policy (lingering Dock icon).
+    private var settingsCloseObserver: NSObjectProtocol?
+
     /// Drops back to .accessory once the Settings window closes so the app doesn't
     /// keep a Dock icon. Self-free closure (only touches NSApp) to stay clear of
     /// Swift 6 capture rules; the window is reused, not recreated.
     private func restoreAccessoryPolicyWhenSettingsCloses(_ window: NSWindow) {
-        var token: NSObjectProtocol?
-        token = NotificationCenter.default.addObserver(
+        settingsCloseObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
         ) { _ in
-            if let token { NotificationCenter.default.removeObserver(token) }
-            MainActor.assumeIsolated { NSApp.setActivationPolicy(.accessory) }
+            MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
         }
     }
 

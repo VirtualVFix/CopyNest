@@ -7,6 +7,27 @@ the security lens: if a finding touches clipboard data, say so.
 
 ## Findings
 
+### Guard security state at the data entry point, not at one caller (2026-06-13)
+
+feature-05's review caught a near-miss: `onAppear()` guarded `!isLocked`, but
+`AppDelegate.refreshPanelIfNeeded` (the capture tick) calls `reload()` directly,
+so a clipboard copy during the locked pre-auth window quietly repopulated
+decrypted previews behind the lock screen. The state existed, the guard existed,
+but it lived at one of several callers. The fix put `guard !isLocked` at the top
+of `reload()` itself, covering every present and future caller.
+
+Rule of thumb: when a published security flag (`isLocked`,
+`isMaskedForRecording`) is supposed to suppress a data operation, the guard
+belongs in the method that performs the operation, not in the UI paths that
+happen to trigger it today. The fix-02 expiry gate got this right by living in
+the QUERY (`notExpiredCondition`); the lock guard now follows the same shape.
+
+Files: `Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift` (`reload()`),
+`Sources/CopyNestApp/AppDelegate.swift` (`refreshPanelIfNeeded`).
+
+Security: directly relevant; the miss broke the "locked implies wiped"
+invariant (plaintext previews in memory behind the lock screen, not rendered).
+
 ### The recording detector's heuristic has known blind spots; tune it with live evidence, not guesses (2026-06-13)
 
 `ScreenRecordingDetector` decides "a recording is active" from `CGWindowList`

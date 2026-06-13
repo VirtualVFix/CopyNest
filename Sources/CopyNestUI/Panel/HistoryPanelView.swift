@@ -23,11 +23,17 @@ public struct HistoryPanelView: View {
         // panel's lifetime and survive a strip↔full mode flip (a re-run on every flip
         // would tear down and re-add the monitor).
         Group {
-            switch viewModel.displayMode {
-            case .strip:
-                QuickStripView(viewModel: viewModel)
-            case .full:
-                fullBody
+            if viewModel.isLocked {
+                LockView(viewModel: viewModel)
+                    .frame(width: fullLayoutSize.width, height: fullLayoutSize.height)
+                    .background(.regularMaterial)
+            } else {
+                switch viewModel.displayMode {
+                case .strip:
+                    QuickStripView(viewModel: viewModel)
+                case .full:
+                    fullBody
+                }
             }
         }
         .onAppear { viewModel.onAppear(); installKeyMonitor() }
@@ -47,14 +53,18 @@ public struct HistoryPanelView: View {
             Divider()
             footer
         }
-        // The window width is the single-source pair (ui-06): full alone, or full + the
-        // pane. The hosted frame and the AppKit window size read the same constants.
-        .frame(width: paneOn ? QuickStripView.fullWithPaneSize.width : QuickStripView.fullSize.width,
-               height: QuickStripView.fullSize.height)
+        .frame(width: fullLayoutSize.width, height: fullLayoutSize.height)
         .background(.regularMaterial)
     }
 
     private var paneOn: Bool { viewModel.settings.previewPaneEnabled }
+
+    /// The full-layout window size (ui-06): full alone, or full + the pane. The hosted
+    /// frame for both the lock screen and `fullBody` reads this, and it stays in step
+    /// with the AppKit window size, which derives from the same `QuickStripView` constants.
+    private var fullLayoutSize: CGSize {
+        paneOn ? QuickStripView.fullWithPaneSize : QuickStripView.fullSize
+    }
 
     /// Pane on: the list and the detail pane side by side. Pane off: the list alone (the
     /// peek renders inline inside `rowList`).
@@ -63,7 +73,11 @@ public struct HistoryPanelView: View {
             HStack(spacing: 0) {
                 rowList
                 Divider()
-                DetailPaneView(detail: viewModel.detail, isMaskedForRecording: viewModel.isMaskedForRecording)
+                DetailPaneView(
+                    detail: viewModel.detail,
+                    isMaskedForRecording: viewModel.isMaskedForRecording,
+                    revealedText: viewModel.detail.flatMap { viewModel.revealedContent[$0.id] }
+                )
             }
         } else {
             rowList
@@ -83,6 +97,16 @@ public struct HistoryPanelView: View {
             let flags = event.modifierFlags
             let isOption = flags.contains(.option)
 
+            // While locked the panel shows only LockView (no list, no text field): ⎋
+            // closes, ↩ retries the unlock, every other key is inert so nothing reaches
+            // the paste/peek handlers behind the lock screen.
+            let locked = MainActor.assumeIsolated { viewModel.isLocked }
+            if locked {
+                if event.keyCode == 53 { MainActor.assumeIsolated { viewModel.close() }; return nil }
+                if event.keyCode == 36 { MainActor.assumeIsolated { viewModel.requestUnlock() }; return nil }
+                return event
+            }
+
             if event.keyCode == 53 { // Escape -> close the panel (advertised in Settings)
                 MainActor.assumeIsolated { viewModel.close() }
                 return nil
@@ -90,6 +114,13 @@ public struct HistoryPanelView: View {
 
             if event.keyCode == 36 { // Return -> paste selected; ⌥↩ -> plain text
                 MainActor.assumeIsolated { viewModel.pasteSelected(asPlainText: isOption) }
+                return nil
+            }
+
+            // ⌘R reveals (or re-hides) the selected secret-shaped row, gated like the
+            // inline eye. Placed before the digit handling so it never reads as a paste.
+            if flags.contains(.command), event.charactersIgnoringModifiers == "r" {
+                MainActor.assumeIsolated { viewModel.toggleReveal(rowID: viewModel.selectedID) }
                 return nil
             }
 
@@ -222,9 +253,11 @@ public struct HistoryPanelView: View {
                             typeIndicator: viewModel.settings.typeIndicator,
                             quickNumber: index < 9 ? index + 1 : nil,
                             inlineActions: viewModel.settings.inlineActions,
+                            revealedText: viewModel.revealedContent[row.id],
                             onPasteRow: { viewModel.pasteRow(id: row.id, asPlainText: false) },
                             onPinRow: { viewModel.togglePin(rowID: row.id) },
                             onDeleteRow: { viewModel.delete(rowID: row.id) },
+                            onToggleReveal: { viewModel.toggleReveal(rowID: row.id) },
                             searchNeedle: viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
                         )
                         .onTapGesture {
@@ -246,7 +279,8 @@ public struct HistoryPanelView: View {
                             DetailPaneView(
                                 detail: viewModel.detail,
                                 isMaskedForRecording: viewModel.isMaskedForRecording,
-                                fixedPaneWidth: false
+                                fixedPaneWidth: false,
+                                revealedText: viewModel.detail.flatMap { viewModel.revealedContent[$0.id] }
                             )
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.secondary.opacity(0.06))

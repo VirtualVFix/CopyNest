@@ -263,7 +263,10 @@ private struct KeyboardTab: View {
                     Text("Open history panel").frame(width: 200, alignment: .leading)
                     KeyboardShortcuts.Recorder(for: .showHistory)
                 }
-                LabeledRow("Lock now (panic)", value: "⌃⌥⌘L")
+                HStack {
+                    Text("Lock now (panic)").frame(width: 200, alignment: .leading)
+                    KeyboardShortcuts.Recorder(for: .panicLock)
+                }
                 LabeledRow("Toggle plain-text mode", value: "⌥⌘T")
             }
             Section("In the panel") {

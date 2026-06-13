@@ -1,6 +1,6 @@
 # Feature 05 · Lock, Touch ID & panic
 
-**Track:** Feature  **Order:** 5  **Status:** Partial  **Depends on:** none (pairs with F3)
+**Track:** Feature  **Order:** 5  **Status:** Done* (2026-06-13; user live pass pending, see PROGRESS.md)  **Depends on:** none (pairs with F3)
 
 ## Goal
 

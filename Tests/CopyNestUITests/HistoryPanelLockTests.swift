@@ -1,0 +1,686 @@
+// CopyNest: secure clipboard manager for macOS.
+// Copyright (C) 2026 CopyNest.
+// Licensed under the GNU GPL v3 or later; see the LICENSE file.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#if canImport(SwiftUI)
+import XCTest
+import Combine
+import GRDB
+import CryptoKit
+@testable import CopyNestCore
+@testable import CopyNestUI
+
+/// feature-05: the locked-panel state machine, the inline credential reveal, the gated
+/// credential paste, and the idle auto-lock, all on a store-backed
+/// `HistoryPanelViewModel` with an injected `FakeAuthGate`. The security argument these
+/// cases lock in:
+///   - auth-before-decrypt: a failed/cancelled gate never reaches the bypass read or the
+///     paste callback (asserted by outcome + the recorded prompt count),
+///   - locked-implies-wiped: `setLocked(true)` clears EVERY in-memory plaintext holder
+///     and cancels every in-flight task (test 1, the wipe-completeness invariant),
+///   - the recording mask BEATS the reveal (a revealed secret still hides on-air),
+///   - revealed plaintext is bounded: cleared on hide, pruned on reload, never re-populated
+///     without a fresh grant,
+///   - fail-closed: a nil gate, a false gate, or a lock mid-flight leaves the panel
+///     locked / the secret masked / the paste unfired.
+/// Determinism (the fix-03 bar): scripted fakes, awaitable internal task handles, an
+/// injected clock + scheduler spy, zero sleeps/yields/timeouts. `SystemAuthGate` is never
+/// invoked here (it would block on a real auth sheet); it is review + live-pass verified.
+@MainActor
+final class HistoryPanelLockTests: XCTestCase {
+    // Past-epoch base ON PURPOSE (same rationale as HistoryPanelExpiryReloadTests): a row
+    // expiring after `base` would already be gone against the real wall clock if reload()
+    // ever stopped threading the injected clock, failing the visibility preconditions.
+    private let base = Date(timeIntervalSince1970: 1_750_000_000)
+
+    // MARK: - Fakes
+
+    /// Mirrors `FakeSearchIndex`: a scripted result + a recorded list of the reason
+    /// strings each `authenticate` was asked with (so a test can assert both the count
+    /// and the exact reason). `@unchecked Sendable` to satisfy the `Sendable` protocol;
+    /// all access is on the MainActor, where the VM's tasks await it.
+    final class FakeAuthGate: AuthGating, @unchecked Sendable {
+        var result: Bool
+        private(set) var reasons: [String] = []
+        init(result: Bool) { self.result = result }
+        func authenticate(reason: String) async -> Bool {
+            reasons.append(reason)
+            return result
+        }
+    }
+
+    /// A gate whose first `authenticate` call SUSPENDS until the test releases it, so a
+    /// second in-flight `requestUnlock` can be observed colliding with the first. The
+    /// release returns `result` to the suspended caller. `@unchecked Sendable` with all
+    /// access on the MainActor.
+    final class BlockingAuthGate: AuthGating, @unchecked Sendable {
+        var result: Bool
+        private(set) var callCount = 0
+        private var continuation: CheckedContinuation<Bool, Never>?
+        init(result: Bool) { self.result = result }
+
+        func authenticate(reason: String) async -> Bool {
+            callCount += 1
+            return await withCheckedContinuation { continuation = $0 }
+        }
+
+        /// True once the first call has suspended (so the test knows the gate is parked).
+        var isWaiting: Bool { continuation != nil }
+
+        func release() {
+            let c = continuation
+            continuation = nil
+            c?.resume(returning: result)
+        }
+    }
+
+    // MARK: - Scheduler spy (idle auto-lock arming), mirrors HistoryPanelExpiryReloadTests
+
+    @MainActor
+    final class MutableClock {
+        var now: Date
+        init(_ now: Date) { self.now = now }
+    }
+
+    @MainActor
+    final class ExpirySchedulerSpy {
+        private(set) var scheduledDates: [Date] = []
+        private(set) var cancelCount = 0
+        private var pending: (@MainActor () async -> Void)?
+        var hasPending: Bool { pending != nil }
+
+        func schedule(_ fireAt: Date, _ action: @escaping @MainActor () async -> Void) -> AnyCancellable {
+            scheduledDates.append(fireAt)
+            pending = action
+            return AnyCancellable { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.cancelCount += 1
+                    self.pending = nil
+                }
+            }
+        }
+
+        func fire() async {
+            guard let action = pending else { return XCTFail("nothing scheduled") }
+            pending = nil
+            await action()
+        }
+    }
+
+    // MARK: - Harness
+
+    /// Builds a VM over a fresh in-memory store wired to the given gate, the clock parked
+    /// at `base`, and the scheduler spy, returning every piece a test inspects. The
+    /// `now`/`scheduleReload` pair is the production-mirroring seam (fix-03).
+    private func makeVM(
+        gate: AuthGating?,
+        settings: AppSettings = .default,
+        onUnlock: @escaping () -> Void = {},
+        onIdleLock: @escaping () -> Void = {},
+        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in }
+    ) throws -> (
+        vm: HistoryPanelViewModel, store: ClipStore, query: HistoryQuery,
+        crypto: CryptoBox, clock: MutableClock, spy: ExpirySchedulerSpy
+    ) {
+        let clock = MutableClock(base)
+        let spy = ExpirySchedulerSpy()
+        let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        let store = try ClipStore(databasePath: ":memory:", crypto: crypto)
+        let query = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
+        let vm = HistoryPanelViewModel(
+            query: query,
+            settings: settings,
+            now: { clock.now },
+            scheduleReload: { spy.schedule($0, $1) },
+            authGate: gate,
+            onPaste: onPaste,
+            onUnlock: onUnlock,
+            onIdleLock: onIdleLock
+        )
+        return (vm, store, query, crypto, clock, spy)
+    }
+
+    @discardableResult
+    private func insertTextItem(
+        _ text: String,
+        primaryType: PrimaryType = .text,
+        redacted: Bool = false,
+        labels: Set<ClassifierLabel> = [],
+        expiresAt: Date? = nil,
+        pinned: Bool = false,
+        into store: ClipStore,
+        crypto: CryptoBox
+    ) async throws -> UUID {
+        let bytes = Data(text.utf8)
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: primaryType,
+            expiresAt: expiresAt,
+            pinned: pinned,
+            redacted: redacted,
+            byteSize: bytes.count,
+            contentHash: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }),
+            classifierLabels: labels,
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        return item.id
+    }
+
+    /// A `.credential`-typed text payload (the masked-shape row the reveal/paste-gate
+    /// flows act on). Same shape the HistoryQuery credential tests use.
+    @discardableResult
+    private func insertCredentialItem(
+        _ text: String,
+        expiresAt: Date? = nil,
+        pinned: Bool = false,
+        into store: ClipStore,
+        crypto: CryptoBox
+    ) async throws -> UUID {
+        try await insertTextItem(text, primaryType: .credential, expiresAt: expiresAt, pinned: pinned, into: store, crypto: crypto)
+    }
+
+    private func makeRow(
+        id: UUID = UUID(),
+        primaryType: PrimaryType = .text,
+        redacted: Bool = false,
+        preview: String = "x"
+    ) -> HistoryRow {
+        HistoryRow(
+            id: id, primaryType: primaryType, sourceBundleID: nil, sourceAppName: nil,
+            capturedAt: Date(), expiresAt: nil, pinned: false, redacted: redacted,
+            byteSize: 0, preview: preview, labels: []
+        )
+    }
+
+    private func detail(id: UUID = UUID(), body: ItemDetail.Body) -> ItemDetail {
+        ItemDetail(
+            id: id, body: body, formats: [], sourceAppName: nil, sourceBundleID: nil,
+            capturedAt: base, expiresAt: nil, byteSize: 0
+        )
+    }
+
+    private func credentialSettings(
+        requireForCredentials: Bool = true,
+        quickStrip: Bool = false,
+        idleSeconds: Int = 300
+    ) -> AppSettings {
+        var s = AppSettings.default
+        s.requireTouchIDForCredentials = requireForCredentials
+        s.quickStripMode = quickStrip
+        s.idleLockSeconds = idleSeconds
+        return s
+    }
+
+    // MARK: - Lock and unlock
+
+    // 1. THE wipe-completeness test: setLocked(true) drops EVERY in-memory plaintext
+    // holder the VM owns. Seed every holder, lock, assert each is empty.
+    func testSetLockedWipesEveryPlaintextHolder() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true))
+        let plain = try await insertTextItem("a note", into: store, crypto: crypto)
+        let secret = try await insertCredentialItem("ghp_secrettokenvalue00000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        // Seed a detail, a peek, a reveal, a search needle, and a selection.
+        vm.peekedID = plain
+        vm.detail = detail(id: plain, body: .text("a note"))
+        vm.selectedID = plain
+        vm.searchText = "needle"
+        vm.toggleReveal(rowID: secret)
+        await vm.revealTask?.value
+        XCTAssertEqual(vm.revealedContent.count, 1, "precondition: a credential was revealed")
+        XCTAssertFalse(vm.rows.isEmpty, "precondition: rows are populated")
+
+        vm.setLocked(true)
+
+        XCTAssertTrue(vm.isLocked)
+        XCTAssertNil(vm.detail, "detail wiped")
+        XCTAssertNil(vm.peekedID, "peekedID wiped")
+        XCTAssertTrue(vm.rows.isEmpty, "rows wiped")
+        XCTAssertTrue(vm.revealedContent.isEmpty, "revealedContent wiped")
+        XCTAssertEqual(vm.searchText, "", "searchText (a typed needle can be sensitive) wiped")
+        XCTAssertNil(vm.selectedID, "selectedID wiped")
+        XCTAssertEqual(vm.count(for: .all), 0, "searchMatchedRows wiped")
+    }
+
+    // 2. An in-flight detail load cannot repopulate a wiped field: lock cancels it first.
+    func testLockCancelsInFlightDetailLoad() async throws {
+        var paneOn = AppSettings.default
+        paneOn.previewPaneEnabled = true
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOn)
+        let id = try await insertTextItem("detail body", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.select(id)                 // starts a detail load
+        let task = vm.detailTask
+        vm.setLocked(true)            // cancels it before it can publish
+        await task?.value
+
+        XCTAssertNil(vm.detail, "a late detail result cannot repopulate a wiped field")
+        XCTAssertTrue(vm.isLocked)
+    }
+
+    // 3. A locked onAppear does NOT reload: nothing decrypts until auth (ux #9).
+    func testOnAppearWhileLockedDoesNotReload() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true))
+        try await insertTextItem("hidden until auth", into: store, crypto: crypto)
+        vm.setLocked(true)
+
+        vm.onAppear()                 // locked: must not Task { reload() }
+        await Task.yield()            // give any erroneously-spawned reload a chance to run
+
+        XCTAssertTrue(vm.rows.isEmpty, "a locked onAppear must not decrypt or populate rows")
+    }
+
+    // 3b. A direct reload() on a locked VM stays empty: the capture-tick path
+    // (refreshPanelIfNeeded) calls reload() straight, bypassing onAppear's guard, so the
+    // guard must live in reload() or decrypted previews leak behind the lock screen.
+    func testReloadWhileLockedStaysEmpty() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true))
+        try await insertTextItem("must not surface", into: store, crypto: crypto)
+        vm.setLocked(true)
+
+        await vm.reload()             // the capture-tick path, bypassing onAppear
+
+        XCTAssertTrue(vm.rows.isEmpty, "a locked reload must not decrypt or populate rows")
+        XCTAssertEqual(vm.count(for: .all), 0, "a locked reload leaves the matched set empty")
+    }
+
+    // 4. A locked open forces full mode: the strip never renders locked cells.
+    func testRequestOpenWhileLockedForcesFullMode() throws {
+        let (vm, _, _, _, _, _) = try makeVM(gate: FakeAuthGate(result: true),
+                                             settings: credentialSettings(quickStrip: true))
+        vm.setLocked(true)
+        vm.requestOpen()
+        XCTAssertEqual(vm.displayMode, .full, "a locked panel presents the lock screen in full mode, never the strip")
+    }
+
+    // 5. A passing gate unlocks, reloads, restores the settings mode, and fires onUnlock once.
+    func testUnlockSuccessReloadsAndRestoresMode() async throws {
+        let gate = FakeAuthGate(result: true)
+        var unlockCount = 0
+        let (vm, store, _, crypto, _, _) = try makeVM(
+            gate: gate,
+            settings: credentialSettings(quickStrip: true),   // a strip user
+            onUnlock: { unlockCount += 1 }
+        )
+        try await insertTextItem("now visible", into: store, crypto: crypto)
+        vm.setLocked(true)
+
+        vm.requestUnlock()
+        let task = vm.unlockTask           // capture before await: defer self-clears it
+        await task?.value
+
+        XCTAssertFalse(vm.isLocked, "a passing gate unlocks")
+        XCTAssertFalse(vm.rows.isEmpty, "unlock reloads the now-visible rows")
+        XCTAssertEqual(vm.displayMode, .strip, "unlock restores the strip user's mode")
+        XCTAssertEqual(unlockCount, 1, "onUnlock fires exactly once")
+        XCTAssertEqual(gate.reasons, ["unlock your clipboard history"], "one prompt, the unlock reason")
+    }
+
+    // 6. A failing gate keeps the panel locked and empty; onUnlock never fires.
+    func testUnlockFailureStaysLockedAndEmpty() async throws {
+        let gate = FakeAuthGate(result: false)
+        var unlockCount = 0
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate, onUnlock: { unlockCount += 1 })
+        try await insertTextItem("stays hidden", into: store, crypto: crypto)
+        vm.setLocked(true)
+
+        vm.requestUnlock()
+        let task = vm.unlockTask
+        await task?.value
+
+        XCTAssertTrue(vm.isLocked, "a failing gate keeps the panel locked")
+        XCTAssertTrue(vm.rows.isEmpty, "no decrypt on a failed unlock")
+        XCTAssertEqual(unlockCount, 0, "onUnlock never fires on failure")
+        XCTAssertEqual(gate.reasons.count, 1, "the gate was consulted exactly once")
+    }
+
+    // 7. A nil gate fails closed: the panel stays locked, no crash.
+    func testUnlockWithNilGateFailsClosed() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: nil)
+        try await insertTextItem("hidden", into: store, crypto: crypto)
+        vm.setLocked(true)
+
+        vm.requestUnlock()
+        let task = vm.unlockTask
+        await task?.value
+
+        XCTAssertTrue(vm.isLocked, "a nil gate fails closed: stays locked")
+        XCTAssertTrue(vm.rows.isEmpty)
+    }
+
+    // 8. requestUnlock on an UNLOCKED VM is a no-op (no prompt).
+    func testUnlockNoopsWhenNotLocked() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, _, _, _, _, _) = try makeVM(gate: gate)
+        XCTAssertFalse(vm.isLocked)
+
+        vm.requestUnlock()
+        await vm.unlockTask?.value
+
+        XCTAssertTrue(gate.reasons.isEmpty, "an unlocked VM never prompts")
+    }
+
+    // 9. Two requestUnlock calls while the first is in flight prompt the gate ONCE: the
+    // unlockTask == nil guard rejects the second (a second ⌥⌘V must not stack prompts).
+    func testSecondUnlockWhileInFlightPromptsOnce() async throws {
+        let gate = BlockingAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        try await insertTextItem("row", into: store, crypto: crypto)
+        vm.setLocked(true)
+
+        vm.requestUnlock()
+        let task = vm.unlockTask
+        // Spin (no sleep) until the first call has reached and suspended inside the gate.
+        while !gate.isWaiting { await Task.yield() }
+
+        vm.requestUnlock()                 // collides with the in-flight task: must be dropped
+        XCTAssertEqual(gate.callCount, 1, "the second unlock is rejected while one is in flight")
+
+        gate.release()
+        await task?.value
+
+        XCTAssertEqual(gate.callCount, 1, "still exactly one prompt after the first completes")
+        XCTAssertFalse(vm.isLocked, "the single in-flight unlock succeeded")
+    }
+
+    // MARK: - Reveal
+
+    // 10. A passing gate stores the secret's plaintext under its id, with the reveal reason.
+    func testRevealAuthPassStoresPlaintext() async throws {
+        let gate = FakeAuthGate(result: true)
+        let token = "ghp_revealthissecret0000000000000000000"
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem(token, into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+
+        XCTAssertEqual(vm.revealedContent[id], token, "a passing gate reveals the exact secret text")
+        XCTAssertEqual(gate.reasons, ["reveal a stored credential"], "one prompt, the reveal reason")
+    }
+
+    // 11. A failing gate reveals nothing: auth precedes the read, so a fail means no decrypt.
+    func testRevealAuthFailStoresNothing() async throws {
+        let gate = FakeAuthGate(result: false)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_neverrevealed00000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+
+        XCTAssertNil(vm.revealedContent[id], "a failed gate reveals nothing (auth precedes the bypass read)")
+        XCTAssertEqual(gate.reasons.count, 1, "the gate was consulted exactly once, before any decrypt")
+    }
+
+    // 12. A plain (non-secret) row has nothing to reveal: zero prompts, no entry (shape guard).
+    func testRevealNonSecretRowNoPromptNoEntry() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertTextItem("ordinary text", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+
+        XCTAssertNil(vm.revealedContent[id], "a non-secret row has nothing to reveal")
+        XCTAssertTrue(gate.reasons.isEmpty, "the shape guard short-circuits before any prompt")
+    }
+
+    // 13. Hide is instant and unprompted: reveal (1 prompt), toggle off, dict empty, still 1 prompt.
+    func testHideRevealIsInstantAndUnprompted() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_toggleme0000000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+        XCTAssertNotNil(vm.revealedContent[id], "revealed once")
+        XCTAssertEqual(gate.reasons.count, 1)
+
+        vm.toggleReveal(rowID: id)         // hide: instant, no task, no prompt
+        XCTAssertNil(vm.revealedContent[id], "the second toggle re-masks")
+        XCTAssertEqual(gate.reasons.count, 1, "hiding never prompts")
+    }
+
+    // 14. With the credential gate OFF, the explicit eye click is the consent: no prompt.
+    func testRevealWithoutGateRequirementSkipsPrompt() async throws {
+        let gate = FakeAuthGate(result: true)
+        let token = "ghp_gateoffsecret000000000000000000000"
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate, settings: credentialSettings(requireForCredentials: false))
+        let id = try await insertCredentialItem(token, into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+
+        XCTAssertEqual(vm.revealedContent[id], token, "gate off: the eye click reveals directly")
+        XCTAssertTrue(gate.reasons.isEmpty, "gate off: no prompt")
+    }
+
+    // 15. Panel hide clears revealed plaintext (the ux #8 re-mask-on-close rule).
+    func testPanelDidHideClearsRevealed() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_remaskonclose00000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+        XCTAssertNotNil(vm.revealedContent[id], "precondition: revealed")
+
+        vm.panelDidHide()
+
+        XCTAssertTrue(vm.revealedContent.isEmpty, "revealed plaintext re-masks when the panel closes")
+    }
+
+    // 16. A reveal on a LOCKED VM is a no-op: zero prompts, no entry.
+    func testRevealWhileLockedNoops() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_lockedout0000000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+        vm.setLocked(true)                 // wipes allRows too
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+
+        XCTAssertNil(vm.revealedContent[id], "a locked VM reveals nothing")
+        XCTAssertTrue(gate.reasons.isEmpty, "a locked reveal never prompts")
+    }
+
+    // 17. A reload prunes revealed entries for rows that departed (expired/deleted), so no
+    // orphaned plaintext outlives its row.
+    func testReloadPrunesRevealedForDepartedRows() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_willdepart0000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+        XCTAssertNotNil(vm.revealedContent[id], "precondition: revealed")
+
+        try await store.delete(id: id)     // the row is gone from the store
+        await vm.reload()                  // recent() no longer returns it
+
+        XCTAssertTrue(vm.revealedContent.isEmpty, "a departed row leaves no orphaned revealed plaintext")
+    }
+
+    // MARK: - Display shims
+
+    // 18. The revealedText slot wins over the credential mask: a revealed secret renders text.
+    func testMaskedDisplayRevealedTextWins() {
+        let row = makeRow(primaryType: .credential, preview: "sk-secret")
+        XCTAssertEqual(maskedDisplay(for: row, isMasked: false, revealedText: "the-secret"),
+                       .text("the-secret"),
+                       "a revealed secret renders its plaintext through the slot")
+    }
+
+    // 19. The recording mask BEATS the reveal on BOTH shims: a revealed secret still hides on-air.
+    func testRecordingMaskTrumpsReveal() {
+        let row = makeRow(primaryType: .credential, preview: "sk-secret")
+        if case .text = maskedDisplay(for: row, isMasked: true, revealedText: "the-secret") {
+            XCTFail("recording mask must beat the reveal on the row shim")
+        }
+        let d = detail(body: .text("plain"))
+        if case .text = detailDisplay(for: d, isMasked: true, revealedText: "the-secret") {
+            XCTFail("recording mask must beat the reveal on the detail shim")
+        }
+    }
+
+    // 20. The detail shim's revealedText slot wins over a masked body.
+    func testDetailDisplayRevealedTextWins() {
+        let d = detail(body: .masked)
+        XCTAssertEqual(detailDisplay(for: d, isMasked: false, revealedText: "revealed-body"),
+                       .text("revealed-body"),
+                       "a revealed secret renders its plaintext through the detail slot")
+    }
+
+    // MARK: - Gated paste
+
+    // 21. A credential paste with the gate on fires onPaste only after a passing auth.
+    func testCredentialPasteGatePassFiresOnPaste() async throws {
+        let gate = FakeAuthGate(result: true)
+        var pasted: [(UUID, Bool)] = []
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate, onPaste: { pasted.append(($0, $1)) })
+        let id = try await insertCredentialItem("ghp_pastethissecret0000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: false)
+        await vm.pasteGateTask?.value
+
+        XCTAssertEqual(pasted.count, 1, "onPaste fires once on a passing gate")
+        XCTAssertEqual(pasted.first?.0, id)
+        XCTAssertEqual(gate.reasons, ["paste a stored credential"], "one prompt, the paste reason")
+    }
+
+    // 22. A credential paste with a failing gate never reaches onPaste.
+    func testCredentialPasteGateFailDoesNotPaste() async throws {
+        let gate = FakeAuthGate(result: false)
+        var pasted = false
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate, onPaste: { _, _ in pasted = true })
+        let id = try await insertCredentialItem("ghp_nopaste00000000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: false)
+        await vm.pasteGateTask?.value
+
+        XCTAssertFalse(pasted, "a failed paste gate never fires onPaste")
+        XCTAssertEqual(gate.reasons.count, 1, "the gate was consulted once before any paste")
+    }
+
+    // 23. A non-secret paste is unprompted and fires synchronously (today's behavior intact).
+    func testNonSecretPasteUnprompted() async throws {
+        let gate = FakeAuthGate(result: true)
+        var pasted: [(UUID, Bool)] = []
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate, onPaste: { pasted.append(($0, $1)) })
+        let id = try await insertTextItem("ordinary", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: true)
+
+        // No pasteGateTask should have been spawned; onPaste fired synchronously.
+        XCTAssertNil(vm.pasteGateTask, "a non-secret paste spawns no gate task")
+        XCTAssertEqual(pasted.count, 1, "a non-secret row pastes synchronously, exactly as today")
+        XCTAssertEqual(pasted.first?.1, true, "the asPlainText mode is passed through")
+        XCTAssertTrue(gate.reasons.isEmpty, "no prompt for a non-secret row")
+    }
+
+    // 24. With the credential gate OFF, a credential pastes unprompted.
+    func testGateOffPastesCredentialUnprompted() async throws {
+        let gate = FakeAuthGate(result: true)
+        var pasted = false
+        let (vm, store, _, crypto, _, _) = try makeVM(
+            gate: gate,
+            settings: credentialSettings(requireForCredentials: false),
+            onPaste: { _, _ in pasted = true }
+        )
+        let id = try await insertCredentialItem("ghp_gateoffpaste0000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: false)
+
+        XCTAssertNil(vm.pasteGateTask, "gate off: no gate task")
+        XCTAssertTrue(pasted, "gate off: a credential pastes directly")
+        XCTAssertTrue(gate.reasons.isEmpty, "gate off: no prompt")
+    }
+
+    // 25. A row revealed THIS session pastes without a second prompt (the seconds-old grant covers it).
+    func testRevealedCredentialPastesWithoutSecondPrompt() async throws {
+        let gate = FakeAuthGate(result: true)
+        var pasted = false
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate, onPaste: { _, _ in pasted = true })
+        let id = try await insertCredentialItem("ghp_revealthenpaste000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+        XCTAssertEqual(gate.reasons.count, 1, "precondition: revealing prompted once")
+
+        vm.pasteRow(id: id, asPlainText: false)
+
+        XCTAssertNil(vm.pasteGateTask, "a revealed row needs no paste-gate task")
+        XCTAssertTrue(pasted, "the revealed grant lets the paste fire")
+        XCTAssertEqual(gate.reasons.count, 1, "still one prompt total: the reveal covers the paste")
+    }
+
+    // MARK: - Idle auto-lock
+
+    // 26. panelDidHide arms the idle lock at exactly now() + idleLockSeconds.
+    func testPanelDidHideArmsIdleLockAtConfiguredDate() throws {
+        let (vm, _, _, _, _, spy) = try makeVM(gate: FakeAuthGate(result: true),
+                                               settings: credentialSettings(idleSeconds: 300))
+        vm.panelDidHide()
+
+        XCTAssertEqual(spy.scheduledDates.count, 1, "one idle-lock schedule on hide")
+        XCTAssertEqual(spy.scheduledDates[0].timeIntervalSince1970,
+                       base.addingTimeInterval(300).timeIntervalSince1970,
+                       accuracy: 0.001,
+                       "armed at now() + idleLockSeconds")
+    }
+
+    // 27. idleLockSeconds == 0 (the Never tag) arms nothing.
+    func testIdleLockZeroArmsNothing() throws {
+        let (vm, _, _, _, _, spy) = try makeVM(gate: FakeAuthGate(result: true),
+                                               settings: credentialSettings(idleSeconds: 0))
+        vm.panelDidHide()
+
+        XCTAssertTrue(spy.scheduledDates.isEmpty, "0 = Never: no idle-lock schedule")
+        XCTAssertFalse(spy.hasPending)
+    }
+
+    // 28. The next open's onAppear cancels a pending idle lock (release-cancels).
+    func testOnAppearCancelsPendingIdleLock() throws {
+        let (vm, _, _, _, _, spy) = try makeVM(gate: FakeAuthGate(result: true),
+                                               settings: credentialSettings(idleSeconds: 300))
+        vm.panelDidHide()
+        XCTAssertEqual(spy.scheduledDates.count, 1)
+        XCTAssertTrue(spy.hasPending)
+
+        vm.onAppear()
+
+        XCTAssertEqual(spy.cancelCount, 1, "opening cancels the pending idle lock")
+        XCTAssertFalse(spy.hasPending, "no idle timer survives an open")
+    }
+
+    // 29. Firing the armed idle lock invokes onIdleLock (the app wires it to lockNow(false)).
+    func testIdleFireInvokesOnIdleLock() async throws {
+        var idleFired = 0
+        let (vm, _, _, _, _, spy) = try makeVM(gate: FakeAuthGate(result: true),
+                                               settings: credentialSettings(idleSeconds: 300),
+                                               onIdleLock: { idleFired += 1 })
+        vm.panelDidHide()
+        XCTAssertTrue(spy.hasPending, "precondition: an idle lock is armed")
+
+        await spy.fire()
+
+        XCTAssertEqual(idleFired, 1, "firing the armed idle lock invokes onIdleLock")
+    }
+}
+#endif
