@@ -60,6 +60,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private let updateNotesStore = UpdateNotesStore()
     private let releaseNotes = ReleaseNotesLoader()
     private var whatsNewWindow: NSWindow?
+    // The custom About window + the bundled-license Acknowledgements reader (ui-11). Each is built
+    // once, retained, and flips .regular while up; each gets its OWN close observer so closing one
+    // can't clobber another's .accessory restore (the ui-10 Dock-icon bug).
+    private var aboutWindow: NSWindow?
+    private var aboutCloseObserver: NSObjectProtocol?
+    private var acknowledgementsWindow: NSWindow?
+    private var acknowledgementsCloseObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // LSUIElement equivalent.
@@ -591,6 +598,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private var settingsWindow: NSWindow?
 
+    /// Restore `.accessory` only when this is the LAST policy-window leaving the screen.
+    /// Four retained windows (Settings, What's New, About, Acknowledgements) flip the app to
+    /// `.regular` while up; each keeps its OWN willClose observer (so closing one can't unhook
+    /// another, the ui-10 fix). But the *action* on close must be shared: with two of them open,
+    /// dropping to `.accessory` the moment the first closes would kill the Dock icon and the
+    /// surviving window's foreground emphasis. So restore only when no OTHER policy-window is
+    /// still visible.
+    ///
+    /// Subtlety: willCloseNotification fires while `closing` is STILL isVisible (it hides AFTER
+    /// the notification), so we must exclude it from the check — otherwise the just-closed window
+    /// always looks visible and the app would never drop to `.accessory` even when the last
+    /// window closes. Each handler passes its own window; we test only the OTHER three.
+    private func restoreAccessoryUnlessOtherPolicyWindowVisible(closing: NSWindow?) {
+        let others = [settingsWindow, whatsNewWindow, aboutWindow, acknowledgementsWindow]
+            .compactMap { $0 }
+            .filter { $0 !== closing }
+        guard !others.contains(where: \.isVisible) else { return }
+        NSApp.setActivationPolicy(.accessory)
+    }
+
     private func openSettings() {
         // The SwiftUI `Settings` scene doesn't reliably surface for an .accessory
         // app: with no regular activation the window never becomes key and the open
@@ -624,20 +651,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// gone, so later Settings closes left the .regular policy (lingering Dock icon).
     private var settingsCloseObserver: NSObjectProtocol?
 
-    /// Drops back to .accessory once the Settings window closes so the app doesn't
-    /// keep a Dock icon. Self-free closure (only touches NSApp) to stay clear of
-    /// Swift 6 capture rules; the window is reused, not recreated.
+    /// Drops back to .accessory once the Settings window closes, but only if no OTHER
+    /// policy-window is still up (the shared guard keeps the Dock icon while another stays open).
+    /// The window is reused, not recreated, so this observer is registered once and never removed.
     private func restoreAccessoryPolicyWhenSettingsCloses(_ window: NSWindow) {
         settingsCloseObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
+        ) { [weak self] notification in
+            // Read the closing window off the task-isolated notification BEFORE hopping onto the
+            // main actor: the cast is nonisolated, and capturing `notification` itself into the
+            // assumeIsolated block trips Swift 6's sending-risks-data-race check.
+            let closing = notification.object as? NSWindow
+            MainActor.assumeIsolated {
+                self?.restoreAccessoryUnlessOtherPolicyWindowVisible(closing: closing)
+            }
         }
     }
 
+    /// Present the custom About window (ux #14), replacing orderFrontStandardAboutPanel. Reuses the
+    /// showWhatsNew window pattern exactly: build once, retain in `aboutWindow`, flip to .regular
+    /// while up so an .accessory app's window can become key, back to .accessory on its OWN close via
+    /// `aboutCloseObserver` (NOT the Settings or What's New observer -- sharing one would clobber the
+    /// other's Dock-icon restore, the ui-10 bug). Shows no clipboard content, so no ScreenCapturePolicy
+    /// exclusion (the same call ui-10 made for What's New).
     private func showAbout() {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(nil)
+        if let aboutWindow {
+            aboutWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        let version = AboutCopy.versionLine(
+            short: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+            build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        )
+        let view = AboutView(
+            versionLine: version,
+            onWebsite: { NSWorkspace.shared.open(AboutLinks.website) },
+            onSource: { NSWorkspace.shared.open(AboutLinks.sourceRepo) },
+            onLicense: { [weak self] in self?.showAcknowledgements(focus: .copyNestGPL) },
+            onWhatsNew: { [weak self] in self?.showWhatsNew() },
+            onAcknowledgements: { [weak self] in self?.showAcknowledgements(focus: nil) }
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = "About CopyNest"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.aboutWindow = window
+        restoreAccessoryPolicyWhenAboutCloses(window)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Drops back to .accessory once the About window closes (only when no OTHER policy-window
+    /// is still up). Stores its OWN observer so the windows can't unhook each other (ui-10), and
+    /// shares the guard so an open sibling keeps the Dock icon.
+    private func restoreAccessoryPolicyWhenAboutCloses(_ window: NSWindow) {
+        aboutCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] notification in
+            // Read the closing window off the task-isolated notification BEFORE hopping onto the
+            // main actor: the cast is nonisolated, and capturing `notification` itself into the
+            // assumeIsolated block trips Swift 6's sending-risks-data-race check.
+            let closing = notification.object as? NSWindow
+            MainActor.assumeIsolated {
+                self?.restoreAccessoryUnlessOtherPolicyWindowVisible(closing: closing)
+            }
+        }
+    }
+
+    /// Present the Acknowledgements window (the bundled-license reader). `focus` pre-selects an
+    /// entry: the About "License" button passes `.copyNestGPL` so it opens on the app's own GPL;
+    /// the "Acknowledgements" button passes nil (starts on the first entry). Same window pattern as
+    /// About/What's New, own retained window + observer. No clipboard content.
+    private func showAcknowledgements(focus: Acknowledgement?) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if let acknowledgementsWindow {
+            acknowledgementsWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        let view = AcknowledgementsView(focus: focus)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = "Acknowledgements"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.acknowledgementsWindow = window
+        restoreAccessoryPolicyWhenAcknowledgementsCloses(window)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Drops back to .accessory once the Acknowledgements window closes (only when no OTHER
+    /// policy-window is still up). Stores its OWN observer so the windows can't unhook each
+    /// other's restore (the ui-10 Dock-icon bug), and shares the guard so an open sibling
+    /// (e.g. the About window that spawned this one) keeps the Dock icon.
+    private func restoreAccessoryPolicyWhenAcknowledgementsCloses(_ window: NSWindow) {
+        acknowledgementsCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] notification in
+            // Read the closing window off the task-isolated notification BEFORE hopping onto the
+            // main actor: the cast is nonisolated, and capturing `notification` itself into the
+            // assumeIsolated block trips Swift 6's sending-risks-data-race check.
+            let closing = notification.object as? NSWindow
+            MainActor.assumeIsolated {
+                self?.restoreAccessoryUnlessOtherPolicyWindowVisible(closing: closing)
+            }
+        }
     }
 
     // MARK: - Update notes (ui-10)
@@ -730,13 +850,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// Drops back to .accessory once the What's New window closes. Mirrors the Settings
-    /// restorer but stores its own observer so the two windows don't clobber each other.
+    /// Drops back to .accessory once the What's New window closes (only when no OTHER
+    /// policy-window is still up). Stores its own observer so the windows don't unhook each
+    /// other (ui-10), and shares the guard so an open sibling keeps the Dock icon.
     private func restoreAccessoryPolicyWhenWhatsNewCloses(_ window: NSWindow) {
         whatsNewCloseObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
+        ) { [weak self] notification in
+            // Read the closing window off the task-isolated notification BEFORE hopping onto the
+            // main actor: the cast is nonisolated, and capturing `notification` itself into the
+            // assumeIsolated block trips Swift 6's sending-risks-data-race check.
+            let closing = notification.object as? NSWindow
+            MainActor.assumeIsolated {
+                self?.restoreAccessoryUnlessOtherPolicyWindowVisible(closing: closing)
+            }
         }
     }
 

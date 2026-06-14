@@ -36,7 +36,7 @@ honoring every cross-track dependency.
 | 15 | ui-08 Menu-bar icon + rich popover | U | none | done* |
 | 16 | ui-09 Settings sidebar nav | U | U1 | done* |
 | 17 | ui-10 Update notes | U | U8 | done* |
-| 18 | ui-11 Custom About + Acknowledgements | U | U8, U10 | todo |
+| 18 | ui-11 Custom About + Acknowledgements | U | U8, U10 | done* |
 | 19 | feature-07 macOS 26 detect APIs | F | none | todo |
 | 20 | feature-08 NaturalLanguage PII tagging | F | none | todo |
 | 21 | feature-10 SQLCipher whole-DB encryption | F | none | todo |
@@ -1226,6 +1226,62 @@ policy correct. Added the project.yml guard comment the review flagged.
 - A bundled resource read by Core code rides `Bundle.module` on the CopyNestCore SPM
   target; never add it to the app target's project.yml sources (double-bundle trap).
 - Version comparisons go through `Version.compare` (numeric), never string `<`.
+
+### ui-11 Custom About + Acknowledgements — done* (2026-06-14)
+
+`done*` = code done, clean build (0 warnings), unit-tested (452), reviewed (SHIP after the
+multi-window activation-policy fix); user live pass of the About + Acknowledgements windows
+pending. Detail in `ui-11-about-window-detailed.md`. Low security surface (static app
+metadata + bundled license text; no clipboard content, no crypto, no network).
+
+**What changed.**
+- **The acronym (the load-bearing detail):** `AboutCopy.acronymAttributed()` renders the
+  CLAUDE.md §1 promise `Copy Once · Paste Your Needs · Secure and Trust` from an explicit
+  run list; the bold runs spell the literal `COPYNeST` — sixth letter the LOWERCASE `e` from
+  "Ne**e**ds", NOT `COPYNEST`. A test reconstructs the plain text (== the promise) AND the
+  bold concatenation (== `COPYNeST`) AND asserts exactly 8 bold runs, so a stray or missing
+  emphasis fails even if the strings coincidentally lined up.
+- **Custom About window** replaces `orderFrontStandardAboutPanel`: a retained NSWindow
+  hosting `AboutView` (icon, name, version line, tagline, the acronym, a one-line security
+  statement, two button rows, copyright), built once and reused. Buttons: Website / Source
+  (`NSWorkspace.open` placeholder URLs), License + Acknowledgements (open the bundled-text
+  reader), What's New (the existing `showWhatsNew()`). Check-for-Updates is omitted (no
+  network updater).
+- **Acknowledgements reader** (`AcknowledgementsView`) lists `Acknowledgement.all` and shows
+  each full license text, scrollable and selectable. GPL compliance is the point: the app's
+  own GPL v3 plus both dependency licenses (GRDB MIT, KeyboardShortcuts MIT) all ship and are
+  viewable from the running app.
+- **Bundling:** the three license `.txt` files ride the `CopyNestCore` SPM target via
+  `.process` (NO project.yml sources entry — the ui-10 double-bundle trap), read through an
+  injectable `LicenseTextLoader` mirroring `ReleaseNotesLoader`'s three-init shape. A
+  real-bundle canary asserts each text ships with its signature substring.
+- **Multi-window activation policy (review fix):** all four windows that flip the app to
+  `.regular` (Settings, What's New, About, Acknowledgements) now share
+  `restoreAccessoryUnlessOtherPolicyWindowVisible(closing:)` — restore `.accessory` only when
+  no OTHER policy-window is still visible, excluding the just-closing one (willClose fires
+  while it's still `isVisible`). Closing one while another is open keeps the Dock icon;
+  closing the last drops it. Each window keeps its OWN close observer (the ui-10 own-observer
+  invariant is untouched).
+
+**Deferred (non-goals):** the placeholder Website/Source URLs (`copynest.ai`,
+`github.com/copynest/CopyNest`) are `TODO(ship)` — for a GPL app the Source button must point
+at the real public repo before any distribution (release-checklist gate, not a dev gate).
+
+**Verification.** Clean `swift build` (0 warnings) + `swift test` green: 452 tests (438 →
+452: 6 AboutCopy incl. the acronym exactness + version-line formatting, 8 Acknowledgements
+incl. model order + injectable loader + the real-bundle canaries). Review: SHIP, no
+security/GPL/correctness blocker; the one HIGH (multi-window Dock-icon early-restore) was
+fixed and verified.
+
+**Key invariants later plans must respect.**
+- New policy-flipping windows must restore `.accessory` through
+  `restoreAccessoryUnlessOtherPolicyWindowVisible(closing:)` (excluding the closer), and own
+  their own close observer — never a shared one (ui-10 clobber bug).
+- The About/Acknowledgements path shows only static metadata + bundled license text: keep
+  clipboard content, decrypt, and HistoryQuery out of it (that's why it correctly needs no
+  screen-capture exclusion).
+- Dependency licenses ship via `.process` on CopyNestCore and load via `Bundle.module`; the
+  app's own GPL must stay reachable from About → Acknowledgements (GPL compliance).
 
 ## Live UI verification (2026-06-09)
 

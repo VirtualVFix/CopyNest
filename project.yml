@@ -35,10 +35,11 @@ targets:
           - "Resources/Info.plist"
           - "Resources/CopyNest.entitlements"
     dependencies:
-      # CopyNestCore carries release-notes.json as an SPM resource (.process). Pulling it
-      # as a package product makes that bundle travel into the .app automatically. Do NOT
-      # add the JSON to this target's `sources` too: it would double-bundle and break the
-      # Bundle.module path the loader reads (ui-10). The real-bundle canary test guards this.
+      # CopyNestCore carries release-notes.json AND the About-window license texts (copynest-gpl,
+      # grdb-license, keyboardshortcuts-license .txt) as SPM resources (.process). Pulling it as a
+      # package product makes those bundles travel into the .app automatically. Do NOT add any of
+      # them to this target's `sources`: that would double-bundle and break the Bundle.module path
+      # the loaders read (ui-10/ui-11). Real-bundle canary tests guard this.
       - package: CopyNest
         product: CopyNestCore
       - package: CopyNest

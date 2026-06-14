@@ -143,8 +143,8 @@ What exists today, grouped by area, with the file that owns it.
 |---|---|---|
 | Paste transform | Shipped (feature-06) | `CopyNestCore/Transform/{Transform,TransformEngine}.swift`, `Storage/TransformStore.swift` |
 | Update notes (window form) | Shipped (ui-10) | `CopyNestCore/Updates/{ReleaseNotes,UpdateNotesDecision}.swift`, `Storage/UpdateNotesStore.swift`, `CopyNestUI/Updates/WhatsNewView.swift`; popover (B) / banner (C) deferred |
-| About window (custom) | Partial | `AppDelegate.showAbout` calls `orderFrontStandardAboutPanel` |
-| Acknowledgements sheet | Planned | absent |
+| About window (custom) | Shipped (ui-11) | `AppDelegate.showAbout` builds `CopyNestUI/About/{AboutView,AboutCopy,AboutLinks}.swift`; Check-for-Updates omitted (no updater) |
+| Acknowledgements sheet | Shipped (ui-11) | `CopyNestUI/About/AcknowledgementsView.swift`, `CopyNestCore/About/Acknowledgements.swift`; GPL v3 + GRDB/KeyboardShortcuts MIT texts bundled (`.process`), read via `LicenseTextLoader` |
 
 ### G. Sync & cross-device
 
@@ -476,16 +476,29 @@ notes are viewed (viewing writes `lastSeenVersion = current` on show). Locations
 `Models/Settings.swift` (`showUpdateNotesOnLaunch`); the badge + What's New row in
 `MenuBar/MenuBarController.swift`; the launch check + window in `App/AppDelegate.swift`.
 
-**About window** (#14): Partial today, custom panel planned. Replace `orderFrontStandardAboutPanel`
-with a SwiftUI About panel: icon, name, version + build (`CFBundleShortVersionString`
-/ `CFBundleVersion`), tagline, the CopyNest acronym line, a one-line security
-statement, and copyright + GPL v3. Buttons: Website, Source, License, What's New
-(opens #13), Check for Updates, and Acknowledgements. No permission. Locations: new
-`About/AboutView.swift`, opened from `MenuBar/MenuBarController.swift`.
+**About window** (#14): Shipped (ui-11). `AppDelegate.showAbout` builds a custom SwiftUI
+panel (`CopyNestUI/About/AboutView.swift`) instead of `orderFrontStandardAboutPanel`: icon,
+name, version + build (`CFBundleShortVersionString` / `CFBundleVersion`, formatted by the
+pure `AboutCopy.versionLine`), tagline, the CopyNest acronym line (the pure
+`AboutCopy.acronymAttributed()`, whose bold runs spell `COPYNeST` with the lowercase sixth
+`e` of "Needs", unit-pinned), a one-line security statement, and copyright + GPL v3. Buttons:
+Website / Source (`NSWorkspace.open` the placeholder `AboutLinks` URLs), License (opens the
+Acknowledgements reader on the GPL entry), What's New (opens #13 via the existing
+`showWhatsNew()`), and Acknowledgements. Check-for-Updates is omitted (honest: there is no
+Sparkle/remote-update mechanism, so a button faking one is dishonest; What's New is the
+changelog surface). The window mirrors the What's New pattern with its OWN `aboutWindow` +
+`aboutCloseObserver`. No permission, no clipboard content. Locations:
+`CopyNestUI/About/{AboutView,AboutCopy,AboutLinks}.swift`, wired from `App/AppDelegate.swift`.
 
-**Acknowledgements sheet** (#14): Planned. Lists the SPM dependencies (GRDB,
-KeyboardShortcuts) with licenses; full texts bundled for GPL compliance. No
-permission. Location: new `About/Acknowledgements.swift`.
+**Acknowledgements sheet** (#14): Shipped (ui-11). `CopyNestUI/About/AcknowledgementsView.swift`
+lists the app's own GPL v3 first, then the SPM dependencies (GRDB.swift, KeyboardShortcuts,
+both MIT), and shows each full license text scrollably/selectably. The metadata is the static
+`Acknowledgement.all` (`CopyNestCore/About/Acknowledgements.swift`); the full texts are bundled
+`.txt` resources on CopyNestCore (`.process`: `copynest-gpl`, `grdb-license`,
+`keyboardshortcuts-license`), read through an injectable `LicenseTextLoader` (mirrors
+`ReleaseNotesLoader`). A real-bundle canary test proves all three ship -- the GPL-compliance
+guarantee. No permission. Location: `CopyNestCore/About/Acknowledgements.swift`,
+`CopyNestUI/About/AcknowledgementsView.swift`.
 
 ---
 

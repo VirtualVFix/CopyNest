@@ -905,9 +905,13 @@ no new permission.
 
 ## 15. About (ux-design.html #14)
 
-**Status: PARTIAL.** Today `AppDelegate.showAbout` calls the standard
-`orderFrontStandardAboutPanel`. Planned: a custom SwiftUI panel tuned to the
-security story.
+**Status: SHIPPED (ui-11).** `AppDelegate.showAbout` builds a custom SwiftUI About
+window (`CopyNestUI/About/AboutView.swift`) instead of `orderFrontStandardAboutPanel`:
+icon, name, `Version 0.1.0 (build 1)` (from `CFBundleShortVersionString` /
+`CFBundleVersion`), the tagline, the CopyNest acronym line, a one-line security
+statement, and `© 2026 CopyNest · GNU GPL v3`. It mirrors the What's New window
+(a retained `NSWindow`, `.regular` while up) with its OWN `aboutCloseObserver` so
+closing it can't clobber another window's `.accessory` restore.
 
 ```
 ┌────────────────────────────────────┐
@@ -923,12 +927,21 @@ security story.
 │     lives in your Keychain          │
 │                                     │
 │  [ Website ] [ Source ] [ License ] │
-│  What's New · Check for Updates…    │
+│  What's New · Acknowledgements      │
 │  © 2026 CopyNest · GNU GPL v3       │
 └────────────────────────────────────┘
 ```
 
-Buttons link out to the site, source, and GPL v3 license, and into What's New (§14)
-and the update check. An **Acknowledgements** sheet lists the SPM dependencies
-(GRDB, KeyboardShortcuts) with their licenses; full texts are bundled for GPL
-compliance.
+Buttons link out to the site and source (`NSWorkspace.open` on the `AboutLinks`
+constants, still placeholders pending the real public repo/site), and into the
+License + Acknowledgements reader and What's New (§14). The mockup's "Check for
+Updates…" button is intentionally dropped: there is no network/Sparkle updater, so a
+button faking one would be dishonest; **What's New** carries the changelog need
+instead. The acronym renders via `AboutCopy.acronymAttributed()`, an `AttributedString`
+built from an explicit run list whose bold letters spell `COPYNeST` (the sixth is the
+lowercase `e` of "Ne**e**ds"); the emphasis is unit-pinned so it can't drift. An
+**Acknowledgements** window (`AcknowledgementsView`) lists the app's own GPL v3 first,
+then the SPM dependencies (GRDB, KeyboardShortcuts, both MIT), and shows each full
+license text scrollably. The texts ride `Bundle.module` on CopyNestCore (`.process`
+resources), read through an injectable `LicenseTextLoader`; a real-bundle canary test
+proves all three ship (the GPL-compliance guarantee).
