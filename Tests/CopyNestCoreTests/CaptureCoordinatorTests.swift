@@ -516,6 +516,130 @@ final class CaptureCoordinatorTests: XCTestCase {
         let calls = await ocr.calls
         XCTAssertEqual(calls.count, 1, "only the first (inserted) image is OCR'd; the duplicate is not")
     }
+
+    // MARK: - feature-07: accessBehavior reflection + the .deny short-circuit
+
+    // 1. The headline security proof: pasteboardAccess == .deny stops at the TOP of handle,
+    // before ANY content read. The ContentReadRecordingPasteboard records every data()/
+    // string() access; the .deny path must leave it empty (not even the classifier's text
+    // read fires), store nothing, and log the skip as .accessDenied.
+    func testAccessDenyShortCircuitsWithoutAnyContentRead() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText],
+            pasteboardAccess: .deny
+        )
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(skipped.last, .accessDenied)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0, "the .deny short-circuit stores nothing")
+        XCTAssertEqual(snapshot.contentReads, [],
+                       "accessBehavior == .alwaysDeny must stop before any pasteboard content read")
+    }
+
+    // 2. .allow proceeds and stores exactly as before: the new branch is inert for a
+    // non-deny value, so a normal plain-text clip is captured once.
+    func testAccessAllowProceedsAndStores() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+                                      pasteboardAccess: .allow)
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, ".allow proceeds and stores exactly as before")
+        XCTAssertNil(skipped.last, ".allow is not a skip")
+    }
+
+    // 3. .ask proceeds: the app attempts the read and the OS mediates the prompt. CopyNest
+    // does not try to suppress it, so the clip is captured exactly as a non-deny value.
+    func testAccessAskProceeds() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+                                      pasteboardAccess: .ask)
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, ".ask proceeds; the OS owns the prompt, not the short-circuit")
+        XCTAssertNil(skipped.last, ".ask is not a skip")
+    }
+
+    // 4. .unknown (the protocol-extension default / pre-15.4) proceeds, identical to the
+    // pre-feature path. This explicitly pins the back-compat default every existing fake
+    // inherits for free.
+    func testAccessUnknownProceeds() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+                                      pasteboardAccess: .unknown)
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, ".unknown proceeds, identical to the pre-feature path")
+        XCTAssertNil(skipped.last, ".unknown is not a skip")
+    }
+
+    // 5. .deny is the hardest stop: it wins even when a concealed marker AND a denied
+    // bundle id are also present. The skip is .accessDenied (the short-circuit is first,
+    // before the marker/denied checks), and still zero content reads.
+    func testDenyBeatsMarkersAndDeniedSource() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardMarker.concealed.rawValue, PasteboardUTI.utf8PlainText],
+            pasteboardAccess: .deny
+        )
+        var settings = AppSettings.default
+        settings.deniedBundleIDs = ["com.bitwarden.desktop"]
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.bitwarden.desktop",
+                                 sourceAppName: "Bitwarden")
+        XCTAssertEqual(skipped.last, .accessDenied,
+                       "the .deny short-circuit is first: it wins over the marker and denied-source skips")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        XCTAssertEqual(snapshot.contentReads, [], "the .deny path reads no content even with a marker present")
+    }
 }
 
 private struct FakeStoreError: Error {}
@@ -535,14 +659,20 @@ private actor ThrowingStore: ClipStoring {
 
 /// Permits the type-list read (the marker check needs it) but records every CONTENT
 /// access. Marker-skip tests assert zero recorded reads, proving the skip fires
-/// before any byte of content is read off the pasteboard.
+/// before any byte of content is read off the pasteboard. The canned `pasteboardAccess`
+/// (default `.unknown`, so existing call sites are unaffected) lets the feature-07
+/// `.deny` short-circuit test assert the SAME `contentReads == []` invariant.
 private final class ContentReadRecordingPasteboard: PasteboardSnapshotting, @unchecked Sendable {
     let changeCount: Int = 1
     private let _types: [String]
+    let pasteboardAccess: PasteboardAccess
     private let lock = NSLock()
     private var _contentReads: [String] = []
 
-    init(types: [String]) { self._types = types }
+    init(types: [String], pasteboardAccess: PasteboardAccess = .unknown) {
+        self._types = types
+        self.pasteboardAccess = pasteboardAccess
+    }
 
     var contentReads: [String] {
         lock.lock(); defer { lock.unlock() }
@@ -563,11 +693,13 @@ private final class FakePasteboard: PasteboardSnapshotting, @unchecked Sendable 
     let changeCount: Int
     let _types: [String]
     let _data: [String: Data]
+    let pasteboardAccess: PasteboardAccess
 
-    init(changeCount: Int, types: [String], data: [String: Data]) {
+    init(changeCount: Int, types: [String], data: [String: Data], pasteboardAccess: PasteboardAccess = .unknown) {
         self.changeCount = changeCount
         self._types = types
         self._data = data
+        self.pasteboardAccess = pasteboardAccess
     }
 
     func types() -> [String] { _types }

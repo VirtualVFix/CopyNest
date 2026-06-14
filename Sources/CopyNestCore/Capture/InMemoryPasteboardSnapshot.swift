@@ -11,10 +11,14 @@ import Foundation
 public struct InMemoryPasteboardSnapshot: PasteboardSnapshotting, Sendable {
     public let changeCount: Int
     private let payload: [String: Data]
+    public let pasteboardAccess: PasteboardAccess
 
-    public init(changeCount: Int, payload: [String: Data]) {
+    public init(changeCount: Int,
+                payload: [String: Data],
+                pasteboardAccess: PasteboardAccess = .unknown) {
         self.changeCount = changeCount
         self.payload = payload
+        self.pasteboardAccess = pasteboardAccess
     }
 
     public func types() -> [String] {

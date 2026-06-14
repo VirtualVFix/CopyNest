@@ -22,7 +22,7 @@
 
 > Apple skipped numbering 16–25 to align macOS naming with iOS year-based versions (iOS 26, macOS 26, etc.). There is no macOS 16, 17, 18, 19, 20, 21, 22, 23, 24, or 25.
 
-**Implication:** the app must run cleanly on Sequoia without triggering the dev-preview alert, and should use the new detect/`accessBehavior` APIs on Tahoe and forward. Deployment floors today: both the SwiftPM libraries (`Package.swift`, `.macOS(.v15)`) and the shipping `.app` target with its `Info.plist` (`project.yml`) are pinned at **macOS 15**; CLAUDE.md §5 requires the two to stay in sync. The detect-API capture fork (`if #available(macOS 26.0, *)`) is planned but not yet implemented (see §0.5).
+**Implication:** the app must run cleanly on Sequoia without triggering the dev-preview alert, and should use the new detect/`accessBehavior` APIs on Tahoe and forward. Deployment floors today: both the SwiftPM libraries (`Package.swift`, `.macOS(.v15)`) and the shipping `.app` target with its `Info.plist` (`project.yml`) are pinned at **macOS 15**; CLAUDE.md §5 requires the two to stay in sync. `accessBehavior` is reflected behind `if #available(macOS 15.4, *)` (the version that ships the API; `.unknown` below, and 26 Tahoe enforces the prompt on the same code); a `.alwaysDeny` choice short-circuits capture (feature-07, see §0.5). The async detect APIs are deferred (feature-07b).
 
 ---
 
@@ -63,7 +63,7 @@ The repository now contains a working v0.1 scaffold, not just design text. This 
 - **SQLCipher whole-DB encryption.** `prepareDatabase` is a no-op and the `PRAGMA key` line is commented out. Today only payload bytes are encrypted, not the metadata columns.
 - **Secure Enclave key wrap.** The master key sits in the Keychain unwrapped; no SE-resident key yet.
 - **FTS5 search.** No virtual table. `HistoryQuery` does a SQL `LIKE` over metadata (source app / bundle id); the panel's in-memory filter substring-matches the decrypted preview, so short content IS searchable, but only what fits the preview snippet. FTS5 (feature-03) replaces that with a real in-memory index.
-- **macOS 26 detect APIs / `accessBehavior`.** Not called; no `if #available(macOS 26)` capture fork.
+- **macOS detect APIs / `accessBehavior`.** `accessBehavior` is reflected via the `pasteboardAccess` member on `PasteboardSnapshotting`, gated `if #available(macOS 15.4, *)` in `SystemPasteboardSnapshot` (`.unknown` below; 26 Tahoe enforces on the same code); a `.alwaysDeny` choice short-circuits `CaptureCoordinator.handle` as the `accessDenied` skip before any byte read (feature-07). The async `detectPatterns`/`detectMetadata`/`detectValues` APIs are deferred (feature-07b); the synchronous `types()` funnel is the no-read shape-learning channel meanwhile.
 - **iCloud / CloudKit sync.** `CloudSyncService` is a no-op placeholder; the Sync settings tab only flips flags.
 - **iOS companion.** Not in the repo.
 - **OCR (Vision) and the NaturalLanguage classifier layer.** Absent. The classifier has only the format-regex and entropy layers; no PII/NL tagging. (The design's "source layer" does exist, but as the capture-time deny-list above, not as a classifier stage.)
@@ -143,9 +143,9 @@ Items 13–19 are the gaps this design closes.
 
 ### 2.3 The macOS 26 Pasteboard Privacy Model
 
-- **`NSPasteboard.accessBehavior`** (read-only): `alwaysAllow` / `neverAllow` / `askEveryTime`. Reflects the user's choice for our app.
-- **Detect APIs** examine the *types/UTIs* on the pasteboard without reading bytes — **does not** trigger the alert.
-- **Reading bytes** outside a user-recognized paste gesture **may** trigger the alert if `accessBehavior` ≠ `alwaysAllow`.
+- **`NSPasteboard.accessBehavior`** (read-only, `API_AVAILABLE(macos(15.4))`): the SDK cases are `default` / `ask` / `alwaysAllow` / `alwaysDeny`. Reflects the user's choice for our app; the OS owns it and CopyNest never sets it. CopyNest maps it to its own `PasteboardAccess` (`allow` / `ask` / `deny` / `unknown`) at the seam edge, with `.alwaysDeny` → `deny` (the hardest stop) and `.default` → `ask` (proceed).
+- **Detect APIs** examine the pasteboard without reading bytes (the synchronous `types()` UTI list today; the async `detectPatterns`/`detectMetadata` are no-read/no-alert and deferred to feature-07b). Asking for types **does not** trigger the alert.
+- **Reading bytes** outside a user-recognized paste gesture **may** trigger the alert if `accessBehavior` ≠ `alwaysAllow`; an `alwaysDeny` choice is honored before any read.
 - Reset via `tccutil reset Pasteboard <bundle-id>`.
 - Apple has not (as of writing) finalized the public Info.plist key for the usage string. Treat as emerging API.
 
@@ -324,7 +324,7 @@ XPC notify UI  +  CloudKit queue (if sync enabled)
 
 Two design points:
 
-- The `detect` step happens **before** any byte read. On macOS 26+, asking for types is free (no privacy alert); reading bytes is the gated action. Marker-tagged items are filtered without ever reading their content.
+- The `detect` step happens **before** any byte read. Asking for types is free (no privacy alert) on the privacy-aware releases (the API ships on 15.4 and 26 Tahoe enforces the prompt); reading bytes is the gated action. Marker-tagged items are filtered without ever reading their content. Before even that, `CaptureCoordinator.handle` reflects the user's `accessBehavior` via `pasteboardAccess` (gated `15.4+`): an `.alwaysDeny` choice short-circuits as the `accessDenied` skip with no read at all (feature-07).
 - **Adaptive polling**: 1 Hz at idle, 4 Hz briefly after focused-app change (`NSWorkspace.didActivateApplicationNotification`), back to 1 Hz after 5 s of no copy activity. CPU and battery cost is negligible; perceived latency stays under 250 ms.
 
 ---

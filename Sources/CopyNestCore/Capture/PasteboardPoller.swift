@@ -10,8 +10,18 @@ import Foundation
 public protocol PasteboardSnapshotting: Sendable {
     var changeCount: Int { get }
     func types() -> [String]
+    /// The user's per-app read choice, reflected from `NSPasteboard.accessBehavior` (15.4+),
+    /// `.unknown` below. Synchronous, read-only, no byte read, no alert. CopyNest never writes it.
+    var pasteboardAccess: PasteboardAccess { get }
     func data(forType type: String) -> Data?
     func string(forType type: String) -> String?
+}
+
+public extension PasteboardSnapshotting {
+    /// Default: no per-app choice known, so proceed. Conformers with no access API (the test
+    /// fakes, ScreenshotWatcher's synthesized snapshots) inherit this for free, a no-op delta,
+    /// exactly the behavior below 15.4.
+    var pasteboardAccess: PasteboardAccess { .unknown }
 }
 
 public final class SystemPasteboardSnapshot: PasteboardSnapshotting, @unchecked Sendable {
@@ -23,6 +33,17 @@ public final class SystemPasteboardSnapshot: PasteboardSnapshotting, @unchecked 
 
     public func types() -> [String] {
         (NSPasteboard.general.types ?? []).map(\.rawValue)
+    }
+
+    /// The single OS-touching edge for the access reflection (mirrors how
+    /// `ScreenRecordingDetector.detect()` is the only place touching `CGWindowList`). A
+    /// synchronous property read on 15.4+: no byte read, no alert. CopyNest never sets it.
+    public var pasteboardAccess: PasteboardAccess {
+        if #available(macOS 15.4, *) {
+            return PasteboardAccess(NSPasteboard.general.accessBehavior)
+        } else {
+            return .unknown
+        }
     }
 
     public func data(forType type: String) -> Data? {

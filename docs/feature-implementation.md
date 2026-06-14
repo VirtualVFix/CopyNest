@@ -70,7 +70,8 @@ What exists today, grouped by area, with the file that owns it.
 | Classifier: Shannon entropy layer | Shipped | `Classifier/ShannonEntropy.swift`, `Classifier/Classifier.swift` |
 | NaturalLanguage PII tagging layer | Planned | absent (feature-08) |
 | OCR (Vision) over image clips | Planned | absent |
-| macOS 26 `detectPatterns` / `detectValues` / `accessBehavior` | Planned | absent |
+| `accessBehavior` reflection (`pasteboardAccess` seam, gated `15.4+`; `.alwaysDeny` → `accessDenied` skip) | Shipped (feature-07) | `Capture/PasteboardAccess.swift`, `PasteboardPoller.swift` (`SystemPasteboardSnapshot`), `CaptureCoordinator.handle` |
+| Async `detectPatterns` / `detectMetadata` / `detectValues` | Deferred (feature-07b) | absent |
 | Screenshot relay (watched folders, FSEvents) | Shipped | `Capture/ScreenshotWatcher.swift`, `Capture/WatchedFolder.swift`, `Security/FolderAccess.swift`, `Settings/WatchedFoldersList.swift` |
 
 ### B. Storage, encryption, lock
@@ -166,7 +167,8 @@ string.
 |---|---|---|---|---|---|
 | `com.apple.security.app-sandbox` | Sandbox entitlement | everything (MAS requires it) | required | required | Used |
 | `NSPasteboardUsageDescription` | Info.plist string | capture | unused on 15.0–15.3; dev-preview opt-in on 15.4 | shown to the user with `accessBehavior` | Present |
-| `accessBehavior` + `detectPatterns` / `detectValues` | AppKit API (no entitlement) | capture | available 15.4+ | primary read path | Planned |
+| `accessBehavior` (reflected via `pasteboardAccess`) | AppKit API (no entitlement) | capture | reflected on 15.4+, `.unknown` below | reflected; `.alwaysDeny` short-circuits | Shipped (feature-07) |
+| `detectPatterns` / `detectMetadata` / `detectValues` | AppKit API (no entitlement) | capture | available 15.4+ | no-read shape via `types()`; async detect deferred | Deferred (feature-07b) |
 | Accessibility (`AXIsProcessTrusted`) | TCC runtime grant, **not** an entitlement | auto-paste | one-time prompt | one-time prompt | Used, gated |
 | `keychain-access-groups` | Entitlement | master key | yes | yes | Used |
 | `com.apple.security.files.user-selected.read-only` | Sandbox entitlement | `NSOpenPanel` folder pick | yes | yes | Used |
@@ -235,14 +237,27 @@ are ordered by how likely they are to draw a reviewer question.
 
 ## 5. Capture & classification (area A)
 
-Most of this is shipped. The work left is the macOS 26 read path and the two
+Most of this is shipped. The work left is the async detect APIs and the two
 optional classifier layers.
 
-**macOS 26 detect APIs + `accessBehavior`**: Planned. Fork the read in
-`CaptureCoordinator` behind `if #available(macOS 26.0, *)`: call `detectPatterns` /
-`detectValues` to learn the clip's shape without reading bytes, then read contents
-only for an item the user keeps. On 15.0–15.3 the legacy read stays. No new
-entitlement; the gain is avoiding the Tahoe privacy alert. Risk: low.
+**`accessBehavior` reflection**: Shipped (feature-07). `SystemPasteboardSnapshot`
+reflects `NSPasteboard.general.accessBehavior` through the `pasteboardAccess` member on
+`PasteboardSnapshotting`, behind `if #available(macOS 15.4, *)` (`.unknown` below 15.4,
+where there is neither the API nor the alert). 15.4 is where the API ships
+(`API_AVAILABLE(macos(15.4))`); 26 Tahoe is where the OS enforces the prompt, and the
+same `15.4+` code runs there. A `.alwaysDeny` choice short-circuits `CaptureCoordinator.handle`
+as the `accessDenied` skip before any byte read (the hardest stop); `allow` / `ask` /
+`unknown` proceed, with the OS owning the ask prompt. No new entitlement. Risk: low.
+
+**Async detect APIs** (`detectPatterns` / `detectMetadata` / `detectValues`): Deferred
+(feature-07b). All three are `async throws` in the SDK; only `detectPatterns` /
+`detectMetadata` are no-read/no-alert (`detectValues` reads contents and alerts, so it is
+off the shape-learning path). None of the 11 `DetectionPattern` cases is a secret shape,
+so they add marginal signal to our marker + entropy/Luhn model, and threading an async
+call through the synchronous capture seam is an async-aware refactor in its own right. The
+existing synchronous `types()` funnel is already the no-read shape-learning channel (it
+filters markers / denied-source / classifier without reading storable bytes), so the
+no-read goal is met today without them.
 
 **NaturalLanguage PII layer**: Planned. Add an `NLTagger` stage after the entropy
 layer that tags names, addresses, and phone numbers for filtering and

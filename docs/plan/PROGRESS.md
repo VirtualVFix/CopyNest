@@ -37,7 +37,7 @@ honoring every cross-track dependency.
 | 16 | ui-09 Settings sidebar nav | U | U1 | done* |
 | 17 | ui-10 Update notes | U | U8 | done* |
 | 18 | ui-11 Custom About + Acknowledgements | U | U8, U10 | done* |
-| 19 | feature-07 macOS 26 detect APIs | F | none | todo |
+| 19 | feature-07 macOS detect APIs (accessBehavior core) | F | none | done* |
 | 20 | feature-08 NaturalLanguage PII tagging | F | none | todo |
 | 21 | feature-10 SQLCipher whole-DB encryption | F | none | todo |
 | 22 | feature-11 Secure Enclave key wrap | F | none | todo |
@@ -1283,6 +1283,60 @@ fixed and verified.
 - Dependency licenses ship via `.process` on CopyNestCore and load via `Bundle.module`; the
   app's own GPL must stay reachable from About → Acknowledgements (GPL compliance).
 
+### feature-07 macOS detect APIs (accessBehavior core) — done* (2026-06-14)
+
+`done*` = code done, clean build (0 warnings), unit-tested (460), reviewed (APPROVE, no
+findings); the on-Tahoe ≤50-LOC no-byte-read prototype is the one MANUAL verification still
+pending (it can only run on real macOS 26 / a 15.4 dev-preview host, NOT in CI). Detail in
+`feature-07-macos26-detect-apis-detailed.md` (SDK-revised). This is a SECURITY feature.
+
+**The SDK reality (why the plan was revised before coding).** The first detailed plan was
+written without the SDK headers and modeled the API wrong. This machine has the macOS 26.2
+SDK; the real surface is: `accessBehavior` is a SYNCHRONOUS readonly property
+(`API_AVAILABLE(macos(15.4))`) with cases `default/ask/alwaysAllow/alwaysDeny`; the three
+detection methods (`detectPatterns`/`detectMetadata`/`detectValues`) are ALL async
+(`NS_REFINED_FOR_SWIFT` → Swift `async throws`) and pattern/metadata-based, and `detectValues`
+READS contents + alerts (the other two don't). The existing synchronous `types()` UTI list is
+already the no-read shape-learning channel the markers→denied→classifier funnel runs on.
+
+**What shipped (the sync core).**
+- **`PasteboardAccess`** enum (`allow`/`ask`/`deny`/`unknown`, `Sendable`) + a 15.4-gated
+  mapper from `NSPasteboard.AccessBehavior`: `.alwaysDeny→.deny`, `.alwaysAllow→.allow`,
+  `.ask→.ask`, `.default→.ask` (an UNSET choice must PROCEED, never silently stop capture),
+  `@unknown default→.unknown` (a future OS value degrades to proceed, never silently `.deny`).
+  AppKit is confined to the mapper edge (`#if canImport(AppKit)`).
+- **Seam:** `pasteboardAccess` is a new read-only member on `PasteboardSnapshotting` with a
+  protocol-extension default `.unknown`, so every existing conformer and test fake compiles
+  UNEDITED. Only `SystemPasteboardSnapshot` overrides it, reading `NSPasteboard.general.accessBehavior`
+  behind `if #available(macOS 15.4, *)` (`.unknown` below 15.4 — those OS versions have no
+  privacy alert to honor). Review traced the live wiring and confirmed the real app honors
+  `.deny` (the default does NOT silently no-op the override).
+- **Capture short-circuit:** a new `accessDenied` `SkipReason`; `CaptureCoordinator.handle`
+  returns at its FIRST statement when `pasteboardAccess == .deny`, before `types()` and before
+  any `data(forType:)`/`string(forType:)` read. `noteSkip` logs reason + UTI only, never
+  content. `.allow`/`.ask`/`.unknown` fall through to the unchanged funnel.
+
+**Deferred (feature-07b, recorded below, NOT scheduled):** the async
+`detectPatterns`/`detectMetadata`/`detectValues` probe. It's async (the poll tick is sync),
+its 11 patterns contain no secret shape (marginal for our classifier model), `detectValues`
+reads+alerts, and none of it is headless-verifiable — so it's deliberately out of feature-07.
+
+**Verification.** Clean `swift build` (0 warnings) + `swift test` green: 460 tests (452 → 460:
+5 capture cases incl. the `.deny` zero-content-read proof that fails iff the short-circuit is
+removed, + `.deny` beating a concealed marker AND a denied source; 3 mapper cases, 15.4-gated
+with an `XCTFail` else so they can't pass vacuously). Review: APPROVE, no findings; confirmed
+no poller busy-loop (the poller advances `lastChangeCount` before the tick, so a `.deny` clip
+is handled once per real copy, not once per poll).
+
+**Key invariants later plans must respect.**
+- `.alwaysDeny` is the HARDEST stop: read `pasteboardAccess` (sync, no byte read, no alert)
+  first, skip before any content read. Never weaken this to a post-read check.
+- New `PasteboardSnapshotting` members that touch the OS go on `SystemPasteboardSnapshot` with
+  a safe protocol-extension default; the default must PROCEED (`.unknown`-like), never fail
+  toward stopping capture or toward reading.
+- 15.4+ AppKit symbols compile against the 26.2 SDK but gate at runtime with
+  `#available(macOS 15.4, *)`; the deployment floor stays 15.0 (legacy path = `.unknown`).
+
 ## Live UI verification (2026-06-09)
 
 Ran the real app via `copynest-ui-automation` (unbundled debug build with the
@@ -1352,3 +1406,14 @@ Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
 - **Pre-existing Swift 6 warnings** in `AppDelegate.restoreAccessoryPolicyWhenSettingsCloses`
   (`token` captured mutably in a `@Sendable` closure). Not from these plans; clean
   up when feature-05 (lock/panic) next touches AppDelegate.
+- **feature-07b: async pasteboard pattern/metadata detection (DEFERRED, not scheduled).**
+  Split out of feature-07 once the real macOS 26.2 SDK showed `detectPatterns` /
+  `detectMetadata` / `detectValues` are all async (`async throws`) and pattern/metadata-based,
+  not the synchronous type list the first plan assumed. `detectPatterns`/`detectMetadata` read
+  no contents and don't alert; `detectValues` reads + alerts (off the no-read path). Value is
+  marginal for CopyNest's sensitivity model (the 11 patterns include URL/number/phone/email/
+  address/etc. but NO secret/password shape), and wiring an async probe into the synchronous
+  poll tick is real complexity with no headless-testable gain. The exact `async throws`
+  signatures + the no-alert-vs-reads-and-alerts split are recorded in
+  `feature-07-macos26-detect-apis-detailed.md` for whoever picks this up. Revisit only if a
+  concrete need appears (e.g. classifying without a content read on a `.ask` host).

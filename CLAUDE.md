@@ -163,8 +163,12 @@ This is the single most important platform change for a clipboard manager:
 - **Status in this codebase:** `CaptureCoordinator` checks the type list first
   (markers, denied-source, and the classifier all run on types), then reads contents
   only once per real `changeCount` change — so a normal copy triggers at most the
-  expected one-time per-app prompt. Adopting the 15.4 `detectPatterns`/`detectValues`
-  APIs is a tracked enhancement, not yet wired.
+  expected one-time per-app prompt. The `types()` funnel is the no-read shape-learning
+  channel. `accessBehavior` is now reflected through the `pasteboardAccess` member on
+  `PasteboardSnapshotting` (gated `15.4+` in `SystemPasteboardSnapshot`, `.unknown`
+  below), and a `.alwaysDeny` choice short-circuits capture as the `accessDenied` skip
+  before any byte read (feature-07). The async `detectPatterns`/`detectMetadata`/
+  `detectValues` APIs remain deferred (feature-07b).
 
 ### Version-specific aspects to keep in mind
 - **`MenuBarExtra`** requires macOS 13+. Below that you must fall back to
