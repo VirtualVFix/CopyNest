@@ -58,6 +58,26 @@ public final class KeychainMasterKeyStore: MasterKeyStoring, @unchecked Sendable
         return (SymmetricKey(data: data), keyID)
     }
 
+    /// Read the legacy RAW master key + its keyID (the migration source for the SE store).
+    /// Thin wrapper over the private `fetch()`; returns nil if no raw item is present.
+    func fetchRaw() throws -> (key: SymmetricKey, keyID: UUID)? {
+        try fetch()
+    }
+
+    /// Delete the legacy RAW item after it has been re-wrapped (the LAST migration step).
+    /// `errSecItemNotFound` is treated as success so the migration stays idempotent.
+    func deleteRaw() throws {
+        let delete: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        let status = SecItemDelete(delete as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw KeyError.keychainFailure(status)
+        }
+    }
+
     private func store(key: SymmetricKey, keyID: UUID) throws {
         let delete: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

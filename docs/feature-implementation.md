@@ -86,7 +86,7 @@ What exists today, grouped by area, with the file that owns it.
 | Decrypted preview text on rows | Shipped | `HistoryQuery.previewText` (feature-01); secret rows masked before decrypt |
 | FTS5 search over content + OCR | Shipped | in-memory trigram `Storage/SearchIndex.swift` (feature-03) + OCR payload via `Transform`-free `indexableEntries` (feature-09) |
 | SQLCipher whole-DB encryption | Planned | `prepareDatabase` no-op; `PRAGMA key` commented out |
-| Secure Enclave key wrap | Planned | absent (key is a plain Keychain item) |
+| Secure Enclave key wrap | Shipped | `Security/SecureEnclaveMasterKeyStore.swift` + `SecureEnclaveKeyWrap.swift` + `MasterKeyStoreFactory.swift` (ECIES wrap on SE hardware, software fallback on Intel; SE path verified manually in the signed app) |
 | Panel screen-capture opt-out (`sharingType = .none`) | Shipped | `Panel/PanelWindow.swift` |
 | Screen-recording detection | Shipped | `Security/ScreenRecordingDetector.swift` (heuristic); feeds the panel VM via AppDelegate (fix-02) |
 | Masked-while-recording mode | Shipped (feature-04) | rows, strip, pane, and peek mask + banner while recording; SCStream deliberately not used (TCC prompt); Touch ID re-reveal is feature-05 |
@@ -298,9 +298,19 @@ This encrypts the metadata columns too, not just payload bytes. Acceptance test:
 copy `clipboard.sqlite` off-device, confirm it is unreadable without the Keychain
 key. No permission. Location: `Storage/ClipStore.swift`.
 
-**Secure Enclave key wrap**: Planned. On Apple silicon, wrap the master key with a
-`kSecAttrTokenIDSecureEnclave` EC key; software-only fallback on Intel (Tahoe still
-runs on Intel). No permission. Location: `Security/MasterKeyStore.swift`.
+**Secure Enclave key wrap**: Shipped (feature-11). On Apple-silicon / T2 hardware the
+256-bit master key is ECIES-wrapped (`SecKeyCreateEncryptedData`/`SecKeyCreateDecryptedData`,
+`.eciesEncryptionCofactorVariableIVX963SHA256AESGCM`) under a permanent, non-extractable
+`kSecAttrTokenIDSecureEnclave` P-256 key with `.privateKeyUsage` only (no biometric — silent
+unwrap, NOT the Touch-ID lock, which is feature-05). Only the 113-byte wrapped blob + the `keyID`
+persist; on older Intel without an SE the software `KeychainMasterKeyStore` (raw key, unchanged) is
+used via `MasterKeyStoreFactory`. A one-time idempotent migration lifts any existing raw key,
+re-wraps it under the SE key preserving the `keyID` (AAD unchanged, existing rows still open), then
+deletes the raw item last (crash-safe). No new entitlement (`keychain-access-groups` already ships)
+and no permission. The permanent SE key returns `-34018` from any non-signed binary, so
+`loadOrCreate()`/`rotate()` fall back to software under `swift test`/`make run`; the permanent SE
+path is verified manually in the signed app. Locations: `Security/SecureEnclaveMasterKeyStore.swift`,
+`Security/SecureEnclaveKeyWrap.swift`, `Security/MasterKeyStoreFactory.swift`.
 
 **Touch ID, lock, panic**: surfaces #8 and #9. Three pieces, all Planned:
 

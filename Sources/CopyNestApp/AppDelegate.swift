@@ -108,7 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         transformConfig = transformStore.load()
         transformEngine = TransformEngine(userScripts: transformConfig.userScripts)
 
-        let keyStore = KeychainMasterKeyStore()
+        let keyStore = MasterKeyStoreFactory.make()
+        Self.log.info("key store: \(String(describing: type(of: keyStore)), privacy: .public)")
         let (key, keyID) = try keyStore.loadOrCreate()
         let crypto = CryptoBox(key: key, keyID: keyID)
         self.crypto = crypto

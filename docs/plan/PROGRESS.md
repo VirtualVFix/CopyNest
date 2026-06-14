@@ -40,7 +40,7 @@ honoring every cross-track dependency.
 | 19 | feature-07 macOS detect APIs (accessBehavior core) | F | none | done* |
 | 20 | feature-08 NaturalLanguage PII tagging (tag-only) | F | none | done* |
 | 21 | feature-10 SQLCipher whole-DB encryption | F | fork-strategy decision | blocked |
-| 22 | feature-11 Secure Enclave key wrap | F | none | todo |
+| 22 | feature-11 Secure Enclave key wrap | F | none | done* |
 | 23 | feature-12 CloudKit E2EE sync | F | provisioning | blocked |
 | 24 | feature-13 iOS companion | F | F12 | blocked |
 
@@ -1411,6 +1411,69 @@ injects a `NoopPIITagger`), and clarified the `isPII` v1-scope doc-comment.
   defaulted real impl, so `Classifier()` call sites and headless tests stay stable.
 - Real-OS-model assertions are drift-tolerant (`contains`-only, never set-emptiness); a strict
   emptiness assert on the default `Classifier()` is now a live-NER assert and will flake.
+
+### feature-11 Secure Enclave key wrap — done* (2026-06-14)
+
+`done*` = code done, clean build (0 warnings), unit-tested (493), reviewed (one HIGH +
+two LOW found, HIGH and one LOW fixed); the permanent persisted SE key is the one MANUAL
+signed-app verification pending (it cannot run under `swift test`/`make run` — see below).
+Detail in `feature-11-secure-enclave-detailed.md` (probe-revised). The most security-critical
+change in the project: how the master encryption key is stored.
+
+**Probe findings that shaped it.** A live SE probe on the build host (Apple silicon) settled
+two things: (1) ECIES wrap/unwrap of the 256-bit master key works exactly (32 B → 113 B,
+round-trip); (2) a PERMANENT SE key (`isPermanent: true`) CANNOT be created from a `swift
+test`/unsigned/ad-hoc binary — it returns `-34018 errSecMissingEntitlement` (ad-hoc claiming
+`keychain-access-groups` gets SIGKILLed by AMFI). So the real persisted SE key is signed-app
+only; the transient-key crypto + the migration/fallback LOGIC are headless-testable.
+
+**What shipped.**
+- **`SecureEnclaveKeyWrap`** (the only `SecKey…` edge): a permanent, non-extractable SE P-256
+  key (`kSecAttrTokenIDSecureEnclave`, `.privateKeyUsage` ONLY — silent unwrap, NOT the
+  Touch-ID lock, which is feature-05; `WhenUnlockedThisDeviceOnly`), ECIES
+  (`.eciesEncryptionCofactorVariableIVX963SHA256AESGCM`): wrap with the public key, unwrap
+  inside the enclave. Behind a `KeyWrapping` protocol (injectable, mirrors
+  `ScreenRecordingDetector`). `SecureEnclaveProbe.isAvailable()` = a transient-key probe.
+- **`SecureEnclaveMasterKeyStore`** (a NEW `MasterKeyStoring` conformer) persists ONLY the
+  wrapped blob + `keyID`. Migration is idempotent and `keyID`-PRESERVING: raw → wrap →
+  storeWrapped → delete-raw-LAST (crash-safe) → return the same `(key, keyID)`, so `CryptoBox`'s
+  AAD and every existing sealed row are unchanged.
+- **`MasterKeyStoreFactory.make()`** picks the SE store on SE hardware, else the existing
+  `KeychainMasterKeyStore` (software, unchanged). AppDelegate swaps its one construction line.
+- **Runtime fallback (review-corrected, the subtle part):** the SE store falls back to the
+  software store ONLY on the create/migration paths when the permanent key can't be made
+  (`-34018`/`errSecUnimplemented` — i.e. unsigned `make run`/`swift test`, so the smoke run
+  still works). The steady-state (wrapped-present) unwrap THROWS LOUD on failure and never
+  mints a new key — the review caught that a broad fallback there would silently orphan
+  SE-wrapped history and downgrade to an unwrapped key at rest.
+
+**Verification.** Clean `swift build` (0 warnings) + `swift test` green: 493 tests (475 → 493:
+12 fake-provider store cases incl. keyID/AAD continuity, raw-deleted-last crash safety, the
+`-34018`/`errSecUnimplemented` fallback, non-fallback-error propagation, and the new
+steady-state-unwrap-throws regression; 2 factory; 3 availability-gated transient-SE crypto,
+residue-free). Review: SHIP after the HIGH fix. No key material is ever logged (the one new
+log is `type(of:)` only).
+
+**Open / follow-on (NOT done here).**
+- **MANUAL signed-app gate:** verify the permanent SE key + the `keychain-access-groups`
+  access group behave correctly under the App Sandbox in the provisioned `.app`, and that the
+  software fallback works on a non-SE Mac. Cannot be CI'd.
+- **SE-key-loss = data-loss (product decision):** a Keychain reset / Erase-All-Content / new
+  machine makes the wrapped master key unrecoverable — same device-bound property the raw key
+  already had, but worth a decision: optional user-passphrase escrow? This pairs with the
+  planned iCloud sync (key portability). Tracked, not scheduled.
+- **`rotate()` latent (LOW, review):** `rotate()` on an SE store that already holds wrapped
+  history still falls back to software on an SE fault (downgrade). No production caller fires
+  it mid-history today; revisit when a "Rotate encryption key" UI lands (re-wrap under the SE
+  key, don't silently fall back).
+- **NIT:** `isAvailable()` mints+discards a transient SE key per call; could cache.
+
+**Key invariants later plans must respect.**
+- The master `keyID` is `CryptoBox` AAD: NEVER change it except via `rotate()`, or every sealed
+  row becomes undecryptable. Migration must stay keyID-preserving.
+- Once a WRAPPED item exists, a failed unwrap must FAIL LOUD — never fall back to minting a new
+  key (silent history loss + at-rest downgrade). Software fallback is for create/migration only.
+- The SE wrap is silent (`.privateKeyUsage`, no biometric); the Touch-ID gate is feature-05's.
 
 ## Live UI verification (2026-06-09)
 

@@ -25,7 +25,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 8 | [NaturalLanguage PII tagging](feature-08-natural-language-pii.md) | Done (tag-only; masking policy → feature-08b; user live pass pending) | none |
 | 9 | [OCR image text (Vision)](feature-09-ocr-image-text.md) | Done | F3 |
 | 10 | [SQLCipher whole-DB encryption](feature-10-sqlcipher-db-encryption.md) | Blocked (feasibility proven; needs a GRDB-fork strategy decision — see -detailed) | none |
-| 11 | [Secure Enclave key wrap](feature-11-secure-enclave-key-wrap.md) | Planned | none |
+| 11 | [Secure Enclave key wrap](feature-11-secure-enclave-key-wrap.md) | Done (ECIES wrap + sw fallback; permanent-SE-key verified manually in the signed .app) | none |
 | 12 | [CloudKit E2EE sync](feature-12-cloudkit-sync.md) | Stub | provisioning |
 | 13 | [iOS companion](feature-13-ios-companion.md) | Planned | F12 |
 

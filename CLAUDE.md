@@ -222,8 +222,17 @@ managers don't capture it.
 - **Encrypt history at rest.** Payload contents are sealed with AES-256-GCM
   (`CryptoBox`); the master key lives in the **Keychain** (this-device-only), never in
   UserDefaults/plist. The dedupe fingerprint is a keyed HMAC, not a bare hash, so the
-  store can't be used to confirm guessed values. Full-database encryption (SQLCipher),
-  which would also cover the metadata columns, is a tracked follow-up.
+  store can't be used to confirm guessed values. On Apple-silicon / T2 hardware the
+  master key is **hardware-wrapped (feature-11):** it is ECIES-wrapped under a permanent,
+  non-extractable Secure Enclave P-256 key (`.privateKeyUsage` only — silent unwrap on
+  launch, NOT the Touch-ID lock, which is feature-05), and only the wrapped blob + `keyID`
+  persist (`SecureEnclaveMasterKeyStore` via `MasterKeyStoreFactory`); older Intel without
+  an SE uses the software `KeychainMasterKeyStore` (raw key, unchanged). The one-time
+  migration preserves the `keyID` byte-for-byte, so `CryptoBox`'s AAD and every existing
+  sealed row are unchanged. The permanent SE key only succeeds in the signed sandboxed
+  `.app`; under `swift test`/`make run` the store falls back to software, so the SE path is
+  verified manually in the signed app. Full-database encryption (SQLCipher), which would
+  also cover the metadata columns, is a tracked follow-up.
 - **Concealed-by-default mindset.** Provide a per-app/per-source ignore list and
   auto-expiry for stored items; default to conservative retention.
 - **PII tagging is tag-only, never redaction (feature-08, shipped).** The classifier's
