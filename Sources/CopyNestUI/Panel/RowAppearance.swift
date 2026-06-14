@@ -78,6 +78,7 @@ extension PrimaryType {
         case .code: return .purple
         case .image: return .pink
         case .color: return .indigo
+        case .personalInfo: return .teal
         default: return .secondary
         }
     }
@@ -91,6 +92,7 @@ extension PrimaryType {
         case .color: return "paintpalette"
         case .code: return "chevron.left.forwardslash.chevron.right"
         case .credential: return "lock.fill"
+        case .personalInfo: return "person.text.rectangle"
         case .other: return "doc.text"
         }
     }

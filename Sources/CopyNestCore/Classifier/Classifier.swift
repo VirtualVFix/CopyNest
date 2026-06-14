@@ -8,13 +8,20 @@ import Foundation
 public struct Classifier: ClassifierProtocol {
     private let entropyThreshold: Double
     private let minHighEntropyLength: Int
+    private let pii: PIITagging
+    /// Cap the text handed to the OS taggers. 8 KB covers any contact-card-sized clip while bounding
+    /// NLTagger/NSDataDetector to a few ms on the capture path; a multi-MB paste is prose/code, not
+    /// a name+phone+address, so scanning its tail buys no PII signal.
+    private static let piiScanCap = 8192
 
     public init(
         entropyThreshold: Double = 4.0,
-        minHighEntropyLength: Int = 20
+        minHighEntropyLength: Int = 20,
+        pii: PIITagging = SystemPIITagger()        // defaulted → existing Classifier() calls unchanged
     ) {
         self.entropyThreshold = entropyThreshold
         self.minHighEntropyLength = minHighEntropyLength
+        self.pii = pii
     }
 
     public func classify(text: String?, types: [String]) -> ClassificationOutcome {
@@ -40,6 +47,20 @@ public struct Classifier: ClassifierProtocol {
 
         if let entropyLabel = entropyMatch(in: text) {
             return ClassificationOutcome(labels: [entropyLabel], rule: .shortTTL, reason: "entropy>=\(entropyThreshold)")
+        }
+
+        // PII stage (layer 5): runs ONLY on text the format + entropy layers did not claim (they
+        // return early), so it never double-emits .email (FormatMatcher owns it). Tag-only, never
+        // .drop / .shortTTL. prefix() clamps to the cap (and returns the whole string when shorter)
+        // without an O(n) full count of a multi-MB paste.
+        let scanText = String(text.prefix(Self.piiScanCap))
+        let piiLabels = pii.labels(in: scanText)
+        if !piiLabels.isEmpty {
+            return ClassificationOutcome(
+                labels: piiLabels,
+                rule: .tag,
+                reason: "pii:\(piiLabels.map(\.rawValue).sorted().joined(separator: ","))"
+            )
         }
 
         return .none

@@ -68,7 +68,7 @@ What exists today, grouped by area, with the file that owns it.
 | Source deny-list (never capture from app X) | Shipped | `Models/Settings.swift` `deniedBundleIDs`, `CaptureCoordinator.handle` |
 | Classifier: 12 regex formats + Luhn | Shipped | `Classifier/FormatMatcher.swift`, `Luhn` |
 | Classifier: Shannon entropy layer | Shipped | `Classifier/ShannonEntropy.swift`, `Classifier/Classifier.swift` |
-| NaturalLanguage PII tagging layer | Planned | absent (feature-08) |
+| NaturalLanguage PII tagging layer | Shipped (feature-08) | `Classifier/PIITagging.swift` (`NLTagger` names + `NSDataDetector` phone/address behind the `PIITagging` seam), `Classifier/Classifier.swift` (the post-entropy stage); tags `.personalInfo`, EN names v1 |
 | OCR (Vision) over image clips | Planned | absent |
 | `accessBehavior` reflection (`pasteboardAccess` seam, gated `15.4+`; `.alwaysDeny` → `accessDenied` skip) | Shipped (feature-07) | `Capture/PasteboardAccess.swift`, `PasteboardPoller.swift` (`SystemPasteboardSnapshot`), `CaptureCoordinator.handle` |
 | Async `detectPatterns` / `detectMetadata` / `detectValues` | Deferred (feature-07b) | absent |
@@ -237,8 +237,8 @@ are ordered by how likely they are to draw a reviewer question.
 
 ## 5. Capture & classification (area A)
 
-Most of this is shipped. The work left is the async detect APIs and the two
-optional classifier layers.
+Most of this is shipped, including the NaturalLanguage PII layer (feature-08). The
+main work left here is the async detect APIs (feature-07b).
 
 **`accessBehavior` reflection**: Shipped (feature-07). `SystemPasteboardSnapshot`
 reflects `NSPasteboard.general.accessBehavior` through the `pasteboardAccess` member on
@@ -259,10 +259,16 @@ existing synchronous `types()` funnel is already the no-read shape-learning chan
 filters markers / denied-source / classifier without reading storable bytes), so the
 no-read goal is met today without them.
 
-**NaturalLanguage PII layer**: Planned. Add an `NLTagger` stage after the entropy
-layer that tags names, addresses, and phone numbers for filtering and
-category-TTL, not auto-redaction (design §6.3). Framework only, no permission.
-Location: new stage in `Classifier/Classifier.swift`.
+**NaturalLanguage PII layer**: Shipped (feature-08). A stage after the entropy layer
+tags person names (`NLTagger` `.nameType`, EN-gated via `NLLanguageRecognizer`), phone
+numbers, and postal addresses (`NSDataDetector`, language-agnostic) for filtering and
+category-TTL, not auto-redaction (design §6.3). It runs behind an injectable `PIITagging`
+seam (default `SystemPIITagger`, a fake for tests) mirroring `ScreenRecordingDetector`'s
+live-edge/pure-decision split, emits rule `Tag` only, and files the clip under
+`PrimaryType.personalInfo` (the "Personal" pill + a 7-day default category TTL; nothing
+auto-dropped). Email stays the format layer's (no double-emit). EN names are v1;
+RU/ES/DE/FR is feature-08b. Framework only, no permission, no entitlement. Location:
+`Classifier/PIITagging.swift` + the stage in `Classifier/Classifier.swift`.
 
 **OCR (Vision) for image search**: Planned. Run `VNRecognizeTextRequest` on image
 clips so their text lands in the FTS5 index. Framework only, no permission. Gate it

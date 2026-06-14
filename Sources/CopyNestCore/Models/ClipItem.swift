@@ -65,6 +65,7 @@ public enum PrimaryType: String, Codable, Hashable, Sendable, CaseIterable {
     case color
     case code
     case credential
+    case personalInfo   // a name / phone / postal address (feature-08); tag-only, user-set TTL
     case other
 }
 

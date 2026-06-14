@@ -38,7 +38,7 @@ honoring every cross-track dependency.
 | 17 | ui-10 Update notes | U | U8 | done* |
 | 18 | ui-11 Custom About + Acknowledgements | U | U8, U10 | done* |
 | 19 | feature-07 macOS detect APIs (accessBehavior core) | F | none | done* |
-| 20 | feature-08 NaturalLanguage PII tagging | F | none | todo |
+| 20 | feature-08 NaturalLanguage PII tagging (tag-only) | F | none | done* |
 | 21 | feature-10 SQLCipher whole-DB encryption | F | none | todo |
 | 22 | feature-11 Secure Enclave key wrap | F | none | todo |
 | 23 | feature-12 CloudKit E2EE sync | F | provisioning | blocked |
@@ -85,6 +85,10 @@ all green. No source change beyond `HistoryQuery.swift`; no UI change needed
 - **For feature-08 (NL/PII classifier):** SSN/IBAN/email currently preview as
   plaintext because the classifier tags them `Tag`/visible (`isCredentialShape ==
   false`). Tightening that masking policy is feature-08's call, not a preview bug.
+  RESOLVED-PARTIAL (2026-06-14): feature-08 shipped TAG-ONLY (email now tags
+  `.personalInfo`; SSN/IBAN stay `.text`), and deliberately did NOT change masking
+  policy. Whether to mask SSN/IBAN/email in preview is still open, tracked as
+  feature-08b in the gaps section.
 
 **UI review:** deferred to ui-05 (preview pane), the first plan that puts this
 preview text on a new visual surface. No new UI here; data-layer behavior is unit-tested.
@@ -850,7 +854,9 @@ text treated as derived clipboard content end to end. Detail in
 - **feature-08 (PII/NL tagging) owns image masking policy** — the v1 credential-
   shape drop on OCR text is the conservative placeholder; the single-token
   entropy-fallback gap (high-entropy secret among other OCR lines) is feature-08
-  territory, documented in the plan's risks.
+  territory, documented in the plan's risks. UPDATE (2026-06-14): feature-08
+  shipped tag-only and did NOT take this masking/entropy-fallback decision; it
+  stays open under feature-08b (gaps section).
 - No backfill in v1: flipping the toggle on OCRs only new captures.
 
 **Verification.** `swift build` + `swift test` green: 250 tests (226 → 250: 10
@@ -1337,6 +1343,67 @@ is handled once per real copy, not once per poll).
 - 15.4+ AppKit symbols compile against the 26.2 SDK but gate at runtime with
   `#available(macOS 15.4, *)`; the deployment floor stays 15.0 (legacy path = `.unknown`).
 
+### feature-08 NaturalLanguage PII tagging (tag-only) — done* (2026-06-14)
+
+`done*` = code done, clean build (0 warnings), unit-tested (475), reviewed (SHIP, no
+blockers, two small fixes applied); user live pass of the new "Personal" filter pill +
+Settings TTL row pending. Detail in `feature-08-natural-language-pii-detailed.md`. The
+model layer was already pre-wired (the PII `ClassifierLabel` cases existed); this built the
+EMITTING stage + filter/TTL integration.
+
+**Framework split (the light plan conflated two frameworks).** `NLTagger` `.nameType` does
+person/place/org NAMES, not phone numbers or addresses; phone + postal address are
+`NSDataDetector` (Foundation) result types. So person names come from `NLTagger`
+(`.personalName` only, EN-gated via `NLLanguageRecognizer`), and phone/address from
+`NSDataDetector` (`.phoneNumber`→`.phoneNumber`, `.address`→`.postalAddress`). `.email`
+stays owned by `FormatMatcher` (runs first, returns early — no double-emit). `.placeName`/
+`.organizationName` are EXCLUDED in v1 (noisy: "London"/"Apple", not personal-contact PII).
+
+**What shipped.**
+- **`PIITagging` seam** + real `SystemPIITagger` (the only NaturalLanguage/NSDataDetector
+  surface; mirrors the `ScreenRecordingDetector` live-edge/pure-decision split). `NSDataDetector`
+  is a `static let try?` that degrades to a no-op on a malformed mask (no crash); reused for
+  matching (thread-safe for read-only `enumerateMatches`).
+- **Classifier stage** injected via `pii: PIITagging = SystemPIITagger()` (DEFAULTED, so every
+  existing `Classifier()` call site — incl. the one production site `AppDelegate.swift:132` —
+  compiles unedited and is on-by-default). The stage runs AFTER entropy, before `.none`, caps
+  input at 8 KB (`String(text.prefix(8192))`, O(cap) not an O(n) `count` walk), emits rule
+  `.tag` ONLY.
+- **`PrimaryType.personalInfo`** derived from PII labels at the credential-derivation point
+  (`isCredentialShape` checked FIRST, then `isPII` — credentials always win). Makes the clip
+  filterable (the "Personal" pill; filter/count are PrimaryType-keyed, data-driven) and gives
+  it the default `.days(7)` category TTL. Row indicator teal + `person.text.rectangle` icon.
+  Nothing is auto-dropped.
+
+**Scope it shipped as: TAG-ONLY.** Two earlier ledger notes (feature-01 invariants;
+feature-09 OCR) had punted MASKING-policy decisions to "feature-08" (mask SSN/IBAN/email in
+preview? OCR single-token entropy-fallback?). feature-08 deliberately did NOT take them — it
+tags, it does not redact or mask. Those decisions stay OPEN as **feature-08b** (gaps section).
+So today: an SSN/IBAN clip files under `.text` (not PII, not masked); an email tags
+`.personalInfo` but previews in plaintext like any non-credential row. Only credentials mask.
+
+**Security.** Runs on the SAME decrypted text the classifier already sees, fully on-device
+(NaturalLanguage + NSDataDetector, no network, no new permission/entitlement, no telemetry);
+the detection text is never logged (only labels/PrimaryType, and a stored PII clip never hits
+`noteSkip`). PII labels land in cleartext metadata columns (the documented posture until
+feature-10/SQLCipher); they're a low-sensitivity category flag (a name/phone/address is
+PRESENT), not the PII text. All three APIs are far below the 15.0 floor — no `#available`.
+
+**Verification.** Clean `swift build` (0 warnings) + `swift test` green: 475 tests (460 → 475:
+10 fake-tagger `ClassifierPIITests` incl. stage-ordering 0-call proofs + the 8 KB cap proof +
+credential precedence + no-auto-drop, 5 drift-tolerant real-tagger `SystemPIITaggerTests`
+contains-only). Review: SHIP. Fixes applied: de-fragilized the pre-existing
+`testPlainProseIsNotFlagged` (it ran the real default NER and asserted strict emptiness — now
+injects a `NoopPIITagger`), and clarified the `isPII` v1-scope doc-comment.
+
+**Key invariants later plans must respect.**
+- PII is TAG-ONLY: rule `.tag`, never drop/mask/shortTTL, never promote to `.credential`
+  (`isCredentialShape` precedence). Do not silently change this to masking — that's feature-08b.
+- New classifier detectors that touch the OS go behind the `PIITagging`-style seam with a
+  defaulted real impl, so `Classifier()` call sites and headless tests stay stable.
+- Real-OS-model assertions are drift-tolerant (`contains`-only, never set-emptiness); a strict
+  emptiness assert on the default `Classifier()` is now a live-NER assert and will flake.
+
 ## Live UI verification (2026-06-09)
 
 Ran the real app via `copynest-ui-automation` (unbundled debug build with the
@@ -1417,3 +1484,13 @@ Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
   signatures + the no-alert-vs-reads-and-alerts split are recorded in
   `feature-07-macos26-detect-apis-detailed.md` for whoever picks this up. Revisit only if a
   concrete need appears (e.g. classifying without a content read on a `.ask` host).
+- **feature-08b: PII masking policy + SSN/IBAN classification (DEFERRED, needs a product call).**
+  feature-08 shipped tag-only. Two open masking-policy questions that earlier notes had punted
+  to it remain unresolved: (1) should highly-sensitive identifiers (SSN, IBAN) be masked in
+  preview and/or tagged as PII? Today they file under `.text` (`isCredentialShape == false`,
+  `isPII == false`) so they preview in plaintext. (2) Should `.email`/`.personName`/`.postalAddress`/
+  `.phoneNumber` rows mask in preview, or stay visible (current behavior)? (3) The feature-09 OCR
+  single-token entropy-fallback gap (a high-entropy secret among other OCR lines) — also punted
+  here. These are security-relevant UX trade-offs (masking is more conservative but hurts the
+  "glance and paste" flow), so they want an explicit decision, not a default. Recommend a small
+  plan if/when the user wants to tighten preview masking for personal identifiers.

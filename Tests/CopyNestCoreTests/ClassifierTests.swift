@@ -58,9 +58,22 @@ final class ClassifierTests: XCTestCase {
     }
 
     func testPlainProseIsNotFlagged() {
+        // A no-op tagger so this proves only the format + entropy layers don't
+        // false-positive on plain prose; the live NER's behaviour on prose is
+        // covered by SystemPIITaggerTests.testRealTaggerIgnoresPlainProse. Without
+        // it, an OS NLTagger model update that tagged a token here as a name would
+        // flip [] -> [.personName] and break CI.
+        let classifier = Classifier(pii: NoopPIITagger())
         let outcome = classifier.classify(text: "Hello, can we meet at 3pm to review the rate-limit fix?",
                                           types: [PasteboardUTI.utf8PlainText])
         XCTAssertEqual(outcome.rule, .tag)
         XCTAssertTrue(outcome.labels.isEmpty)
     }
+}
+
+/// A no-op `PIITagging` that returns no labels for any input, so the prose test
+/// above exercises only the format/entropy layers deterministically. (`StubPIITagger`
+/// in `ClassifierPIITests.swift` is file-private there, hence this local fake.)
+private struct NoopPIITagger: PIITagging {
+    func labels(in text: String) -> Set<ClassifierLabel> { [] }
 }

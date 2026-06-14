@@ -254,6 +254,7 @@ private struct SecurityTab: View {
                 CategoryTTLRow(label: "Images", binding: ttlBinding(for: .image))
                 CategoryTTLRow(label: "Code", binding: ttlBinding(for: .code))
                 CategoryTTLRow(label: "Credentials", binding: ttlBinding(for: .credential))
+                CategoryTTLRow(label: "Personal Info", binding: ttlBinding(for: .personalInfo))
                 CategoryTTLRow(label: "Colors", binding: ttlBinding(for: .color))
             }
             HStack {

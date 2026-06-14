@@ -36,6 +36,20 @@ public enum ClassifierLabel: String, Codable, Hashable, Sendable, CaseIterable {
             return false
         }
     }
+
+    /// True only for the v1 PII set: person names, postal addresses, phone numbers, and email. These
+    /// file under PrimaryType.personalInfo so the clip is filterable + carries the Personal-Info category
+    /// TTL; PII is tagged, never dropped (design §6.3 layer 5). Other personal-ish shapes (SSN, IBAN) are
+    /// intentionally NOT in the v1 set (they file under .text; a later pass may promote them).
+    public var isPII: Bool {
+        switch self {
+        case .personName, .postalAddress, .phoneNumber, .email:
+            return true
+        case .apiKey, .jwt, .awsKey, .gcpServiceAccount, .sshPrivateBlock, .creditCard, .iban, .ssn,
+             .githubPAT, .slackToken, .dotenvLine, .bearerToken, .highEntropySecret:
+            return false
+        }
+    }
 }
 
 public enum RedactionRule: String, Codable, Hashable, Sendable {

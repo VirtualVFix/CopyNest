@@ -842,7 +842,7 @@ public func highlightedPreview(_ text: String, needle: String) -> AttributedStri
 }
 
 public enum CategoryFilter: String, CaseIterable, Identifiable {
-    case all, text, link, image, code, credential
+    case all, text, link, image, code, credential, personalInfo
     public var id: String { rawValue }
 
     public var label: String {
@@ -853,6 +853,7 @@ public enum CategoryFilter: String, CaseIterable, Identifiable {
         case .image: return "Images"
         case .code: return "Code"
         case .credential: return "Secrets"
+        case .personalInfo: return "Personal"
         }
     }
 
@@ -864,6 +865,7 @@ public enum CategoryFilter: String, CaseIterable, Identifiable {
         case .image: return .image
         case .code: return .code
         case .credential: return .credential
+        case .personalInfo: return .personalInfo
         }
     }
 }

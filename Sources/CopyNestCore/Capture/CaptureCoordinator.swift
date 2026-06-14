@@ -194,7 +194,9 @@ public actor CaptureCoordinator {
 
         let item = ClipItem(
             contentRefs: refs,
-            primaryType: outcome.labels.contains(where: { $0.isCredentialShape }) ? .credential : primary,
+            primaryType: outcome.labels.contains(where: { $0.isCredentialShape }) ? .credential
+                       : outcome.labels.contains(where: { $0.isPII }) ? .personalInfo
+                       : primary,
             sourceBundleID: sourceBundleID,
             sourceAppName: sourceAppName,
             sourceDevice: .thisMac,

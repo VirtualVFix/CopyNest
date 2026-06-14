@@ -226,6 +226,15 @@ managers don't capture it.
   which would also cover the metadata columns, is a tracked follow-up.
 - **Concealed-by-default mindset.** Provide a per-app/per-source ignore list and
   auto-expiry for stored items; default to conservative retention.
+- **PII tagging is tag-only, never redaction (feature-08, shipped).** The classifier's
+  NaturalLanguage layer (`Classifier/PIITagging.swift`: `NLTagger` person names EN-gated,
+  `NSDataDetector` phone/address) tags a clip as `PrimaryType.personalInfo` so the user can
+  filter it and set its category TTL. It emits rule `.tag` only: a PII row is a normal,
+  previewable, pasteable row, never auto-dropped, never masked, and never promotes a row to
+  `.credential` (PII labels are `isCredentialShape == false`). On-device, no permission/
+  entitlement; the detection text is never logged. Names are EN-only in v1 (RU/ES/DE/FR is a
+  v1.1 follow-on); email stays the format layer's. Behind the injectable `PIITagging` seam so
+  the classifier stays headless-unit-testable, mirroring `ScreenRecordingDetector`.
 - **Auto-clear and auto-expiry.** History can be cleared, and per-category TTLs
   are enforced: expired unpinned items are hidden at query time and purged
   (ciphertext included) on every capture and panel open. Pinning is the explicit

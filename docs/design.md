@@ -66,7 +66,7 @@ The repository now contains a working v0.1 scaffold, not just design text. This 
 - **macOS detect APIs / `accessBehavior`.** `accessBehavior` is reflected via the `pasteboardAccess` member on `PasteboardSnapshotting`, gated `if #available(macOS 15.4, *)` in `SystemPasteboardSnapshot` (`.unknown` below; 26 Tahoe enforces on the same code); a `.alwaysDeny` choice short-circuits `CaptureCoordinator.handle` as the `accessDenied` skip before any byte read (feature-07). The async `detectPatterns`/`detectMetadata`/`detectValues` APIs are deferred (feature-07b); the synchronous `types()` funnel is the no-read shape-learning channel meanwhile.
 - **iCloud / CloudKit sync.** `CloudSyncService` is a no-op placeholder; the Sync settings tab only flips flags.
 - **iOS companion.** Not in the repo.
-- **OCR (Vision) and the NaturalLanguage classifier layer.** Absent. The classifier has only the format-regex and entropy layers; no PII/NL tagging. (The design's "source layer" does exist, but as the capture-time deny-list above, not as a classifier stage.)
+- **NaturalLanguage classifier layer (PII tagging).** Shipped (feature-08): the format-regex and entropy layers are now followed by a NaturalLanguage/`NSDataDetector` stage that tags person names (EN), phone numbers, and postal addresses and files them under `PrimaryType.personalInfo` for filtering + a category TTL (tag-only, nothing auto-dropped). v1 is EN-only for names (RU/ES/DE/FR is feature-08b). (The design's "source layer" also exists, but as the capture-time deny-list above, not as a classifier stage.)
 - **Screen-recording masked mode (full version).** The heuristic detector (over `CGWindowListCopyWindowInfo` sharing-state plus recorder app-name hints) now drives masked mode (fix-02), but there's no `SCStream` / `CGDisplayStream` lifecycle subscription as §6.5 describes, and no Touch ID re-reveal. Both are feature-04.
 - **Idle auto-lock / panic wipe.** `lockNow` only hides the panel; it does not yet wipe in-memory plaintext.
 
@@ -360,7 +360,7 @@ Two design points:
 2. **Source layer**: bundle-id allowlist of known credential-stamping apps (1Password, Bitwarden, Dashlane, KeePassXC, Apple Passwords) → treat as credential category even without markers.
 3. **Format layer (regex)**: API keys, JWTs, AWS keys (AKIA…), GCP service account JSON, SSH private blocks, credit cards (Luhn-validated), IBAN, US SSN, GitHub PATs (`ghp_…`), Slack tokens (`xox[baprs]-…`), `.env` lines, `Authorization: Bearer …`.
 4. **Entropy layer**: Shannon entropy ≥ **4.0 bits/char** on tokens of length ≥ 20 and no whitespace → classify as **high-entropy secret**. Tuned to fire on random tokens (`A8f...`) and not on natural-language prose. Skipped when the format layer already labeled the item.
-5. **Natural-language layer**: Apple's **NaturalLanguage** framework (`NLTagger` + `NLLanguageRecognizer`) detects person names, postal addresses, and phone numbers; these are **not** auto-redacted but are tagged so the user can filter or set category-specific TTLs. Locale-aware (EN/RU/ES/DE/FR for v1).
+5. **Natural-language layer** (shipped, feature-08): person names via `NLTagger` `.nameType` (EN-gated through `NLLanguageRecognizer`); phone numbers and postal addresses via Foundation's `NSDataDetector` (language-agnostic). A hit is **not** auto-redacted but tagged (`.personName` / `.phoneNumber` / `.postalAddress`, rule `Tag`) and files the clip under `PrimaryType.personalInfo` so the user can filter it ("Personal" pill) or set its category TTL (default 7 days). The stage runs behind an injectable `PIITagging` seam (`Classifier/PIITagging.swift`, mirroring `ScreenRecordingDetector`'s live-edge/pure-decision split) and is skipped when the format or entropy layer already claimed the item (they return first). v1 scope: person names are **EN only** (RU/ES/DE/FR is feature-08b); `NLTagger`'s `.placeName` / `.organizationName` are **out of scope** (noisy, not a personal contact detail); email stays the format layer's (no double-emit). On-device, no permission, no entitlement.
 
 > Each layer's outcome maps to a **RedactionRule**: `Drop` (never store), `StoreMasked` (metadata only — kind, length, source app — content discarded), `ShortTTL` (store encrypted with TTL = 60 s, masked in list, Touch ID to reveal), or `Tag` (store normally, attach a label for filtering). Defaults: marker → `Drop`. source → `ShortTTL`. format → `ShortTTL` for credentials, `Tag` for PII. entropy → `ShortTTL`. NL → `Tag`. All defaults are user-overridable per category in Settings → Security.
 
@@ -407,7 +407,7 @@ hard-code `.none`, so the opt-in keeps covering "all UI".
 - **CryptoKit** for AES-GCM, HKDF, P-256 key wrap. **swift-argon2** (vetted) for the iCloud-sync KDF.
 - **Security framework** for Keychain + Secure Enclave (`SecKeyCreateRandomKey` with `kSecAttrTokenIDSecureEnclave`).
 - **Vision** for OCR over image clips (so image content is searchable in FTS5).
-- **NaturalLanguage** for the NL classifier layer.
+- **NaturalLanguage** (`NLTagger` + `NLLanguageRecognizer`) for person-name tagging and **NSDataDetector** (Foundation) for phone/address in the NL classifier layer (shipped, feature-08).
 - **ScreenCaptureKit / CoreGraphics** for active-recording detection.
 
 ### 7.2 Storage

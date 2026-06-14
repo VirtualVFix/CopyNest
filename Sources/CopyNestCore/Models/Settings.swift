@@ -156,6 +156,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
             .image: .hours(24),
             .code: .days(7),
             .credential: .seconds(60),
+            .personalInfo: .days(7),
             .color: .forever,
             .file: .days(30),
             .other: .days(7)

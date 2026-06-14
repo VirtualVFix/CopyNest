@@ -15,6 +15,8 @@ enum FormatMatcher {
         (.dotenvLine, #"(?m)^[A-Z][A-Z0-9_]{2,}=.+$"#),
         (.sshPrivateBlock, #"-----BEGIN (?:OPENSSH|RSA|DSA|EC|PGP) PRIVATE KEY-----"#),
         (.gcpServiceAccount, #""type":\s*"service_account""#),
+        // .email is owned HERE, upstream of the PII stage (Classifier runs FormatMatcher first and
+        // returns early on any hit), so SystemPIITagger never re-emits it.
         (.email, #"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"#),
         (.ssn, #"\b\d{3}-\d{2}-\d{4}\b"#),
         (.iban, #"\b[A-Z]{2}\d{2}[A-Z0-9]{1,30}\b"#),

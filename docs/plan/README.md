@@ -22,7 +22,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 5 | [Lock, Touch ID & panic](feature-05-lock-touchid-panic.md) | Done (user live pass pending) | none |
 | 6 | [Paste transform engine](feature-06-paste-transform-engine.md) | Done (engine + built-ins + JS sandbox; authoring UI deferred) | none |
 | 7 | [macOS detect APIs](feature-07-macos26-detect-apis.md) | Done (accessBehavior core; async detect → feature-07b; on-Tahoe prototype pending) | none |
-| 8 | [NaturalLanguage PII tagging](feature-08-natural-language-pii.md) | Planned | none |
+| 8 | [NaturalLanguage PII tagging](feature-08-natural-language-pii.md) | Done (tag-only; masking policy → feature-08b; user live pass pending) | none |
 | 9 | [OCR image text (Vision)](feature-09-ocr-image-text.md) | Done | F3 |
 | 10 | [SQLCipher whole-DB encryption](feature-10-sqlcipher-db-encryption.md) | Planned | none |
 | 11 | [Secure Enclave key wrap](feature-11-secure-enclave-key-wrap.md) | Planned | none |
