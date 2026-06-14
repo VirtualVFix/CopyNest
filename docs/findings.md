@@ -224,3 +224,36 @@ there was no shared helper. `RelativeTimeFormat` (CopyNestCore) is now the one p
 that owns the format and the "ago" vs bare-countdown distinction. Route any new time
 display through it instead of adding another inline formatter, so the panel doesn't
 drift back to mixed styles.
+
+### SQLCipher under GRDB 7 + SPM needs a GRDB fork; `PRAGMA key` silently no-ops otherwise (2026-06-14)
+
+For feature-10 (whole-DB encryption). macOS's system `libsqlite3` has no
+`SQLITE_HAS_CODEC`, and the standard `groue/GRDB.swift` SPM product links that system
+SQLite. So `PRAGMA key` against the default build compiles AND runs but does NOTHING:
+the file stays plaintext. A passing build is not proof of encryption. The only proof is
+a ciphertext test: write a canary string, then confirm via `xxd`/`grep` that the on-disk
+file has neither the canary nor the `SQLite format 3` header, that a wrong/no key fails
+with `SQLite error 26 (file is not a database)`, and (negative control) that the stock
+system-SQLite build leaves the canary visible.
+
+A 2026-06-14 worktree spike PROVED a working path: link the official Zetetic
+`sqlcipher/SQLCipher.swift` SPM package (a signed Universal XCFramework, codec +
+CommonCrypto + FTS5 retained) under a GRDB fork that uncomments the maintainer's
+`// GRDB+SQLCipher:` lines in GRDB's own `Package.swift` (swaps the `GRDBSQLite`
+system-library target for the SQLCipher one). The fork keeps the `GRDB` product name, so
+app code is a drop-in. Use the raw-key form `PRAGMA key = "x'<64 hex>'"` for the 256-bit
+Keychain key (skips PBKDF2). The shared `dbQueue` means one key call covers all readers;
+the in-memory `SearchIndex` is unaffected (keyless DBs stay ordinary SQLite). SE-0450
+package traits will remove the fork once GRDB's upstream supports them. SQLCipher CE is
+BSD-3-Clause (GPL-compatible; bundle its notice in Acknowledgements). Full recipe + the
+A/B/C fork-strategy decision in `docs/plan/feature-10-sqlcipher-detailed.md`. Always add a
+`validateSQLCipher()` guard so a mis-linked codec-less build fails loudly instead of
+silently storing cleartext.
+
+Files (when built): `Sources/CopyNestCore/Storage/ClipStore.swift` (the `prepareDatabase`
+seam), `Package.swift`.
+
+Security: this is the at-rest encryption of ALL metadata (schema, indexes, the dedupe
+HMAC, PII/PrimaryType labels, timestamps, source app). The silent-no-op trap is the
+dangerous part: without the ciphertext test you could ship believing the DB is encrypted
+when it is plaintext.

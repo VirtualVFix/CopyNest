@@ -39,7 +39,7 @@ honoring every cross-track dependency.
 | 18 | ui-11 Custom About + Acknowledgements | U | U8, U10 | done* |
 | 19 | feature-07 macOS detect APIs (accessBehavior core) | F | none | done* |
 | 20 | feature-08 NaturalLanguage PII tagging (tag-only) | F | none | done* |
-| 21 | feature-10 SQLCipher whole-DB encryption | F | none | todo |
+| 21 | feature-10 SQLCipher whole-DB encryption | F | fork-strategy decision | blocked |
 | 22 | feature-11 Secure Enclave key wrap | F | none | todo |
 | 23 | feature-12 CloudKit E2EE sync | F | provisioning | blocked |
 | 24 | feature-13 iOS companion | F | F12 | blocked |
@@ -49,6 +49,14 @@ Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
 `feature-12` and `feature-13` are blocked on external provisioning (a real
 `DEVELOPMENT_TEAM` and a CloudKit container). Skipped per the prompt's Loop rule;
 revisit if provisioning lands.
+
+`feature-10` (SQLCipher) is blocked on a one-time DEPENDENCY-STRATEGY decision, not
+provisioning: its feasibility is PROVEN (a 2026-06-14 spike passed a 3-part ciphertext
+test under GRDB 7 + SPM via the official `sqlcipher/SQLCipher.swift` XCFramework), but
+shipping it requires forking GRDB (in-tree vendored fork / your own GitHub fork /
+a vetted third-party fork). That supply-chain choice for the crypto layer is the user's
+to make, so it's skipped per the Loop rule with the full proven recipe captured in
+`feature-10-sqlcipher-detailed.md`. Recommended: your own GitHub fork (option B).
 
 ## Per-plan log
 
