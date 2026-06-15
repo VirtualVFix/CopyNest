@@ -12,7 +12,7 @@ import KeyboardShortcuts
 /// The Settings sidebar sections, in display order (matches the pre-refactor TabView).
 /// Pure and CaseIterable so the sidebar list and the detail switch read one source, and
 /// the order/labels are unit-tested. String-raw so it drives List(selection:) and
-/// @SceneStorage; raw values are stable identifiers (renaming a case would reset a
+/// @AppStorage; raw values are stable identifiers (renaming a case would reset a
 /// persisted selection to .general, which is safe - see the test).
 enum SettingsSection: String, CaseIterable, Identifiable {
     case general, view, capture, security, sync, keyboard
@@ -44,7 +44,13 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 public struct SettingsView: View {
     @Binding var settings: AppSettings
-    @SceneStorage("settings.selectedSection") private var selectedSection: SettingsSection = .general
+    // @AppStorage, NOT @SceneStorage: the visible Settings window is a hand-built NSWindow
+    // hosting this view via NSHostingController (AppDelegate.openSettings), which has no
+    // SwiftUI scene. @SceneStorage needs a scene to back it; without one it silently drops
+    // selection writes, so the sidebar highlights a row but the detail snaps back to .general
+    // and every tab past General appears to do nothing. @AppStorage is UserDefaults-backed,
+    // works in a scene-less host, and still persists the choice across launches.
+    @AppStorage("settings.selectedSection") private var selectedSection: SettingsSection = .general
 
     public init(settings: Binding<AppSettings>) {
         self._settings = settings
