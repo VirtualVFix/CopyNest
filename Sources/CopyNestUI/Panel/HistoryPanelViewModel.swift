@@ -6,6 +6,7 @@
 #if canImport(SwiftUI)
 import SwiftUI
 import AppKit
+import ImageIO
 import Combine
 import CopyNestCore
 
@@ -598,32 +599,40 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// The decoded thumbnail for an image row, or nil. Cached after the first load. Gated
     /// the same way the previews are: a secret-shaped row, a non-image row, or recording-mask
     /// mode returns nil and never decrypts; `query.imagePayload` re-checks the expiry + mask
-    /// gates in Core. The bytes are downscaled and held in memory only.
+    /// gates in Core. The decoded bytes are held in memory only.
     public func thumbnail(for row: HistoryRow) async -> NSImage? {
-        if let cached = imageThumbnailCache.object(forKey: row.id as NSUUID) { return cached }
+        // The live recording mask is checked BEFORE the cache: a thumbnail decoded while
+        // recording was off must never be served back once the mask engages. (The type/secret
+        // gates are immutable per row, but re-checking them here is cheap and keeps the method
+        // safe for any caller, not just the row view that already gates at the display layer.)
         guard !isMaskedForRecording, row.primaryType == .image, !isSecretShaped(row) else { return nil }
+        if let cached = imageThumbnailCache.object(forKey: row.id as NSUUID) { return cached }
         guard let data = try? await query.imagePayload(for: row.id, now: now()),
-              let full = NSImage(data: data) else { return nil }
-        let thumb = Self.downscaled(full, maxDimension: 96)
+              let thumbData = await Self.makeThumbnailData(from: data, maxPixel: 192),
+              let thumb = NSImage(data: thumbData) else { return nil }
         imageThumbnailCache.setObject(thumb, forKey: row.id as NSUUID)
         return thumb
     }
 
-    /// Aspect-fit downscale to bound a row thumbnail's memory and draw cost. Returns the
-    /// original when it already fits. MainActor (NSImage drawing); cheap for thumbnail sizes.
-    private static func downscaled(_ image: NSImage, maxDimension: CGFloat) -> NSImage {
-        let size = image.size
-        guard size.width > 0, size.height > 0,
-              size.width > maxDimension || size.height > maxDimension else { return image }
-        let scale = min(maxDimension / size.width, maxDimension / size.height)
-        let target = NSSize(width: size.width * scale, height: size.height * scale)
-        let thumb = NSImage(size: target)
-        thumb.lockFocus()
-        image.draw(in: NSRect(origin: .zero, size: target),
-                   from: NSRect(origin: .zero, size: size),
-                   operation: .copy, fraction: 1.0)
-        thumb.unlockFocus()
-        return thumb
+    /// Decode and downscale to a thumbnail OFF the main actor (a nonisolated async function runs
+    /// on the global executor, not the caller's). ImageIO decodes straight to the target size, so
+    /// a large screenshot never fully decodes and never touches the main thread - scrolling can't
+    /// hitch on it. Returns small PNG bytes: `Data` is Sendable, so the result crosses back to the
+    /// main actor with no non-Sendable `NSImage` race, and the caller rebuilds a cheap image from
+    /// them. nil on any decode failure, matching the degrade-not-crash contract of the preview path.
+    nonisolated private static func makeThumbnailData(from data: Data, maxPixel: Int) async -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, PasteboardUTI.png as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
     }
 
     /// Move the selection by `offset` within the currently navigable rows, clamped to the

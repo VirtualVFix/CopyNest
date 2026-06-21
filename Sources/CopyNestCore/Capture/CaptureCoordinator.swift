@@ -169,6 +169,11 @@ public actor CaptureCoordinator {
             guard let payload = snapshot.data(forType: type), !payload.isEmpty else { continue }
 
             if Self.isImageUTI(type) {
+                // TODO(sync): image bytes are stored verbatim, EXIF and all. Fine while
+                // everything stays on-device (it's the user's own clipboard), but EXIF (GPS,
+                // device, timestamps) MUST be stripped before any off-device path ships - the
+                // iCloud-sync / export gate. Tracked as a v1 follow-up (see docs/ui-design.md,
+                // image-row thumbnail section).
                 if payload.count > settings.maxImageBytes {
                     // Skip just THIS representation, don't abort: a screenshot usually carries
                     // both a huge public.tiff and a smaller public.png, and we want the PNG. The
