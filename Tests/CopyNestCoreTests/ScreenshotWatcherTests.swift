@@ -138,6 +138,42 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(inserted.first?.sourceAppName, tmp.lastPathComponent)
     }
 
+    // ui-12: an oversized watched screenshot fires the same advisory notice as the clipboard
+    // path, carrying only the cap and the folder name (no content), and is not ingested.
+    func testWatcherOversizedFileFiresAdvisoryNotice() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("copynest-watcher-big-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        var settings = AppSettings.default
+        settings.maxImageBytes = 4096
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        let folder = WatchedFolder(displayName: "Shots", bookmarkData: Data())
+        let notices = NoticeRecorder()
+        let watcher = ScreenshotWatcher(
+            coordinator: coordinator,
+            settings: settings,
+            directURL: tmp,
+            folder: folder,
+            onNotice: { notices.record($0) }
+        )
+
+        let target = tmp.appendingPathComponent("big-\(UUID().uuidString).png")
+        try makeFakePNG(byteCount: 8192).write(to: target, options: .atomic)  // > 4 KB cap
+
+        await watcher.pumpForTesting(folderID: folder.id)
+
+        XCTAssertEqual(notices.last?.kind, .oversizedImageSkipped)
+        let inserted = await store.captured
+        XCTAssertTrue(inserted.isEmpty, "an oversized watched file is not ingested")
+    }
+
     // feature-09: a relayed screenshot funnels through the SAME CaptureCoordinator.handle
     // path as a pasteboard image, so OCR runs on it too with no second hook. Write a PNG to
     // the watched folder, pump, then await the coordinator's OCR task: the extractor was

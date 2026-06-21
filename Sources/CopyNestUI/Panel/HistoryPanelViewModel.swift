@@ -52,8 +52,14 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// selected row went away. Every close/flip/expiry path nils it.
     @Published public var detail: ItemDetail?
     @Published public var isMaskedForRecording: Bool = false
+    /// ui-12: the live notice to show as a banner above the list, fed by an AppDelegate
+    /// subscription to the NoticeCenter (like `isMaskedForRecording`). nil = no banner.
+    @Published public var notice: UserNotice?
     @Published public var showsAccessibilityHint: Bool = false
     @Published public var cloudStatusText: String = "Synced"
+    /// ui-12: forwards a banner action up to the AppDelegate's NoticeCenter handler (the same
+    /// handler the menu-bar popover card uses). Set after construction in buildPanelIfNeeded.
+    public var onNoticeAction: ((NoticeAction) -> Void)?
     /// The transforms the row menu offers (built-ins + enabled user scripts), handed in by the
     /// app from the TransformStore. Set once at init and read at menu-build time; not @Published
     /// because it never changes during a session (a future live-reload would add that).

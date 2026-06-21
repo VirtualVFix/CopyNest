@@ -11,22 +11,27 @@ import Foundation
 public actor ScreenshotWatcher {
     public static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif"]
 
+    public typealias NoticeHandler = @Sendable (UserNotice) -> Void
+
     private let coordinator: CaptureCoordinator
     private var settings: AppSettings
+    private let onNotice: NoticeHandler?
     private var folderStates: [UUID: FolderState] = [:]
     private var monotonicChangeCount: Int = 1
     private var isStarted: Bool = false
 
-    public init(coordinator: CaptureCoordinator, settings: AppSettings) {
+    public init(coordinator: CaptureCoordinator, settings: AppSettings, onNotice: NoticeHandler? = nil) {
         self.coordinator = coordinator
         self.settings = settings
+        self.onNotice = onNotice
     }
 
     /// Testability hook: bypass security-scoped bookmarks and watch a single URL directly.
     /// Production code path always uses `init(coordinator:settings:)` + `start()`.
-    internal init(coordinator: CaptureCoordinator, settings: AppSettings, directURL: URL, folder: WatchedFolder) {
+    internal init(coordinator: CaptureCoordinator, settings: AppSettings, directURL: URL, folder: WatchedFolder, onNotice: NoticeHandler? = nil) {
         self.coordinator = coordinator
         self.settings = settings
+        self.onNotice = onNotice
         let baseline = Self.listImages(at: directURL)
         let state = FolderState(folder: folder, url: directURL, securityScoped: false, lastSeen: baseline, stream: nil)
         self.folderStates = [folder.id: state]
@@ -92,7 +97,9 @@ public actor ScreenshotWatcher {
             folderStates[folder.id] = state
             stream.start()
         } catch {
-            // Bookmark stale or denied. Leave the entry out; the UI surfaces the failure.
+            // Bookmark stale or denied. Leave the entry out and surface a permission notice so
+            // the user can re-grant; without this the screenshot relay silently stops.
+            onNotice?(.watchedFolderAccessLost(folderID: folder.id, folderDisplayName: folder.displayName))
         }
     }
 
@@ -131,7 +138,12 @@ public actor ScreenshotWatcher {
 
     private func ingest(fileURL: URL, folder: WatchedFolder) async {
         guard let data = try? Data(contentsOf: fileURL) else { return }
-        if data.count > settings.maxImageBytes { return }
+        if data.count > settings.maxImageBytes {
+            // Same oversize advisory as the clipboard path (req-3): a watched screenshot too big
+            // for the cap is skipped, not silently dropped. Metadata only (the cap + folder name).
+            onNotice?(.oversizedImage(limitBytes: settings.maxImageBytes, sourceApp: folder.displayName))
+            return
+        }
 
         let uti = Self.uti(forExtension: fileURL.pathExtension.lowercased())
         let snapshot = InMemoryPasteboardSnapshot(

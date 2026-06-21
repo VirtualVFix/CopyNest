@@ -37,6 +37,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private var locked = false
     private var syncBusy = false            // feature-12 stub; never set true in v1
     private var updateAvailable = false     // set by ui-10's unseen-notes flag via updateState
+    private var notice: UserNotice?         // ui-12: the live notice to badge + surface, if any
     private let popover = NSPopover()
     private var popoverModel = MenuBarPopoverModel(lastClip: nil)
     /// The last count fed through updateState, so a real capture (count grew) flashes the
@@ -49,6 +50,9 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     public private(set) var syncStatus: String = "Up to date"
     /// Called when the popover is about to show, so the app can refresh the count/model.
     public var onPopoverWillShow: (() -> Void)?
+    /// ui-12: a user choice on the live notice from the popover card. Wired in AppDelegate to
+    /// the NoticeCenter; the panel banner shares the same handler.
+    public var onNoticeAction: ((NoticeAction) -> Void)?
 
     public init(
         pulse: @escaping ButtonPulseScheduler = MenuBarController.systemPulseScheduler,
@@ -71,7 +75,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         lastClip: HistoryRow?,
         isMaskedForRecording: Bool,
         cloudStatusText: String,
-        updateAvailable: Bool          // ui-10: unseen-notes flag (was a hard-coded-false stub)
+        updateAvailable: Bool,         // ui-10: unseen-notes flag (was a hard-coded-false stub)
+        notice: UserNotice? = nil      // ui-12: the notice to badge + show, or nil
     ) {
         // A real capture is the only thing that grows the visible count between two feeds;
         // flash the capturing badge on it (skipped/duplicate copies don't grow the count).
@@ -83,6 +88,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         self.syncStatus = syncStatus
         self.locked = isLocked
         self.updateAvailable = updateAvailable     // resolve() maps this to the indigo sparkle
+        self.notice = notice
         self.popoverModel = MenuBarPopoverModel(
             lastClip: lastClip,
             isMaskedForRecording: isMaskedForRecording,
@@ -90,7 +96,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             isLocked: isLocked,
             itemCount: itemCount,
             cloudStatusText: cloudStatusText,
-            updateAvailable: updateAvailable        // drives the popover's What's New row
+            updateAvailable: updateAvailable,       // drives the popover's What's New row
+            notice: notice                          // drives the popover's notice card
         )
         // If the popover is open, reflect the fresh model live (e.g. a capture while it's up).
         if popover.isShown { popover.contentViewController = makeContentController() }
@@ -132,10 +139,17 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
     private func makeContentController() -> NSViewController {
         NSHostingController(
-            rootView: MenuBarPopoverContent(model: popoverModel) { [weak self] action in
-                self?.popover.performClose(nil)        // a chosen action closes the popover
-                self?.onAction(action)
-            }
+            rootView: MenuBarPopoverContent(
+                model: popoverModel,
+                onAction: { [weak self] action in
+                    self?.popover.performClose(nil)        // a chosen action closes the popover
+                    self?.onAction(action)
+                },
+                onNoticeAction: { [weak self] action in
+                    self?.popover.performClose(nil)
+                    self?.onNoticeAction?(action)
+                }
+            )
         )
     }
 
@@ -154,6 +168,14 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     /// statusItem.menu, so it never reinstates the during-tracking action firing fix-01 removed.
     private func showFallbackMenu() {
         let menu = NSMenu()
+        // ui-12: surface a live notice in the menu too. Opening history shows the banner with
+        // its actions; the popover card is the richer surface, but the menu must not hide it.
+        if let notice {
+            addItem(menu, title: "⚠ \(notice.title)", keyEquivalent: "") { [weak self] in
+                self?.onAction(.openHistory)
+            }
+            menu.addItem(.separator())
+        }
         addItem(menu, title: "Open history…", keyEquivalent: "v", modifiers: [.option, .command]) { [weak self] in
             self?.onAction(.openHistory)
         }
@@ -177,7 +199,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             locked: locked,
             capturing: isCapturePulsing,
             syncBusy: syncBusy,
-            updateAvailable: updateAvailable
+            updateAvailable: updateAvailable,
+            notice: notice?.severity
         )
     }
 
@@ -251,6 +274,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         case .neutral:   return .secondaryLabelColor
         case .accent:    return .controlAccentColor
         case .update:    return .systemIndigo
+        case .advisory:  return .systemOrange
+        case .permission: return .systemRed
         }
     }
 

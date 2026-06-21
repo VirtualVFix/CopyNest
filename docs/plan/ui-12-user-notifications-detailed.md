@@ -1,6 +1,6 @@
 # UI 12 · User notifications: detailed implementation plan
 
-**Track:** UI  **Order:** 25  **Status:** Planned  **Depends on:** ui-08 (`MenuBarIconState` + `BadgeSpec`, the `updateState(...)` feed, the popover conditional-row pattern), ui-10 (the pure-`UpdateNotesDecision` shape, `WhatsNewView`, the `AppDelegate` window/observer pattern), infra-01/ui-01 (the `AppSettings` field-addition pattern + `SettingsStore`), the shipped screenshot relay (`ScreenshotWatcher`, `WatchedFolder`, `Security/FolderAccess`)
+**Track:** UI  **Order:** 25  **Status:** done* (2026-06-21; see `PROGRESS.md` for shipped deltas: a third `clipboardCaptureFailed` kind, an inline popover card + ✕-dismiss instead of a second NSPopover, the new `captureClipboardImages` setting, and the multi-representation capture fix)  **Depends on:** ui-08 (`MenuBarIconState` + `BadgeSpec`, the `updateState(...)` feed, the popover conditional-row pattern), ui-10 (the pure-`UpdateNotesDecision` shape, `WhatsNewView`, the `AppDelegate` window/observer pattern), infra-01/ui-01 (the `AppSettings` field-addition pattern + `SettingsStore`), the shipped screenshot relay (`ScreenshotWatcher`, `WatchedFolder`, `Security/FolderAccess`)
 **Companion to:** `docs/plan/ui-12-user-notifications.md` (scope + done-criteria)
 
 Implementation-ready plan for the **User notifications** surface (ux-design.html #15,
@@ -291,14 +291,14 @@ permission notice + Grant/Stop/Later. Screenshot each and read back.
 
 ## Done-criteria checklist
 
-- [ ] `NoticeKind`/`NoticeSeverity`/`UserNotice` + pure `NoticeDecision` + `NoticeCenter` land in Core, UI-free.
-- [ ] `suppressedNotices` persists and back-compat-decodes to `[]`.
-- [ ] Oversized image (capture + screenshot paths) posts a suppressible advisory; mute survives relaunch.
-- [ ] Stale/denied watched folder posts a non-suppressible permission notice; Grant resumes capture; Stop watching removes it; Later defers and it returns next launch.
-- [ ] Permission kinds cannot enter `suppressedNotices` (guard unit-tested).
-- [ ] Menu-bar badge precedence correct; menu rows + popover + banner render; "Show all notifications again" reset works.
-- [ ] No notice carries clipboard content; nothing logged with content.
-- [ ] `swift build` + `swift test` green.
+- [x] `NoticeKind`/`NoticeSeverity`/`UserNotice` + pure `NoticeDecision` + `NoticeCenter` land in Core, UI-free.
+- [x] `suppressedNotices` persists and back-compat-decodes to `[]`.
+- [x] Oversized image (capture + screenshot paths) posts a suppressible advisory; mute survives relaunch.
+- [x] Stale/denied watched folder posts a non-suppressible permission notice; Grant resumes capture; Stop watching removes it; Later defers and it returns next launch.
+- [x] Permission kinds cannot enter `suppressedNotices` (guard unit-tested).
+- [x] Menu-bar badge precedence correct; menu rows + popover + banner render; "Show all notifications again" reset works.
+- [x] No notice carries clipboard content; nothing logged with content.
+- [x] `swift build` + `swift test` green.
 
 ## Risks / open questions
 

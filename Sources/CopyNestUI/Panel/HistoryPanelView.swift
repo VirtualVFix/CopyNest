@@ -54,6 +54,11 @@ public struct HistoryPanelView: View {
             if viewModel.isMaskedForRecording {
                 MaskedRecordingBanner()
             }
+            if let notice = viewModel.notice {
+                NoticeBanner(notice: notice) { [weak viewModel] action in
+                    viewModel?.onNoticeAction?(action)
+                }
+            }
             listArea
             Divider()
             footer

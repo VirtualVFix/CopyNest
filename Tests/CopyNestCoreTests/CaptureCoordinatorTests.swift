@@ -640,6 +640,154 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertEqual(inserted, 0)
         XCTAssertEqual(snapshot.contentReads, [], "the .deny path reads no content even with a marker present")
     }
+
+    // MARK: - Clipboard image/screenshot capture (the req-1..4 fix)
+
+    private func imageCoordinator(
+        settings: AppSettings,
+        store: ClipStoring,
+        skip: SkipRecorder,
+        failure: FailureRecorder
+    ) -> CaptureCoordinator {
+        CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skip.record(reason) },
+            onFailure: { f, _ in failure.record(f) }
+        )
+    }
+
+    // Default settings still capture a clipboard image (the opt-out default), so the fix
+    // doesn't silently regress image capture.
+    func testClipboardImagesCapturedByDefault() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: .default, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "image capture is on by default")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .image)
+        XCTAssertNil(skip.last); XCTAssertNil(failure.last)
+    }
+
+    // req-1: with capture off, an image clip is skipped as a user choice (not an oversize),
+    // and nothing is stored.
+    func testClipboardImageDisabledSkipsImage() async {
+        var settings = AppSettings.default
+        settings.captureClipboardImages = false
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.last, .clipboardImageDisabled)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        XCTAssertNil(failure.last)
+    }
+
+    // req-1/req-3: the disable gate sits BEFORE the size check, so a disabled feature never
+    // leaks an oversize skip (which would otherwise drive an advisory the user muted by disabling).
+    func testClipboardImageDisabledBeatsOversizeCheck() async {
+        var settings = AppSettings.default
+        settings.captureClipboardImages = false
+        settings.maxImageBytes = 1024
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: Data(count: 4096)])
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.last, .clipboardImageDisabled,
+                       "the disable gate wins over the size check")
+    }
+
+    // The capture-path bug fix: a screenshot carrying a huge TIFF AND a fitting PNG must store
+    // the PNG, not abort the whole capture on the oversized TIFF.
+    func testMultiRepScreenshotKeepsFittingPNGDropsOversizedTIFF() async {
+        let png = makeFakePNG()
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.tiff, PasteboardUTI.png],
+            data: [
+                PasteboardUTI.tiff: Data(count: 12 * 1024 * 1024),  // > 10 MB default cap
+                PasteboardUTI.png: png
+            ]
+        )
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: .default, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the fitting PNG is captured even though the TIFF is oversized")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.contentRefs.map(\.uti), [PasteboardUTI.png],
+                       "only the representation that fit is stored; the oversized TIFF is dropped")
+        XCTAssertEqual(item?.primaryType, .image)
+        XCTAssertNil(skip.last, "no oversize skip when a representation fit")
+        XCTAssertNil(failure.last)
+    }
+
+    // req-3: a screenshot whose only image representation is oversized fires ONE oversize skip
+    // (which the AppDelegate maps to the advisory). The skip carries only the oversized type.
+    func testScreenshotWithOnlyOversizedImageFiresOversizeSkip() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.tiff],
+                                      data: [PasteboardUTI.tiff: Data(count: 12 * 1024 * 1024)])
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: .default, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.last, .oversizedImage)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        XCTAssertNil(failure.last, "oversize is a skip, not a failure")
+    }
+
+    // req-4: an image type advertised on the pasteboard but with no readable bytes (promised /
+    // lazy data) is a capture FAILURE, not a silent empty.
+    func testUnreadableImageFiresFailure() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [:])   // png advertised, no bytes available
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: .default, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(failure.last, .unreadableImage)
+        XCTAssertNil(skip.last, "an unreadable image is a failure, not an empty/skip")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+    }
+
+    // req-4: a store-write failure during a real capture fires a failure (not a skip), so the
+    // user learns the copy they expected to keep was lost.
+    func testStoreWriteFailureFiresFailure() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("boom".utf8)])
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: .default, store: ThrowingStore(), skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(failure.last, .storeWriteFailed)
+        XCTAssertNil(skip.last, "a store failure is a failure, not a skip")
+    }
 }
 
 private struct FakeStoreError: Error {}
@@ -710,6 +858,7 @@ private final class FakePasteboard: PasteboardSnapshotting, @unchecked Sendable 
 private actor FakeStore: ClipStoring {
     private(set) var insertedCount: Int = 0
     private(set) var lastInsertedID: UUID?
+    private(set) var lastInsertedItem: ClipItem?
     /// Call order, to lock the insert -> purge -> capacity sequence.
     private(set) var ops: [String] = []
     private var lastHash: Data?
@@ -725,6 +874,7 @@ private actor FakeStore: ClipStoring {
     func insert(_ item: ClipItem) async throws {
         insertedCount += 1
         lastInsertedID = item.id
+        lastInsertedItem = item
         lastHash = item.contentHash
         ops.append("insert")
     }

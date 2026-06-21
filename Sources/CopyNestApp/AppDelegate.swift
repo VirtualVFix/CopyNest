@@ -41,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var pasteCoordinator: PasteCoordinator?
     private var recordingDetector: ScreenRecordingDetector?
     private var screenshotWatcher: ScreenshotWatcher?
+    /// ui-12: the single live-notice center the menu bar + panel observe. Owned here; the
+    /// capture coordinator and screenshot watcher post into it via their callbacks.
+    private var noticeCenter: NoticeCenter?
+    /// Mirrors the center's current notice (permission outranks advisory) into the panel VM
+    /// and re-badges the menu bar, like recordingMaskObserver.
+    private var noticeObserver: AnyCancellable?
     private var paused: Bool = false
     /// Set once we've shown the Accessibility prompt this launch, so a string of failed
     /// auto-pastes doesn't pop the system dialog repeatedly.
@@ -130,17 +136,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let searchIndex = SearchIndex()
         self.searchIndex = searchIndex
 
+        // ui-12: one notice center, created before the coordinator/watcher so their callbacks
+        // can post into it. It reads/writes settings through closures so Core never imports the
+        // store; mutate persists via update(settings:), which also re-feeds the capture pipeline.
+        let noticeCenter = NoticeCenter(
+            settings: { [weak self] in self?.settings ?? .default },
+            mutate: { [weak self] transform in
+                guard let self else { return }
+                var updated = self.settings
+                transform(&updated)
+                self.update(settings: updated)
+            }
+        )
+        self.noticeCenter = noticeCenter
+        // Re-badge the menu bar and refresh the panel banner whenever the live notice changes
+        // (permission outranks advisory). combineLatest replays current values on subscribe.
+        noticeObserver = noticeCenter.$advisory.combineLatest(noticeCenter.$permissionNotices)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] advisory, permissionNotices in
+                guard let self else { return }
+                self.panelVM?.notice = permissionNotices.last ?? advisory
+                self.refreshMenuBarCount()
+            }
+
         let classifier = Classifier()
-        // The coordinator logs skips and store failures itself (reason + UTI types only,
-        // never content); `log stream --predicate 'category == "capture"'` shows why a copy
-        // wasn't stored. onSkip stays nil here (it's the test/metrics hook, not the logger).
+        // The coordinator logs skips and store failures itself (reason + UTI types only, never
+        // content). onSkip forwards an oversize skip to the notice center as the req-3 advisory;
+        // onFailure forwards a non-size failure as the req-4 action-needed notice. Both hop to
+        // the main actor (the coordinator is an actor) before touching the @MainActor center.
         let coordinator = CaptureCoordinator(
             settings: settings,
             store: store,
             classifier: classifier,
             crypto: crypto,
             indexer: searchIndex,
-            ocr: VisionOCRExtractor()
+            ocr: VisionOCRExtractor(),
+            onSkip: { [weak self] reason, _ in
+                guard reason == .oversizedImage else { return }
+                Task { @MainActor in self?.postOversizeNotice() }
+            },
+            onFailure: { [weak self] failure, _ in
+                Task { @MainActor in self?.postCaptureFailureNotice(failure) }
+            }
         )
         self.coordinator = coordinator
 
@@ -164,7 +201,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         recordingDetector.start()
         self.recordingDetector = recordingDetector
 
-        let screenshotWatcher = ScreenshotWatcher(coordinator: coordinator, settings: settings)
+        let screenshotWatcher = ScreenshotWatcher(
+            coordinator: coordinator,
+            settings: settings,
+            onNotice: { [weak self] notice in
+                Task { @MainActor in self?.noticeCenter?.post(notice) }
+            }
+        )
         self.screenshotWatcher = screenshotWatcher
         Task { await screenshotWatcher.start() }
 
@@ -226,6 +269,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self?.refreshMenuBarCount()
             self?.pasteCoordinator?.rememberActiveApp()
         }
+        // ui-12: the popover card's actions route through the same handler the panel banner uses.
+        self.menuBar?.onNoticeAction = { [weak self] action in self?.handleNoticeAction(action) }
 
         // Global ⌥⌘V and the menu both run the same toggle (previously the hotkey was
         // unwired and the menu called openPanel directly).
@@ -255,9 +300,94 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 lastClip: last,
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
                 cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced",
-                updateAvailable: self.hasUnseenUpdateNotes
+                updateAvailable: self.hasUnseenUpdateNotes,
+                notice: self.noticeCenter.map { $0.permission ?? $0.advisory } ?? nil
             )
         }
+    }
+
+    // MARK: - User notifications (ui-12)
+
+    /// An image over the cap was skipped: post the req-3 advisory. Metadata only (the cap), and
+    /// suppressed kinds are dropped inside the center, so a muted advisory never reappears.
+    private func postOversizeNotice() {
+        noticeCenter?.post(.oversizedImage(limitBytes: settings.maxImageBytes))
+    }
+
+    /// A capture failed for a non-size reason: post the req-4 action-needed notice (no mute).
+    private func postCaptureFailureNotice(_ failure: CaptureCoordinator.CaptureFailure) {
+        let reason: CaptureFailureReason = failure == .storeWriteFailed ? .storeWrite : .unreadable
+        noticeCenter?.post(.captureFailed(reason: reason))
+    }
+
+    /// One handler for both the popover card and the panel banner, so the two surfaces stay
+    /// in lockstep. `dismiss` is "Later" for a permission notice and "acknowledge" for an
+    /// advisory (the shown card is permission-first, matching what the user is looking at).
+    private func handleNoticeAction(_ action: NoticeAction) {
+        guard let noticeCenter else { return }
+        switch action {
+        case .raiseLimit:
+            openSettings()   // the cap lives in Settings ▸ Capture
+        case .disableCapture:
+            noticeCenter.disableClipboardImageCapture()
+        case .suppressAdvisory:
+            noticeCenter.suppress(.oversizedImageSkipped)
+        case .dismiss:
+            noticeCenter.dismissCurrent()
+        case .grantFolderAccess:
+            Task { await grantWatchedFolderAccess() }
+        case .stopWatchingFolder:
+            stopWatchingFolderFromNotice()
+        }
+    }
+
+    /// The current permission notice and its folder id, if it is a folder-access loss.
+    private func currentFolderNotice() -> (notice: UserNotice, folderID: UUID)? {
+        guard let permission = noticeCenter?.permission,
+              case .watchedFolderAccessLost(let folderID, _) = permission.detail
+        else { return nil }
+        return (permission, folderID)
+    }
+
+    /// "Grant Access…": re-run the directory picker, re-bookmark, replace the folder's stale
+    /// bookmark in settings (same id), and resolve the notice. update(settings:) restarts the
+    /// watcher, so capture resumes without a relaunch.
+    @MainActor
+    private func grantWatchedFolderAccess() async {
+        guard let (notice, folderID) = currentFolderNotice() else { return }
+        // The folder was removed from settings since the notice posted (e.g. via Settings): the
+        // notice is stale, so clear it rather than prompt a picker that would resurrect a folder
+        // the user dropped.
+        guard settings.watchedFolders.contains(where: { $0.id == folderID }) else {
+            noticeCenter?.resolve(notice)
+            return
+        }
+        guard
+            let url = await FolderAccess.presentPicker(
+                message: "Choose the folder again so CopyNest can resume capturing screenshots from it."
+            ),
+            let bookmark = try? FolderAccess.makeBookmark(for: url)
+        else { return }
+        var updated = settings
+        // Re-find the index after the async picker; settings may have changed while it was open.
+        guard let idx = updated.watchedFolders.firstIndex(where: { $0.id == folderID }) else {
+            noticeCenter?.resolve(notice)
+            return
+        }
+        updated.watchedFolders[idx].bookmarkData = bookmark
+        updated.watchedFolders[idx].displayName = url.lastPathComponent
+        update(settings: updated)
+        noticeCenter?.resolve(notice)
+    }
+
+    /// "Stop watching": drop the folder from settings (restarts the watcher without it) and
+    /// resolve the notice for good.
+    private func stopWatchingFolderFromNotice() {
+        guard let (notice, folderID) = currentFolderNotice() else { return }
+        var updated = settings
+        updated.watchedFolders.removeAll { $0.id == folderID }
+        update(settings: updated)
+        noticeCenter?.resolve(notice)
     }
 
     /// One-tap Paste of the last clip from the popover. It must drive the SHARED panel VM's
@@ -375,6 +505,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // before every show. The builder only constructs, so a build-via-paste (the popover's
         // gated path) doesn't touch hint/mode on a panel it never shows.
         self.panelVM = vm
+        // ui-12: seed the banner with the current notice and route its actions through the same
+        // handler the menu-bar popover card uses. The noticeObserver keeps `notice` live after.
+        vm.notice = noticeCenter.map { $0.permission ?? $0.advisory } ?? nil
+        vm.onNoticeAction = { [weak self] action in self?.handleNoticeAction(action) }
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))
         self.panel = window
         // Every hide path funnels through PanelWindow.hide() (including the resignKey

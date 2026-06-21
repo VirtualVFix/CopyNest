@@ -19,14 +19,22 @@ struct MenuBarPopoverModel: Equatable {
     var itemCount: Int = 0
     var cloudStatusText: String = "Synced"  // stub today (feature-12 not built)
     var updateAvailable: Bool = false       // ui-10: there are notes the user hasn't seen
+    var notice: UserNotice? = nil           // ui-12: the live notice card to show, if any
 }
 
 struct MenuBarPopoverContent: View {
     let model: MenuBarPopoverModel
     let onAction: (MenuBarController.Action) -> Void
+    var onNoticeAction: (NoticeAction) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // ui-12: the notice card sits at the top so a red/amber badge is explained the
+            // moment the user opens the popover. Metadata only, no clipboard content.
+            if let notice = model.notice {
+                UserNoticeView(notice: notice, onAction: onNoticeAction)
+                Divider()
+            }
             if let row = model.lastClip {
                 lastClipRow(row)            // masked via maskedDisplay; one-tap Paste
                 Divider()

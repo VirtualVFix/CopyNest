@@ -114,6 +114,34 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(loaded.ocrImageText, AppSettings.default.ocrImageText)
     }
 
+    // The clipboard image/screenshot capture toggle round-trips, and (unlike the OCR opt-in)
+    // a pre-feature blob loads it ON. Capture is a core use case, so the field is opt-OUT: a
+    // false default on absence would silently stop capturing screenshots on upgrade.
+    func testCaptureClipboardImagesRoundTripAndBackCompatDefaultsOn() {
+        let (store, defaults, key) = makeStore()
+        var s = AppSettings.default
+        s.captureClipboardImages = false
+        store.save(s)
+        XCTAssertFalse(store.load().captureClipboardImages, "the off choice round-trips")
+
+        defaults.set(Data(#"{"maxItems": 25}"#.utf8), forKey: key)
+        XCTAssertTrue(store.load().captureClipboardImages,
+                      "a pre-feature blob loads capture ON (opt-out default), not off")
+    }
+
+    // ui-12: muted advisory kinds persist, and a pre-feature blob loads an empty set (nothing
+    // muted), so an upgrade never silently hides a notice the user never dismissed.
+    func testSuppressedNoticesRoundTripAndBackCompatEmpty() {
+        let (store, defaults, key) = makeStore()
+        var s = AppSettings.default
+        s.suppressedNotices = [NoticeKind.oversizedImageSkipped.rawValue]
+        store.save(s)
+        XCTAssertEqual(store.load().suppressedNotices, [NoticeKind.oversizedImageSkipped.rawValue])
+
+        defaults.set(Data(#"{"maxItems": 25}"#.utf8), forKey: key)
+        XCTAssertEqual(store.load().suppressedNotices, [], "a pre-feature blob loads nothing muted")
+    }
+
     // These rawValues land in persisted JSON, so reordering or renaming a case would
     // silently break old blobs. Pin them.
     func testViewEnumRawValuesAreStable() {

@@ -1,6 +1,6 @@
 # UI 12 · User notifications
 
-**Track:** UI  **Order:** 12  **Status:** Planned  **Depends on:** U8 (menu-bar icon badge + popover-entry seam), the shipped capture path (`CaptureCoordinator.onSkip`, `ScreenshotWatcher`, `Security/FolderAccess`)
+**Track:** UI  **Order:** 12  **Status:** done* (2026-06-21; shipped with a third `clipboardCaptureFailed` kind, the `captureClipboardImages` opt-out setting, and the multi-representation capture fix. See `PROGRESS.md` and `ui-12-user-notifications-detailed.md`.)  **Depends on:** U8 (menu-bar icon badge + popover-entry seam), the shipped capture path (`CaptureCoordinator.onSkip`, `ScreenshotWatcher`, `Security/FolderAccess`)
 
 ## Goal
 

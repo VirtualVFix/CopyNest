@@ -43,7 +43,7 @@ honoring every cross-track dependency.
 | 22 | feature-11 Secure Enclave key wrap | F | none | done* |
 | 23 | feature-12 CloudKit E2EE sync | F | provisioning | blocked |
 | 24 | feature-13 iOS companion | F | F12 | blocked |
-| 25 | ui-12 User notifications | U | U8 | todo |
+| 25 | ui-12 User notifications (+ clipboard image capture toggle & capture fix) | U | U8 | done* |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
 
@@ -1241,6 +1241,44 @@ policy correct. Added the project.yml guard comment the review flagged.
 - A bundled resource read by Core code rides `Bundle.module` on the CopyNestCore SPM
   target; never add it to the app target's project.yml sources (double-bundle trap).
 - Version comparisons go through `Version.compare` (numeric), never string `<`.
+
+### ui-12 User notifications + clipboard image capture fix — done* (2026-06-21)
+
+`done*` = code done, clean build, unit-tested (521), simplify pass applied; user live pass of
+the badge/popover/banner/Settings pending (UI-verification note in `ui-12-user-notifications-detailed.md`).
+This shipped ui-12 plus the screenshot-capture fix that prompted it, with a few deltas from the
+original plan, all recorded here.
+
+**The capture fix (the bug that started this).**
+- A real clipboard screenshot carries a huge `public.tiff` AND a smaller `public.png`.
+  `CaptureCoordinator.handle()` used to `return` (drop the whole capture) on the first oversized
+  representation, so retina screenshots never stored. The loop now skips an oversized
+  representation and keeps the ones that fit; the oversize advisory fires only when NO image
+  representation fits. (`Sources/CopyNestCore/Capture/CaptureCoordinator.swift`)
+- TIFF→PNG transcoding for the only-an-oversized-TIFF case is a tracked follow-up, not in scope.
+
+**New setting `captureClipboardImages` (default ON, opt-out).**
+- Gates all clipboard IMAGE capture (there is no reliable screenshot-vs-pasted-image signal),
+  independent of the folder-watch `screenshotAutoCaptureEnabled`. The gate sits before the size
+  check, so a disabled feature emits no oversize/failure notice. New `SkipReason.clipboardImageDisabled`
+  (logged, never a notice). Capture-tab toggle replaces the old false "already captured
+  automatically" static line.
+
+**The notification subsystem (ui-12).**
+- Core, UI-free: `NoticeKind`/`NoticeSeverity`/`UserNotice` (metadata only, no content field),
+  pure `NoticeDecision`, `@MainActor NoticeCenter`. `AppSettings.suppressedNotices` persists muted
+  advisory kinds; the suppression guard (a permission kind can never be muted) is unit-pinned.
+- Three kinds (the plan had two): `oversizedImageSkipped` (advisory, suppressible, req-3),
+  `watchedFolderAccessLost` (permission, req from ui-12), and `clipboardCaptureFailed` (permission,
+  req-4, fired on a store-write failure or an unreadable image). The req-3 advisory gained a
+  "Disable capture" action beyond raise-cap + don't-show-again.
+- Surfaces: menu-bar badge (amber advisory / red permission, with precedence), the popover renders
+  the `UserNoticeView` card inline, the right-click menu shows a notice row, and the panel shows
+  `NoticeBanner`. One `NoticeAction` handler serves the popover card and the banner.
+- Deltas from the plan: the popover renders the card inline (not a second NSPopover); a trailing ✕
+  is the universal dismiss/Later (no auto-clear-on-view); `clipboardCaptureFailed` is the new
+  third kind. `ScreenshotWatcher` gained the `onNotice` callback (stale bookmark + oversized
+  watched image) the plan specified.
 
 ### ui-11 Custom About + Acknowledgements — done* (2026-06-14)
 

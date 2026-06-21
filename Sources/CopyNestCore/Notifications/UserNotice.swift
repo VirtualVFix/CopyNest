@@ -1,0 +1,141 @@
+// CopyNest: secure clipboard manager for macOS.
+// Copyright (C) 2026 CopyNest.
+// Licensed under the GNU GPL v3 or later; see the LICENSE file.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+
+/// How loud a notice is and whether the user may silence it.
+public enum NoticeSeverity: Sendable, Equatable {
+    /// Informational. The user may mute the kind with "Don't show this again".
+    case advisory
+    /// Action-needed. Can NEVER be muted (the suppression guard in `NoticeCenter` enforces it):
+    /// silencing it would quietly disable a feature the user turned on.
+    case permission
+}
+
+/// The closed set of notice kinds. String-raw so a muted-kind set survives an app upgrade and
+/// an unknown future raw value in an old blob decodes-and-ignores rather than crashing.
+public enum NoticeKind: String, Codable, CaseIterable, Sendable {
+    /// An image/screenshot was over the size cap and skipped (req-3). Advisory, suppressible.
+    case oversizedImageSkipped
+    /// A clipboard image/screenshot capture failed for a non-size reason (req-4). Action-needed.
+    case clipboardCaptureFailed
+    /// A watched screenshot folder can no longer be read (stale/denied bookmark). Action-needed.
+    case watchedFolderAccessLost
+
+    public var severity: NoticeSeverity {
+        switch self {
+        case .oversizedImageSkipped: return .advisory
+        case .clipboardCaptureFailed, .watchedFolderAccessLost: return .permission
+        }
+    }
+
+    /// Only advisory kinds can be muted. The one hard invariant of this subsystem.
+    public var isSuppressible: Bool { severity == .advisory }
+}
+
+/// Why a capture failed, as a fixed content-free token. A `.captureFailed` notice never carries a
+/// system error string (those can embed SQL + bound arguments, i.e. payload), only this cause.
+/// The two cases need different copy and different remedies: `unreadable` is image-specific (the
+/// "Disable capture" action helps), `storeWrite` is content-agnostic (disk full / crypto), so it
+/// gets neutral wording and no image-only action.
+public enum CaptureFailureReason: String, Codable, Sendable {
+    case storeWrite
+    case unreadable
+}
+
+/// A user-facing notice. Carries METADATA ONLY, by construction: there is no clipboard-content
+/// field, and `title`/`message` are computed from the metadata. A notice must never embed copied
+/// text, an image, or a preview, and its strings must never be logged with content.
+public struct UserNotice: Identifiable, Sendable, Equatable {
+    public let kind: NoticeKind
+    public let detail: Detail
+    /// Coalesced occurrences (advisory). Permission notices stay at 1.
+    public var count: Int
+
+    public enum Detail: Sendable, Equatable {
+        /// `limitBytes` is the cap that was exceeded, NOT the image's real size (which we don't
+        /// carry to keep the path metadata-only). `sourceApp` is a display name when known.
+        case oversizedImage(limitBytes: Int, sourceApp: String?)
+        case captureFailed(reason: CaptureFailureReason, sourceApp: String?)
+        case watchedFolderAccessLost(folderID: UUID, folderDisplayName: String)
+    }
+
+    public init(kind: NoticeKind, detail: Detail, count: Int = 1) {
+        self.kind = kind
+        self.detail = detail
+        self.count = count
+    }
+
+    public var severity: NoticeSeverity { kind.severity }
+
+    /// Stable dedupe identity: one advisory per kind, one permission per folder, one capture
+    /// failure overall. `NoticeCenter` keys live notices on this.
+    public var id: String {
+        switch detail {
+        case .watchedFolderAccessLost(let folderID, _):
+            return "\(kind.rawValue):\(folderID.uuidString)"
+        default:
+            return kind.rawValue
+        }
+    }
+
+    public var title: String {
+        switch detail {
+        case .oversizedImage:
+            return count > 1 ? "\(count) items not captured" : "Screenshot not saved"
+        case .captureFailed(let reason, _):
+            // A store-write failure can hit ANY clip (text included), so it must not claim
+            // "Screenshot"; only the image-read failure is screenshot-specific.
+            switch reason {
+            case .unreadable: return "Screenshot not captured"
+            case .storeWrite: return "Couldn't save to history"
+            }
+        case .watchedFolderAccessLost:
+            return "Folder access needed"
+        }
+    }
+
+    public var message: String {
+        switch detail {
+        case .oversizedImage(let limitBytes, let sourceApp):
+            let limit = Self.formatBytes(limitBytes)
+            let from = sourceApp.map { " from \($0)" } ?? ""
+            return "An image\(from) was over the \(limit) capture limit and wasn't saved."
+        case .captureFailed(let reason, _):
+            switch reason {
+            case .unreadable: return "CopyNest couldn't read the image data, so it wasn't saved."
+            case .storeWrite: return "CopyNest couldn't save it to history, so it wasn't captured."
+            }
+        case .watchedFolderAccessLost(_, let folderDisplayName):
+            return "CopyNest can't read \(folderDisplayName), so new screenshots there aren't captured."
+        }
+    }
+
+    // MARK: Convenience factories
+
+    public static func oversizedImage(limitBytes: Int, sourceApp: String? = nil) -> UserNotice {
+        UserNotice(kind: .oversizedImageSkipped, detail: .oversizedImage(limitBytes: limitBytes, sourceApp: sourceApp))
+    }
+
+    public static func captureFailed(reason: CaptureFailureReason, sourceApp: String? = nil) -> UserNotice {
+        UserNotice(kind: .clipboardCaptureFailed, detail: .captureFailed(reason: reason, sourceApp: sourceApp))
+    }
+
+    /// True for the image-read failure (vs a content-agnostic store-write failure). Drives the
+    /// image-specific "Disable capture" action; a store write offers no image-only remedy.
+    public var isUnreadableImageFailure: Bool {
+        if case .captureFailed(.unreadable, _) = detail { return true }
+        return false
+    }
+
+    public static func watchedFolderAccessLost(folderID: UUID, folderDisplayName: String) -> UserNotice {
+        UserNotice(kind: .watchedFolderAccessLost,
+                   detail: .watchedFolderAccessLost(folderID: folderID, folderDisplayName: folderDisplayName))
+    }
+
+    private static func formatBytes(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .memory)
+    }
+}

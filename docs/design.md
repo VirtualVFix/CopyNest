@@ -270,7 +270,7 @@ ClipItem
 | Setting | Default | Range / behavior |
 |---|---|---|
 | Max items in history | **25** | Slider in Settings, 25 → 5000. Pinned items don't count toward the cap. |
-| Max image size per item | **10 MB** | Larger images are skipped with a one-line, suppressible advisory notice ("Screenshot not saved, over the 10 MB cap"; ui-12). The skip is the existing `CaptureCoordinator.oversizedImage` path; the notice carries size + source only, never the image. |
+| Max image size per item | **10 MB** (5/10/25/50 in Settings) | A clipboard image often carries several representations (a huge `public.tiff` and a smaller `public.png`); capture stores the ones that FIT and drops oversized siblings, so a screenshot with a fitting PNG still captures (`CaptureCoordinator.handle()`). Only when NO representation fits does it skip and post the one-line, suppressible advisory ("Screenshot not saved, over the cap"; ui-12), carrying size + source only, never the image. Clipboard image capture is itself an opt-out toggle (`captureClipboardImages`, default on, gates before the size check). A non-size capture failure (store-write error, unreadable image) posts the action-needed `clipboardCaptureFailed` notice (req-4). TIFF→PNG transcoding for the only-an-oversized-TIFF case is a tracked follow-up. |
 | Max text size per item inline | 4 MB | Larger text payloads are stored in the encrypted overflow blob store rather than inline. |
 | Max file-reference size | unlimited (we only store the URL/path bookmark, not the file content) | The referenced file is opened lazily on paste. |
 | Eviction policy | **LRU on capturedAt for unpinned** when the cap is reached | Pinned items are immune to LRU eviction; only TTL or explicit delete removes them. |

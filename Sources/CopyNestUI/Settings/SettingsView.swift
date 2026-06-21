@@ -145,6 +145,17 @@ private struct GeneralTab: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            Section("Notifications") {
+                // Suppression is never a one-way trap: this re-enables every advisory the user
+                // muted with "Don't show this again". Disabled when nothing is muted.
+                Button("Show all notifications again") {
+                    settings.suppressedNotices.removeAll()
+                }
+                .disabled(settings.suppressedNotices.isEmpty)
+                Text("Re-enables advisories you dismissed with \u{201C}Don\u{2019}t show this again\u{201D}. Action-needed alerts (like a lost folder) can\u{2019}t be muted.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             Section {
                 Toggle("Show menu-bar icon", isOn: .constant(true))
                 Toggle("Start panel in search-focused mode", isOn: .constant(true))
@@ -201,10 +212,11 @@ private struct CaptureTab: View {
                     .foregroundStyle(.secondary).font(.callout)
             }
             Section("Screenshots") {
-                Toggle("Auto-capture screenshots saved to disk", isOn: $settings.screenshotAutoCaptureEnabled)
-                Text("Clipboard screenshots (⌘⇧⌃3 / ⌘⇧⌃4) are already captured automatically.")
+                Toggle("Capture screenshots & images copied to the clipboard", isOn: $settings.captureClipboardImages)
+                Text("Clipboard screenshots (⌘⇧⌃3 / ⌘⇧⌃4) and any copied image. Turn off to skip images entirely. Independent of the folder option below.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                Toggle("Auto-capture screenshots saved to disk", isOn: $settings.screenshotAutoCaptureEnabled)
                 if settings.screenshotAutoCaptureEnabled {
                     if settings.watchedFolders.isEmpty {
                         Text("No folders watched yet. Add one below.")
