@@ -44,6 +44,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 9 | [Settings sidebar nav](ui-09-settings-sidebar-nav.md) | Done (user live pass pending) | U1 |
 | 10 | [Update notes](ui-10-update-notes.md) | Done (window form; popover/banner deferred; user live pass pending) | U8 |
 | 11 | [Custom About + Acknowledgements](ui-11-about-window.md) | Done (placeholder Website/Source URLs are TODO(ship); user live pass pending) | U8, U10 |
+| 12 | [User notifications](ui-12-user-notifications.md) | Planned (advisory size-cap skip + permission folder-access; popover + panel banner) | U8 |
 
 ## Fix track (inserted)
 

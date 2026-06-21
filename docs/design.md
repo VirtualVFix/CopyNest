@@ -79,6 +79,7 @@ These come from [`docs/ui/ux-design.html`](ui/ux-design.html); see [`docs/featur
 - **Update notes.** A `lastSeenVersion` vs `CFBundleShortVersionString` check that shows What's New after an update (window / popover / banner), with a "never auto-popup" opt-out that keeps the menu item and icon badge. Bundled notes, no fetch. Absent.
 - **Custom About + Acknowledgements.** Replaces `orderFrontStandardAboutPanel` with a SwiftUI panel carrying the security line and the GPL acknowledgements sheet. Absent.
 - **Menu-bar icon states + rich popover.** Layered icon overlays (capturing / locked / sync / update) and a popover replacing the plain `NSMenu`, with the last clip and a quick row. Absent.
+- **User notifications.** Two in-app notice kinds (ui-12): an **advisory** when a clip is skipped (the 10 MB image cap, the notification §4 already promises; suppressible) and a **permission** notice when a watched screenshot folder loses access (never suppressible). A pure `NoticeDecision` + a `@MainActor NoticeCenter`; surfaces are a menu-bar badge, a menu row, a popover card, and a panel banner. `AppSettings.suppressedNotices` backs "Don't show this again" for advisory kinds only: a permission kind is guard-rejected so it can't be muted into a broken feature. No new permission, no clipboard content in a notice. Absent.
 
 ### Build & layout (actual)
 
@@ -269,7 +270,7 @@ ClipItem
 | Setting | Default | Range / behavior |
 |---|---|---|
 | Max items in history | **25** | Slider in Settings, 25 → 5000. Pinned items don't count toward the cap. |
-| Max image size per item | **10 MB** | Larger images are skipped with a one-line user notification ("Image > 10 MB not captured"). |
+| Max image size per item | **10 MB** | Larger images are skipped with a one-line, suppressible advisory notice ("Screenshot not saved, over the 10 MB cap"; ui-12). The skip is the existing `CaptureCoordinator.oversizedImage` path; the notice carries size + source only, never the image. |
 | Max text size per item inline | 4 MB | Larger text payloads are stored in the encrypted overflow blob store rather than inline. |
 | Max file-reference size | unlimited (we only store the URL/path bookmark, not the file content) | The referenced file is opened lazily on paste. |
 | Eviction policy | **LRU on capturedAt for unpinned** when the cap is reached | Pinned items are immune to LRU eviction; only TTL or explicit delete removes them. |

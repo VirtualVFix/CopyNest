@@ -130,6 +130,23 @@ PAGE_LOCAL = r"""
 .about-links { display:flex; gap:8px; margin-top:17px; flex-wrap:wrap; justify-content:center; }
 .about-links2 { display:flex; gap:2px; margin-top:6px; flex-wrap:wrap; justify-content:center; }
 .about-copy { font-size:11px; color:var(--label-3); margin-top:16px; }
+
+/* user notifications (#15) — advisory + permission notice cards, What's-New styling */
+.ntf-card { overflow:hidden; }
+.ntf-hero { display:flex; align-items:center; gap:13px; padding:16px 18px 12px; }
+.ntf-ic { width:42px; height:42px; border-radius:11px; flex:none; display:grid; place-items:center; box-shadow:0 6px 16px rgba(0,0,0,.3); }
+.ntf-ic svg { width:22px; height:22px; }
+.ntf-ic.warn { background:linear-gradient(160deg,#ffc24d,#ff9f0a); color:#1e1e22; }
+.ntf-ic.alert { background:linear-gradient(160deg,#ff6a60,#ff453a); color:#fff; }
+.ntf-hero h3 { font-size:15px; font-weight:700; letter-spacing:-.01em; }
+.ntf-hero .ntf-sub { font-size:12px; color:var(--label-2); margin-top:2px; }
+.ntf-body { padding:4px 18px 2px; }
+.ntf-line { font-size:12.5px; color:var(--label); line-height:1.5; }
+.ntf-line b { font-weight:600; }
+.ntf-foot { display:flex; align-items:center; gap:10px; padding:13px 18px 16px; border-top:.5px solid var(--sep); margin-top:12px; }
+.ntf-foot .grow { flex:1; }
+.ntf-check { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--label-2); cursor:pointer; }
+.ntf-actions { display:flex; gap:8px; align-items:center; }
 """
 
 # ------------------------------------------------------------------ helpers
@@ -239,6 +256,7 @@ B.append('''
   <a href="#s12"><span class="n">12</span> Paste transform</a>
   <a href="#s13"><span class="n">13</span> Update notes</a>
   <a href="#s14"><span class="n">14</span> About</a>
+  <a href="#s15"><span class="n">15</span> User notifications</a>
 </nav>
 ''')
 
@@ -325,6 +343,7 @@ B.append('<section class="surface" id="s1">'
              'Top of the popover: the <b>last clip</b> with a one-tap <b>Paste</b>, then a quick row (Pause · Lock · Settings).',
              'Below it, variant A&rsquo;s list with no repeats: the <b>count header</b>, Open history (⌥⌘V), the iCloud status + last-sync line, About, and Quit (⌘Q). Lock, Pause, and Settings live only in the quick row above.',
              '<b>Update state:</b> after an update the icon shows a badge and the menu gains a <b>What&rsquo;s New</b> item, both clearing once the notes are viewed (see #13).',
+             '<b>Notice state:</b> an amber badge + <b>1 item not captured</b> row for an advisory, a red badge + <b>Action needed: folder access</b> row for a permission notice (see #15). Permission outranks advisory in the badge.',
          ], '<code>MenuBar/MenuBarController.swift</code> (popover host + icon-state rendering; today a static <code>doc.on.clipboard</code> NSMenu).')
          + '</section>')
 
@@ -1204,6 +1223,72 @@ B.append('<section class="surface" id="s14">'
              '<b>Acknowledgements</b> lists the SPM dependencies (GRDB, KeyboardShortcuts) with their licenses; full texts bundled for GPL compliance.',
              'Replaces the default <code>orderFrontStandardAboutPanel</code> with a custom SwiftUI window so the layout and security line match the rest of the app.',
          ], 'new <code>About/AboutView.swift</code> + <code>About/Acknowledgements.swift</code>; opened from <code>MenuBar/MenuBarController.swift</code> (the existing About item) and the app menu.')
+         + '</section>')
+
+# ---- 15 USER NOTIFICATIONS ---------------------------------------------------
+ntf_surfaces = '''<div style="display:flex;gap:26px;flex-wrap:wrap;justify-content:center;align-items:flex-start">
+  <div style="display:flex;gap:14px">
+    <div style="text-align:center"><span style="display:inline-grid;place-items:center;position:relative;width:34px;height:34px;border-radius:8px;background:rgba(30,30,34,.6);border:.5px solid var(--sep)"><svg class="icon"><use href="#i-clipboard"/></svg><span style="position:absolute;right:2px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--orange);border:1.5px solid #1a1a1e;display:grid;place-items:center"><svg style="width:9px;height:9px;color:#1e1e22"><use href="#i-warn"/></svg></span></span><div class="mockcap" style="margin-top:5px">Advisory</div></div>
+    <div style="text-align:center"><span style="display:inline-grid;place-items:center;position:relative;width:34px;height:34px;border-radius:8px;background:rgba(30,30,34,.6);border:.5px solid var(--sep)"><svg class="icon"><use href="#i-clipboard"/></svg><span style="position:absolute;right:2px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--red);border:1.5px solid #1a1a1e;display:grid;place-items:center"><svg style="width:9px;height:9px;color:#fff"><use href="#i-warn"/></svg></span></span><div class="mockcap" style="margin-top:5px">Action needed</div></div>
+  </div>
+  <div class="menu" style="width:266px">
+    <div class="mi"><svg><use href="#i-search"/></svg> Open history… <span class="k">⌥⌘V</span></div>
+    <div class="sep"></div>
+    <div class="mi"><svg style="color:var(--orange)"><use href="#i-warn"/></svg> 1 item not captured…<span style="margin-left:auto;font-size:9.5px;font-weight:700;background:var(--orange);color:#1e1e22;border-radius:4px;padding:1px 5px">NEW</span></div>
+    <div class="mi"><svg style="color:var(--red)"><use href="#i-shield"/></svg> Action needed: folder access<span style="margin-left:auto;font-size:9.5px;font-weight:700;background:var(--red);color:#fff;border-radius:4px;padding:1px 6px">!</span></div>
+  </div>
+</div>'''
+
+ntf_adv_pop = '''<div class="menu ntf-card" style="width:330px;padding:0">
+  <div class="ntf-hero"><span class="ntf-ic warn"><svg><use href="#i-warn"/></svg></span><div><h3>Screenshot not saved</h3><div class="ntf-sub">Over the 10 MB capture limit</div></div></div>
+  <div class="ntf-body"><div class="ntf-line">A <b>14.2 MB</b> image from <b>Shottr</b> was skipped to keep history light. Anything under the limit is captured as usual — raise it in <b>Settings ▸ Capture</b>.</div></div>
+  <div class="ntf-foot"><label class="ntf-check"><div class="check"></div> Don&rsquo;t show this again</label><span class="grow"></span><button class="btn prom sm">Got it</button></div>
+</div>'''
+
+ntf_adv_banner = '''<div class="panel" style="width:380px">
+  ''' + search_header() + '''
+  <div class="banner warn"><svg class="icon-sm"><use href="#i-warn"/></svg> Screenshot not saved — over the 10 MB cap<span style="margin-left:auto;display:flex;gap:13px;align-items:center"><span style="text-decoration:underline;cursor:pointer">Details</span><svg class="icon-sm" style="cursor:pointer;color:var(--label-2)"><use href="#i-x"/></svg></span></div>
+  <div class="rows">
+    <div class="row sel"><div class="tchip text"><svg><use href="#i-text"/></svg></div><div class="body"><div class="preview">Hey team. Pushed the fix for the rate-limiter…</div><div class="meta">Slack<span class="dot"></span>2 min</div></div></div>
+    <div class="row"><div class="tchip link"><svg><use href="#i-link"/></svg></div><div class="body"><div class="preview">github.com/virtualvfix/CopyNest/pull/42</div><div class="meta">Firefox<span class="dot"></span>4 min</div></div></div>
+  </div>
+</div>'''
+
+ntf_perm_pop = '''<div class="menu ntf-card" style="width:330px;padding:0">
+  <div class="ntf-hero"><span class="ntf-ic alert"><svg><use href="#i-folder"/></svg></span><div><h3>Folder access needed</h3><div class="ntf-sub">Screenshot relay paused</div></div></div>
+  <div class="ntf-body"><div class="ntf-line">CopyNest can&rsquo;t read <b>~/Pictures/Screenshots</b>, so new screenshots there aren&rsquo;t captured. This happens when a folder moves or its permission resets.</div></div>
+  <div class="ntf-foot"><button class="btn plain sm">Later</button><span class="grow"></span><div class="ntf-actions"><button class="btn sm">Stop watching</button><button class="btn prom sm">Grant Access…</button></div></div>
+</div>'''
+
+ntf_perm_banner = '''<div class="panel" style="width:380px">
+  ''' + search_header() + '''
+  <div class="banner" style="background:rgba(255,69,58,.16);color:#ff9a92;border-bottom:.5px solid rgba(255,69,58,.32)"><svg class="icon-sm" style="color:var(--red)"><use href="#i-folder"/></svg> Grant access to <b style="color:#ffd0cc">Screenshots</b> to resume capture<span style="margin-left:auto;display:flex;gap:12px;align-items:center"><span style="text-decoration:underline;cursor:pointer">Grant…</span><span style="cursor:pointer;color:var(--label-2)">Stop watching</span></span></div>
+  <div class="rows">
+    <div class="row sel"><div class="tchip text"><svg><use href="#i-text"/></svg></div><div class="body"><div class="preview">Hey team. Pushed the fix for the rate-limiter…</div><div class="meta">Slack<span class="dot"></span>2 min</div></div></div>
+    <div class="row"><div class="tchip link"><svg><use href="#i-link"/></svg></div><div class="body"><div class="preview">github.com/virtualvfix/CopyNest/pull/42</div><div class="meta">Firefox<span class="dot"></span>4 min</div></div></div>
+  </div>
+</div>'''
+
+B.append('<section class="surface" id="s15">'
+         + head('15', 'User notifications', 'New · proposed', 'planned')
+         + meta(
+             "Tell the user when CopyNest skipped something or needs a decision, without ever showing clipboard contents. Two kinds: an <b>advisory</b> (something was skipped — you can mute it) and a <b>permission</b> notice (act, or a feature you turned on stays broken — never mutable).",
+             "Four ways, by urgency: a badge on the menu-bar icon, a row in the menu, a banner in the history panel, and a popover card under the icon. The chosen forms are the <b>popover</b> and the <b>panel banner</b>.",
+             "Advisory notices carry <b>Don&rsquo;t show this again</b>, which writes the notice&rsquo;s kind into a <code>suppressedNotices</code> set. Permission notices never can: hiding one would silently disable the feature.")
+         + '<p class="mockcap">Where a notice surfaces — the amber advisory badge, the red action-needed badge, and the matching menu rows.</p>'
+         + ntf_surfaces
+         + '<div class="sublabel">Advisory · the 10 MB screenshot skip — popover + panel banner</div>'
+         + '<div style="display:flex;gap:18px;flex-wrap:wrap;justify-content:center;align-items:flex-start">' + ntf_adv_pop + ntf_adv_banner + '</div>'
+         + '<div class="sublabel">Permission · watched-folder access lost — popover + panel banner</div>'
+         + '<div style="display:flex;gap:18px;flex-wrap:wrap;justify-content:center;align-items:flex-start">' + ntf_perm_pop + ntf_perm_banner + '</div>'
+         + cfg('<b>The rule:</b> advisory notices are suppressible and auto-clear once read; permission notices are never suppressible and persist until resolved. Only advisory kinds may enter <code>suppressedNotices</code> — a permission kind is rejected, so a missing-access prompt can never be silenced into a broken feature. A notice carries metadata only (type, size, source app, folder name); it <b>never</b> shows clipboard content and the detection text is never logged.')
+         + spec([
+             '<b>Trigger — advisory:</b> the <code>CaptureCoordinator</code> skip for an image over <code>maxImageBytes</code> (10&nbsp;MB) already returns <code>.oversizedImage</code> through the <code>onSkip</code> hook; wire that hook to a <code>NoticeCenter</code> instead of dropping it. The <code>ScreenshotWatcher</code> size check posts the same notice.',
+             '<b>Trigger — permission:</b> when <code>ScreenshotWatcher</code> can&rsquo;t resolve or start a watched folder&rsquo;s security-scoped bookmark (stale or denied), post a permission notice instead of swallowing the failure (today an empty <code>catch</code>).',
+             '<b>Decision is pure:</b> a <code>NoticeDecision</code> answers &ldquo;present this kind given <code>suppressedNotices</code>?&rdquo; and sets the badge precedence (permission outranks advisory), mirroring <code>UpdateNotesDecision</code> so it unit-tests the same way.',
+             '<span class="vtag">Option</span><b>Don&rsquo;t show this again:</b> writes the advisory kind into <code>AppSettings.suppressedNotices: Set&lt;NoticeKind&gt;</code> (the established field-addition pattern). A General-tab <b>Show all notifications again</b> reset clears it; permission kinds are guard-rejected from the set.',
+             '<b>Actions — permission:</b> Grant Access… re-runs <code>FolderAccess.presentPicker()</code> and re-bookmarks the folder; Stop watching removes it from the watched list; Later defers, and it returns next launch. The card reuses <code>WhatsNewView</code> styling under the menu-bar popover; the banner reuses the masked-recording banner slot.',
+         ], 'new <code>CopyNestCore/Notifications/{UserNotice,NoticeCenter,NoticeDecision}.swift</code> + <code>CopyNestUI/Notifications/UserNoticeView.swift</code> (popover) + a banner in <code>Panel/HistoryPanelView.swift</code>; <code>Models/Settings.swift</code> (<code>suppressedNotices</code>); the skip hook in <code>Capture/CaptureCoordinator.swift</code> + <code>Capture/ScreenshotWatcher.swift</code>; badge + rows in <code>MenuBar/MenuBarController.swift</code> + <code>MenuBarIconState.swift</code>; re-grant via <code>Security/FolderAccess.swift</code> + <code>Settings/WatchedFoldersList.swift</code>.')
          + '</section>')
 
 B.append('<p class="note" style="margin-top:8px">Per-surface Swift mapping lives in <code>docs/ui/ui-tech-spec.md</code>. Variant rationale and the full option set are in <code>docs/ui/gallery.html</code>.</p>')

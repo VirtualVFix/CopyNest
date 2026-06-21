@@ -46,7 +46,7 @@ key-equivalent.
 
 ## 2. Surface inventory
 
-The numbering follows the 14 surfaces in [`ux-design.html`](ui/ux-design.html).
+The numbering follows the 15 surfaces in [`ux-design.html`](ui/ux-design.html).
 For permissions and full build requirements per row, see
 [`feature-implementation.md`](feature-implementation.md).
 
@@ -72,6 +72,7 @@ For permissions and full build requirements per row, see
 | 12 | Paste transform (JavaScriptCore) | Transform ▾ / wand / ⌥⌘↩ | **SHIPPED** (feature-06; authoring UI deferred) | `CopyNestCore/Transform/`, `RowMenuModel` submenu |
 | 13 | Update notes (window / popover / banner) | After update; What's New menu | **PLANNED** | — |
 | 14 | About window (custom) + Acknowledgements | About CopyNest | **PARTIAL** | `AppDelegate.showAbout` (standard panel only) |
+| 15 | User notifications (advisory size-cap skip / permission folder access) | (automatic) + menu rows | **PLANNED** (ui-12) | popover + panel banner; — |
 | — | Screenshot relay (watched folders) | Settings → Capture | **SHIPPED** | `Capture/ScreenshotWatcher.swift`, `Security/FolderAccess.swift`, `Settings/WatchedFoldersList.swift` |
 | — | iOS companion | — | **PLANNED** | (no iOS code in repo) |
 
@@ -126,10 +127,11 @@ Conventions used in the sketches below:
 **Status: SHIPPED (partial)** (ui-08, `MenuBar/MenuBarIconState.swift` +
 `MenuBar/MenuBarController.swift`). The icon is a pure `MenuBarIconState` mapped to
 a layered SF Symbol (base `doc.on.clipboard` template glyph + an optional tinted
-corner badge). Precedence, highest first: **locked > capturing > syncBusy >
-updateAvailable > idle** (locked must show even mid-capture; capturing is the only
-real transient today). The pure `resolve()` + `symbol` mapping is unit-tested; the
-NSImage composition and the `button.image` assignment are the impure edge.
+corner badge). Precedence, highest first: **locked > capturing > permissionNotice >
+syncBusy > advisoryNotice > updateAvailable > idle** (locked must show even mid-capture;
+capturing is the only real transient today; the two notice badges are planned, ui-12).
+The pure `resolve()` + `symbol` mapping is unit-tested; the NSImage composition and the
+`button.image` assignment are the impure edge.
 
 Wired today: **idle** (no badge), **capturing** (a ~150 ms green dot on a real
 capture commit, driven by the count growing between poll-callback feeds; a
@@ -153,6 +155,9 @@ Locked:      [CN]L   (gray lock badge; shown whenever isLocked is fed true)
 Sync busy:   [CN]↻   (accent rotating arrow; STUB, never set in v1 - feature-12)
 
 Update:      [CN]✦   (indigo sparkle; SHIPPED ui-10 - lit while there are unseen notes)
+
+Advisory:    [CN]!   (amber dot; PLANNED ui-12 - a clip was skipped, e.g. a >10 MB image)
+Action:      [CN]!   (red dot; PLANNED ui-12 - a permission is missing, e.g. folder access)
 ```
 
 ### 5.2 Popover
@@ -945,3 +950,65 @@ then the SPM dependencies (GRDB, KeyboardShortcuts, both MIT), and shows each fu
 license text scrollably. The texts ride `Bundle.module` on CopyNestCore (`.process`
 resources), read through an injectable `LicenseTextLoader`; a real-bundle canary test
 proves all three ship (the GPL-compliance guarantee).
+
+## 16. User notifications (ux-design.html #15)
+
+**Status: PLANNED (ui-12).** In-app notices that tell the user when CopyNest skipped
+something or needs a decision, without ever showing clipboard content. Two kinds, one
+visual language (the What's New card from §14). An **advisory** is informational and
+suppressible; a **permission** notice is action-required and never suppressible. The
+chosen forms are the **popover** (a card under the menu-bar icon) and the **panel
+banner** (a slim bar at the top of the history panel); the window form explored in
+`gallery.html` is dropped. Both kinds also surface as a menu-bar icon badge and a menu
+row, so a notice is always reachable.
+
+**Advisory: the 10 MB image skip.** This is the notification design.md §4 already
+promised for oversized images. When `CaptureCoordinator` skips an image over
+`maxImageBytes` (10 MB; the `.oversizedImage` `SkipReason`), or `ScreenshotWatcher`
+drops an oversized watched screenshot, the notice posts. It carries metadata only
+(byte size + source app), never the image.
+
+```
+┌──────────────────────────────────────────────┐
+│  ⚠  Screenshot not saved                      │
+│     Over the 10 MB capture limit              │
+│                                              │
+│  A 14.2 MB image from Shottr was skipped to   │
+│  keep history light. Raise it in Settings ▸   │
+│  Capture.                                     │
+│                                              │
+│  ☐ Don't show this again          [ Got it ]  │
+└──────────────────────────────────────────────┘
+Panel banner:  ⚠ Screenshot not saved — over the 10 MB cap   Details  ✕
+```
+
+**Permission: watched-folder access lost.** The screenshot relay watches user-granted
+folders via security-scoped bookmarks. When a bookmark goes stale or access is denied,
+`ScreenshotWatcher` today swallows the failure in an empty `catch` ("the UI surfaces the
+failure", but nothing does). This notice is that surface. No **Don't show this again**:
+muting it would silently disable a feature the user turned on.
+
+```
+┌──────────────────────────────────────────────┐
+│  📁  Folder access needed                     │
+│      Screenshot relay paused                  │
+│                                              │
+│  CopyNest can't read ~/Pictures/Screenshots,  │
+│  so new screenshots there aren't captured.    │
+│                                              │
+│  [ Later ]        Stop watching  Grant Access…│
+└──────────────────────────────────────────────┘
+Panel banner:  📁 Grant access to Screenshots to resume capture   Grant…  Stop watching
+```
+
+**Suppression and the invariant.** Advisory "Don't show this again" writes the notice's
+kind into `AppSettings.suppressedNotices: Set<NoticeKind>`; a General-tab "Show all
+notifications again" reset clears it. **Only advisory kinds may enter the set**: a
+permission kind is guard-rejected, so a missing-access prompt can never be silenced into
+a broken feature. A pure `NoticeDecision` answers "present this kind?" and sets the badge
+precedence (permission outranks advisory), mirroring `UpdateNotesDecision`. A live
+`@MainActor NoticeCenter` holds the state the menu bar, popover, and banner observe.
+Notices carry metadata only, so they need no screen-capture exclusion. Re-granting folder
+access reuses the existing bookmark flow (`FolderAccess.presentPicker()`); no new
+permission, no network, nothing logged with content. Full build detail:
+`feature-implementation.md` §10 and `docs/plan/ui-12-user-notifications-detailed.md`.

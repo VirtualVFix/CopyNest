@@ -146,6 +146,7 @@ What exists today, grouped by area, with the file that owns it.
 | Update notes (window form) | Shipped (ui-10) | `CopyNestCore/Updates/{ReleaseNotes,UpdateNotesDecision}.swift`, `Storage/UpdateNotesStore.swift`, `CopyNestUI/Updates/WhatsNewView.swift`; popover (B) / banner (C) deferred |
 | About window (custom) | Shipped (ui-11) | `AppDelegate.showAbout` builds `CopyNestUI/About/{AboutView,AboutCopy,AboutLinks}.swift`; Check-for-Updates omitted (no updater) |
 | Acknowledgements sheet | Shipped (ui-11) | `CopyNestUI/About/AcknowledgementsView.swift`, `CopyNestCore/About/Acknowledgements.swift`; GPL v3 + GRDB/KeyboardShortcuts MIT texts bundled (`.process`), read via `LicenseTextLoader` |
+| User notifications | Planned (ui-12) | new `CopyNestCore/Notifications/{UserNotice,NoticeCenter,NoticeDecision}.swift`, `CopyNestUI/Notifications/UserNoticeView.swift` + panel banner; advisory size-cap skip (suppressible) + permission folder-access (never suppressible); popover + panel banner |
 
 ### G. Sync & cross-device
 
@@ -530,6 +531,32 @@ both MIT), and shows each full license text scrollably/selectably. The metadata 
 `ReleaseNotesLoader`). A real-bundle canary test proves all three ship -- the GPL-compliance
 guarantee. No permission. Location: `CopyNestCore/About/Acknowledgements.swift`,
 `CopyNestUI/About/AcknowledgementsView.swift`.
+
+**User notifications** (#15): Planned (ui-12). Two in-app notice kinds that report skips
+and missing permissions without ever showing clipboard content. **Advisory** (the 10 MB
+image skip): `CaptureCoordinator` already returns `.oversizedImage` through its nil-today
+`onSkip` hook when an image exceeds `maxImageBytes` (10 MB), and `ScreenshotWatcher` has a
+matching size check; wiring those to a `NoticeCenter` fulfils the "skipped with a brief
+notification" promise in design.md §4. **Permission** (watched-folder access lost): when
+`ScreenshotWatcher` can't resolve/start a folder's security-scoped bookmark (stale/denied)
+it swallows the failure in an empty `catch` today; this posts a notice instead. A pure
+`NoticeDecision` decides "present this kind given `suppressedNotices`?" and the badge
+precedence (permission outranks advisory), mirroring `UpdateNotesDecision`; a `@MainActor`
+`NoticeCenter` holds the live state. Surfaces (chosen forms popover + panel banner): an
+amber/red menu-bar badge, a menu row each, a `UserNoticeView` popover (What's-New styling),
+and a banner in the masked-recording banner slot. `AppSettings.suppressedNotices:
+Set<NoticeKind>` (field-addition pattern) backs "Don't show this again" for advisory kinds
+**only** — a permission kind is guard-rejected, so a missing-access prompt can never be muted
+into a broken feature (a release-blocker invariant). Permission actions reuse the shipped
+folder flow: Grant Access… re-bookmarks via `FolderAccess.presentPicker()`, Stop watching
+removes the folder, Later defers. **No new permission, no network, no clipboard content in a
+notice, nothing logged with content.** Locations:
+`CopyNestCore/Notifications/{UserNotice,NoticeCenter,NoticeDecision}.swift`,
+`CopyNestUI/Notifications/UserNoticeView.swift`, the banner in `Panel/HistoryPanelView.swift`,
+`Models/Settings.swift` (`suppressedNotices`); triggers in `Capture/CaptureCoordinator.swift`
++ `Capture/ScreenshotWatcher.swift`; badge/rows in `MenuBar/MenuBarController.swift` +
+`MenuBar/MenuBarIconState.swift`; re-grant via `Security/FolderAccess.swift` +
+`Settings/WatchedFoldersList.swift`.
 
 ---
 

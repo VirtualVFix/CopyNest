@@ -43,6 +43,7 @@ honoring every cross-track dependency.
 | 22 | feature-11 Secure Enclave key wrap | F | none | done* |
 | 23 | feature-12 CloudKit E2EE sync | F | provisioning | blocked |
 | 24 | feature-13 iOS companion | F | F12 | blocked |
+| 25 | ui-12 User notifications | U | U8 | todo |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
 
