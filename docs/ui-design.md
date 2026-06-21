@@ -133,9 +133,13 @@ capturing is the only real transient today; the two notice badges are planned, u
 The pure `resolve()` + `symbol` mapping is unit-tested; the NSImage composition and the
 `button.image` assignment are the impure edge.
 
-Wired today: **idle** (no badge), **capturing** (a ~150 ms green dot on a real
-capture commit, driven by the count growing between poll-callback feeds; a
-duplicate/skipped copy does not pulse), **locked** (a gray lock badge from the
+Wired today: **idle** (no badge), **capturing** (a ~350 ms transient on a real
+capture commit: the base swaps to the filled `doc.on.clipboard.fill` glyph plus a
+green dot, with a short scale pop on the button so it reads as motion, not a glyph
+nobody notices. Driven by the count growing between poll-callback feeds; a
+duplicate/skipped copy does not pulse. The filled glyph is the one deliberate break
+from the otherwise-stable base, since a corner dot alone was too easy to miss),
+**locked** (a gray lock badge from the
 fed `isLocked`), and **updateAvailable** (ui-10: an indigo sparkle when there are
 bundled release notes the user hasn't seen; `updateState(updateAvailable:)` carries
 the flag, computed from `UpdateNotesDecision`, and it clears the moment the notes are
@@ -220,9 +224,10 @@ translucent surfaces.
 **Status: SHIPPED** (`Panel/*`). The panel renders the search header, category
 pills, a scrollable row list, and the contextual footer.
 
-**Reality:** row content **preview text is not decrypted yet** (the `preview`
-field is always empty in v0.1), and the credential ⌘R reveal is not wired (see
-§6.5 / §9). The TTL countdown renders from the stored expiry.
+**Reality:** text rows show a decrypted, length-capped preview snippet; image rows
+show a decoded thumbnail (≤96 pt, loaded lazily and cached, decrypted through the same
+mask + expiry gates as text); a credential/redacted/recording-masked row shows blocks.
+The TTL countdown renders from the stored expiry.
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -261,7 +266,10 @@ field is always empty in v0.1), and the credential ⌘R reveal is not wired (see
 - Second line shows source app name, relative time, byte size, and the TTL countdown when the item has one (size and TTL coexist). Times are coarse single units: `Ns ago` / `Nm ago` / `Nh ago` / `Nd ago` for capture time, and a bare `Ns` / `Nm` / `Nh` / `Nd` for the TTL countdown (buckets 1-59s, 1-59m, 1-23h, 1-99d).
 - The selected row is marked by a faint accent background tint, not a left-edge bar.
 - The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes.
-- Image rows include an inline thumbnail (max 64 × 64 pt) with EXIF stripped.
+- Image rows show an inline decoded thumbnail (aspect-fit, ≤96 pt) in place of the
+  preview text, loaded lazily off the encrypted payload and cached (NSCache) so scrolling
+  doesn't re-decrypt; the detail pane shows the full image. A masked/recording-hidden image
+  shows blocks, never a thumbnail. (EXIF stripping is a follow-up, not done in v1.)
 
 The **category pills** (All / Text / Links / Images / Code / Secrets) are
 **SHIPPED** and wired to filtering: tapping a pill sets `activeFilter` on the

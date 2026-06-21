@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
+import UniformTypeIdentifiers
 
 public enum PasteboardMarker: String, CaseIterable, Sendable {
     case concealed = "org.nspasteboard.ConcealedType"
@@ -34,4 +35,19 @@ public enum PasteboardUTI {
     /// pasteboard, never listed in a detail's formats, and read only by
     /// indexableEntries. Not a real pasteboard type.
     public static let ocrText = "ai.copynest.ocr-text"
+
+    /// Whether a pasteboard UTI is an image type, via UTType with a literal fallback for
+    /// synthesized/legacy UTIs the system can't resolve. The ONE definition shared by the
+    /// capture classifier (`CaptureCoordinator.isImageUTI`) and the preview decrypt
+    /// (`HistoryQuery.decryptBestImagePayload`), so "what counts as an image" can't drift
+    /// between what we store and what we preview.
+    public static func isImage(_ uti: String) -> Bool {
+        if let type = UTType(uti), type.conforms(to: .image) { return true }
+        return uti == png
+            || uti == tiff
+            || uti.hasPrefix("public.image")
+            || uti == "public.jpeg"
+            || uti == "public.heic"
+            || uti == "com.compuserve.gif"
+    }
 }

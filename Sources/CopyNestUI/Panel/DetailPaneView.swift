@@ -5,6 +5,7 @@
 
 #if canImport(SwiftUI)
 import SwiftUI
+import AppKit
 import CopyNestCore
 
 /// The master-detail right column (pane on) and the in-list peek body (pane off) both
@@ -65,6 +66,25 @@ struct DetailPaneView: View {
             maskedBody(count: count)
         case .text(let text):
             textBody(text)
+        case .image:
+            imageBody(for: detail)
+        }
+    }
+
+    /// The image preview. `detailDisplay` already cleared the mask gate, so the bytes are
+    /// safe to read from `detail.body` here. Decode failure degrades to a caption, never a
+    /// crash, matching the text path.
+    @ViewBuilder private func imageBody(for detail: ItemDetail) -> some View {
+        if case .image(let data) = detail.body, let nsImage = NSImage(data: data) {
+            ScrollView {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            textBody("(image unreadable)")
         }
     }
 

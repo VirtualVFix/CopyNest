@@ -8,7 +8,6 @@ import AppKit
 import Foundation
 import CryptoKit
 import os
-import UniformTypeIdentifiers
 
 public protocol ClipStoring: Sendable {
     func insert(_ item: ClipItem) async throws
@@ -318,14 +317,7 @@ public actor CaptureCoordinator {
     }
 
     static func isImageUTI(_ uti: String) -> Bool {
-        if let type = UTType(uti), type.conforms(to: .image) { return true }
-        // Fallback for any synthesized or legacy UTI the system doesn't resolve.
-        return uti == PasteboardUTI.png
-            || uti == PasteboardUTI.tiff
-            || uti.hasPrefix("public.image")
-            || uti == "public.jpeg"
-            || uti == "public.heic"
-            || uti == "com.compuserve.gif"
+        PasteboardUTI.isImage(uti)
     }
 
     static func derivePrimaryType(current: PrimaryType, uti: String, hasText: Bool) -> PrimaryType {

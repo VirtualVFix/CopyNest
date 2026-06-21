@@ -212,16 +212,41 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         statusItem.button?.image = Self.composeIcon(base: base, badge: badge)
     }
 
-    /// Flip to the capturing badge briefly on a real capture, reverting via the injected
-    /// scheduler. State-only here (pure-testable: isCapturePulsing true then false); the
-    /// animation is the timer. Re-pulsing while already pulsing just resets the revert.
+    /// Flip to the capturing glyph briefly on a real capture (the filled clipboard + green
+    /// dot, clearly distinct from idle), plus a one-shot scale pop, reverting via the injected
+    /// scheduler. State-only is pure-testable (isCapturePulsing true then false); the icon swap
+    /// and the pop are the visible motion. Re-pulsing while already pulsing resets the revert.
+    /// Glyph swap + scale pop share this duration, so the badge reverts exactly as the pop
+    /// settles. One constant keeps them from drifting apart.
+    private static let captureAnimationDuration: TimeInterval = 0.35
+
     public func pulseCapture() {
         isCapturePulsing = true
         applyIcon()
-        pulseHandle = pulse(0.15) { [weak self] in
+        bounceButton()
+        pulseHandle = pulse(Self.captureAnimationDuration) { [weak self] in
             self?.isCapturePulsing = false
             self?.applyIcon()
         }
+    }
+
+    /// A brief scale pop on the status-item button so a capture reads as motion, not just a
+    /// glyph swap. The keyframe starts and ends at identity, so it self-reverts with no
+    /// permanent transform (and no anchor-point drift across repeated pulses). No-op if the
+    /// button has no backing layer yet.
+    private func bounceButton() {
+        guard let button = statusItem.button else { return }
+        button.wantsLayer = true
+        guard let layer = button.layer else { return }
+        let pop = CAKeyframeAnimation(keyPath: "transform.scale")
+        pop.values = [1.0, 1.22, 1.0]
+        pop.keyTimes = [0.0, 0.4, 1.0]
+        pop.duration = Self.captureAnimationDuration
+        pop.timingFunctions = [
+            CAMediaTimingFunction(name: .easeOut),
+            CAMediaTimingFunction(name: .easeIn),
+        ]
+        layer.add(pop, forKey: "capturePop")
     }
 
     private func addItem(_ menu: NSMenu, title: String, keyEquivalent: String, modifiers: NSEvent.ModifierFlags = [.command], action: @escaping @MainActor () -> Void) {

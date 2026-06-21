@@ -160,6 +160,15 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// In-flight detail load. Internal, not private, so tests `await detailTask?.value`
     /// for determinism instead of sleeping (the fix-03 rule: no sleeps, no timeouts).
     var detailTask: Task<Void, Never>?
+    /// Decoded row thumbnails keyed by row id, so scrolling re-renders don't re-decrypt.
+    /// NSCache bounds the count and evicts the least-useful entries under memory pressure on
+    /// its own (no all-or-nothing clear), and is dropped by `wipeInMemoryPlaintext` (lock)
+    /// like every other content holder.
+    private let imageThumbnailCache: NSCache<NSUUID, NSImage> = {
+        let cache = NSCache<NSUUID, NSImage>()
+        cache.countLimit = 300
+        return cache
+    }()
     private let searchIndex: SearchIndexing?
     /// The search-matched superset of `rows` (category filter not yet applied);
     /// `count(for:)` reads it so the pills show live per-category counts of the
@@ -344,6 +353,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         detail = nil
         peekedID = nil
         revealedContent = [:]
+        imageThumbnailCache.removeAllObjects()
         allRows = []
         rows = []
         searchMatchedRows = []
@@ -585,6 +595,37 @@ public final class HistoryPanelViewModel: ObservableObject {
         }
     }
 
+    /// The decoded thumbnail for an image row, or nil. Cached after the first load. Gated
+    /// the same way the previews are: a secret-shaped row, a non-image row, or recording-mask
+    /// mode returns nil and never decrypts; `query.imagePayload` re-checks the expiry + mask
+    /// gates in Core. The bytes are downscaled and held in memory only.
+    public func thumbnail(for row: HistoryRow) async -> NSImage? {
+        if let cached = imageThumbnailCache.object(forKey: row.id as NSUUID) { return cached }
+        guard !isMaskedForRecording, row.primaryType == .image, !isSecretShaped(row) else { return nil }
+        guard let data = try? await query.imagePayload(for: row.id, now: now()),
+              let full = NSImage(data: data) else { return nil }
+        let thumb = Self.downscaled(full, maxDimension: 96)
+        imageThumbnailCache.setObject(thumb, forKey: row.id as NSUUID)
+        return thumb
+    }
+
+    /// Aspect-fit downscale to bound a row thumbnail's memory and draw cost. Returns the
+    /// original when it already fits. MainActor (NSImage drawing); cheap for thumbnail sizes.
+    private static func downscaled(_ image: NSImage, maxDimension: CGFloat) -> NSImage {
+        let size = image.size
+        guard size.width > 0, size.height > 0,
+              size.width > maxDimension || size.height > maxDimension else { return image }
+        let scale = min(maxDimension / size.width, maxDimension / size.height)
+        let target = NSSize(width: size.width * scale, height: size.height * scale)
+        let thumb = NSImage(size: target)
+        thumb.lockFocus()
+        image.draw(in: NSRect(origin: .zero, size: target),
+                   from: NSRect(origin: .zero, size: size),
+                   operation: .copy, fraction: 1.0)
+        thumb.unlockFocus()
+        return thumb
+    }
+
     /// Move the selection by `offset` within the currently navigable rows, clamped to the
     /// ends (no wrap). The navigable set follows the layout: the full list navigates all
     /// `rows`, the strip navigates only its visible cells (`stripRows`, the first ≤9) so the
@@ -776,6 +817,10 @@ public enum PanelDisplayMode: String, Equatable, Sendable {
 public enum RowDisplayText: Equatable {
     case masked(count: Int)
     case text(String)
+    /// An unmasked image clip: render the image, not text. Carries no bytes — the detail
+    /// pane reads them from `ItemDetail.body`, the row loads a thumbnail asynchronously —
+    /// so the marker stays cheap to compare and the mask decision stays the one gate.
+    case image
 }
 
 /// The single mask gate shared by the list row and the strip cell, so neither can
@@ -796,6 +841,11 @@ public func maskedDisplay(for row: HistoryRow, isMasked: Bool, revealedText: Str
     }
     if row.redacted || row.primaryType == .credential {
         return .masked(count: min(28, max(8, row.preview.count)))
+    }
+    // An unmasked image row shows a thumbnail instead of "(empty)". Reached only after the
+    // recording/reveal/credential branches above, so a secret image never lands here.
+    if row.primaryType == .image {
+        return .image
     }
     return .text(row.preview.isEmpty ? "(empty)" : row.preview)
 }
@@ -822,6 +872,7 @@ public func detailDisplay(for detail: ItemDetail, isMasked: Bool, revealedText: 
     if let revealedText { return .text(revealedText) }
     switch detail.body {
     case .masked: return .masked(count: 12)
+    case .image: return .image
     case .text(let text): return .text(text.isEmpty ? "(empty)" : text)
     }
 }

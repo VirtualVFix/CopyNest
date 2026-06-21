@@ -46,7 +46,7 @@ public enum MenuBarIconState: Equatable, Sendable {
     public var symbol: (base: String, badge: BadgeSpec?) {
         switch self {
         case .idle:             return ("doc.on.clipboard", nil)
-        case .capturing:        return ("doc.on.clipboard", BadgeSpec(symbol: "circle.fill", corner: .topTrailing, tint: .capturing))
+        case .capturing:        return ("doc.on.clipboard.fill", BadgeSpec(symbol: "circle.fill", corner: .topTrailing, tint: .capturing))
         case .locked:           return ("doc.on.clipboard", BadgeSpec(symbol: "lock.fill", corner: .bottomTrailing, tint: .neutral))
         case .syncBusy:         return ("doc.on.clipboard", BadgeSpec(symbol: "arrow.triangle.2.circlepath", corner: .bottomTrailing, tint: .accent))
         case .updateAvailable:  return ("doc.on.clipboard", BadgeSpec(symbol: "sparkle", corner: .topTrailing, tint: .update))

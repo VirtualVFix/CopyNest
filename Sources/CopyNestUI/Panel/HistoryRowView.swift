@@ -5,6 +5,7 @@
 
 #if canImport(SwiftUI)
 import SwiftUI
+import AppKit
 import CopyNestCore
 
 struct HistoryRowView: View {
@@ -32,8 +33,13 @@ struct HistoryRowView: View {
     /// The active search needle (trimmed), highlighted inside the preview's `.text`
     /// branch only. Empty by default, so a no-search render is byte-identical.
     var searchNeedle: String = ""
+    /// Loads a decoded thumbnail for an image row, gated + cached in the view model. nil for
+    /// a non-image/secret row or while loading; the row falls back to the type icon. Optional
+    /// so the strip cell and previews that don't need thumbnails compile unchanged.
+    var thumbnailProvider: ((HistoryRow) async -> NSImage?)? = nil
 
     @State private var isHovered = false
+    @State private var thumbnail: NSImage?
 
     private var metrics: RowDensityMetrics { RowDensityMetrics.forDensity(density) }
 
@@ -190,6 +196,32 @@ struct HistoryRowView: View {
                 .font(.system(size: metrics.previewFontSize))
                 .lineLimit(metrics.previewLineLimit)
                 .truncationMode(.tail)
+        case .image:
+            imageThumbnail
+        }
+    }
+
+    /// The row's image preview: a small decoded thumbnail, loaded lazily and cached in the
+    /// VM. Falls back to a labeled icon while loading or if the decode fails, so the row is
+    /// never blank. The `.task` re-runs per row id (LazyVStack reuse).
+    @ViewBuilder private var imageThumbnail: some View {
+        Group {
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 180, alignment: .leading)
+                    .frame(maxHeight: metrics.isSingleLine ? 18 : 52, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+            } else {
+                Label("Image", systemImage: "photo")
+                    .font(.system(size: metrics.previewFontSize))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: row.id) {
+            guard thumbnail == nil, let thumbnailProvider else { return }
+            thumbnail = await thumbnailProvider(row)
         }
     }
 

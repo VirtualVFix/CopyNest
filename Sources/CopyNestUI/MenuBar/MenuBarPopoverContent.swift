@@ -88,6 +88,12 @@ struct MenuBarPopoverContent: View {
                 .lineLimit(2)
                 .truncationMode(.tail)
                 .font(.system(size: 12))
+        case .image:
+            // Compact surface: a labeled placeholder (the list row + detail pane show the image).
+            Label("Image", systemImage: "photo")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 

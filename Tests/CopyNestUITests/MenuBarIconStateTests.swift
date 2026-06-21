@@ -102,14 +102,24 @@ final class MenuBarIconStateTests: XCTestCase {
         XCTAssertNil(state.symbol.badge)
     }
 
-    // 9. The base glyph is stable across every state, so the icon never "jumps" between
-    // states; only the badge changes.
-    func testSymbolBaseIsStableAcrossStates() {
-        let states: [MenuBarIconState] = [.idle, .capturing, .locked, .syncBusy, .updateAvailable,
-                                          .noticeAdvisory, .noticePermission]
-        for state in states {
+    // 9. The base glyph is stable across every RESTING state, so the icon never "jumps"
+    // between them; only the badge changes. `.capturing` is the deliberate exception (test 9b).
+    func testSymbolBaseIsStableAcrossRestingStates() {
+        let resting: [MenuBarIconState] = [.idle, .locked, .syncBusy, .updateAvailable,
+                                           .noticeAdvisory, .noticePermission]
+        for state in resting {
             XCTAssertEqual(state.symbol.base, "doc.on.clipboard", "\(state) must keep the clipboard base")
         }
+    }
+
+    // 9b. The capturing transient must look clearly different from idle — the ui-12 fix for a
+    // 150 ms corner dot nobody noticed. It swaps to the filled clipboard (still a clipboard
+    // glyph) and keeps the green badge, so a copy is visible.
+    func testCapturingIsVisiblyDistinctFromIdle() {
+        XCTAssertNotEqual(MenuBarIconState.capturing.symbol.base, MenuBarIconState.idle.symbol.base)
+        XCTAssertTrue(MenuBarIconState.capturing.symbol.base.hasPrefix("doc.on.clipboard"))
+        XCTAssertNil(MenuBarIconState.idle.symbol.badge)
+        XCTAssertEqual(MenuBarIconState.capturing.symbol.badge?.tint, .capturing)
     }
 
     // MARK: - ui-12 notice badges + precedence

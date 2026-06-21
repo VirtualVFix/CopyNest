@@ -127,6 +127,13 @@ private struct StripCell: View {
                 .font(.system(size: 11.5))
                 .lineLimit(2)
                 .truncationMode(.tail)
+        case .image:
+            // Compact surface: a labeled placeholder, not the full thumbnail (the list row
+            // and detail pane carry the real preview).
+            Label("Image", systemImage: "photo")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 
