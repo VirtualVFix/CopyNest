@@ -75,10 +75,16 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
     public var id: String {
         switch detail {
         case .watchedFolderAccessLost(let folderID, _):
-            return "\(kind.rawValue):\(folderID.uuidString)"
+            return Self.watchedFolderAccessLostID(folderID: folderID)
         default:
             return kind.rawValue
         }
+    }
+
+    /// The dedupe id a `watchedFolderAccessLost` notice carries, derived so the watcher's resolve
+    /// call and the posted notice's `id` can't drift apart.
+    public static func watchedFolderAccessLostID(folderID: UUID) -> String {
+        "\(NoticeKind.watchedFolderAccessLost.rawValue):\(folderID.uuidString)"
     }
 
     public var title: String {

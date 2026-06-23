@@ -195,3 +195,69 @@ dependency or external provisioning (e.g. CloudKit), skip it, note why in the
 ledger, and move to the next unblocked plan.
 
 --
+
+# Fixes
+
+1. **"not all copy shows in icons"** (screenshot in folder, copy text, other variants) — ✅ Fixed. Explicit capture-commit signal; icon pulses on poll, image, folder-watch, and re-copy.
+2. **"make times in history not so highlite, make it gray"** — ✅ Fixed. Timestamps now dim gray (`.tertiary`).
+3. **"add desktop folder to screenshots traking by default"** — ✅ Fixed. Desktop seeded + folder-watch on for fresh installs.
+4. **"add view option w/o any icons or color bar for history panel"** — ✅ Fixed. Type indicator → **None**.
+5. **"no image preview in `quick stip` mode"** — ✅ Fixed. Quick-strip cells show the thumbnail.
+6. **"if history window open, nothing appers here until reopen (new detected screenshot)"** — ✅ Fixed. Open panel refreshes live (same fix as #1).
+7. **"paste on select should be disabled if preview enabled"** — ✅ Fixed. Toggle disabled + inert when preview pane is on.
+8. **"add settings option to disable showing in icon that something copied"** — ✅ Fixed. "Animate menu-bar icon on copy" toggle (General).
+9. **"images in preview have wrong names"** — ✅ Fixed. Real filename (folder shots) or `Image.png` (clipboard).
+10. **"image on history top in menu looks like 2 icons; keep one icon + show name with extension"** — ✅ Fixed. One icon + name with extension.
+
+All 10 done, build clean, **551 tests pass**. Not committed yet.
+
+# Redesign
+
+Design brief for two new UI affordances. Explore variants first, then wire up
+the real design and the implementation plans only after I approve. Don't invent a
+new visual language; extend the one already in the mockups.
+
+## Context (read before starting)
+
+- Current UI mockups: `docs/ui/ux-design.html` (the rendered design you're extending).
+- UI spec: `docs/ui-design.md`. App / technical design: `docs/design.md`.
+- UI tech spec: `docs/ui/ui-tech-spec.md`.
+- Existing plans and build order: `docs/plan/` and `docs/plan/README.md`.
+- Project rules and security spec: `CLAUDE.md` (security is the spec).
+
+Read the existing designs and docs first and reuse their patterns, naming, and
+spacing.
+
+## What to add
+
+1. **Screenshot-capture toggle.** Add a switch for screenshot auto-capture
+   (`AppSettings.screenshotAutoCaptureEnabled`) to the same control row as the
+   existing `pause`, `lock`, and `settings` controls. Match their styling and
+   spacing so it reads as one set.
+
+2. **Inline `hide` button (mark a row as secret).** Add a per-row inline `hide`
+   action that reclassifies any history item as a secret (the `Secrets` /
+   `credential` category, `CategoryFilter.credential`). Required behaviour for the
+   feature plan:
+   - Reclassify the item **in place** — it keeps its current position in the list.
+     Never promote it to the top.
+   - If the active filter is neither **All** nor **Secrets**, switch the active
+     filter to **Secrets** so the just-hidden item stays on screen (otherwise it
+     drops out of the current filtered view). If the filter is already All or
+     Secrets, leave it as is.
+
+## Workflow
+
+1. **Explore variants.** Build a few distinct design variants for each addition in
+   a new `docs/ui/gallery.html` so I can compare them side by side.
+2. **Stop for my approval.** Wait for me to pick and approve the variants. Do not
+   proceed past this gate on your own.
+3. **Promote the chosen design.** Move the approved variants into
+   `docs/ui/ux-design.html`.
+4. **Update the docs.** Reflect the approved design in `docs/ui-design.md`,
+   `docs/design.md`, and the UI tech spec if affected. Keep them consistent with
+   the rest of the docs.
+5. **Write implementation plans.** Add plan files under `docs/plan/` for the UI
+   work and every feature it needs (the hide-as-secret behaviour and the capture
+   toggle). Follow the existing plan format, slot them into `docs/plan/README.md`
+   with their dependencies, and reference related plans and docs.

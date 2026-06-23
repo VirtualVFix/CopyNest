@@ -90,6 +90,7 @@ The CSS tokens in `assets/styles.css` are stand-ins for native values. Do not ha
 
 **Build:**
 - Menu content already matches the mockup. Add SF Symbol images to the items (`NSMenuItem.image`) for parity with the mockup's leading icons.
+- **Screenshot auto-capture switch (ui-16):** a toggle row under the popover quick row, bound to `AppSettings.screenshotAutoCaptureEnabled`; the flip writes through the settings publish → persist → live `ScreenshotWatcher` path. Lives in the shipped rich popover (`MenuBar/MenuBarPopoverContent.swift`), not the NSMenu.
 - **Icon states (PLANNED):** today the icon is a static `doc.on.clipboard`. Drive `NSStatusItem.button.image` from `updateState`: idle, a brief capture pulse (~150 ms badge), a `lock` overlay when idle-locked, an `arrow.triangle.2.circlepath` overlay while sync pushes. Compose with SF Symbol configurations or layered template images.
 
 **APIs / Symbols:** `NSStatusItem`, `NSMenu`, `NSImage(systemSymbolName:)`. Keep `ClosureMenuItem` (avoids selector targets).
@@ -132,7 +133,7 @@ Design rule: surface only the top of the usage curve, bury the rest behind `⌘.
 ### Row action menu
 **Mockup:** `row-actions.html`. **Owns it today:** none — the panel has only `.onTapGesture` select. **Status:** PLANNED.
 
-**Build:** a SwiftUI `.contextMenu` (right-click / ⌃click) and a `⌘.` handler on the focused row. Items: Paste ↩, Paste as plain text ⌥↩, Copy (no paste), Pin ⌘P, Add tag, Set TTL, Move to Secure, Edit before paste ⌘E, Save to file, Open URL ⌘↩, Never capture from <app>, Show details, Delete ⌫. Each maps to a VM intent; several (pin, delete, paste-as-text) are also the footer key handlers that need wiring.
+**Build:** a SwiftUI `.contextMenu` (right-click / ⌃click) and a `⌘.` handler on the focused row. Items: Paste ↩, Paste as plain text ⌥↩, Copy (no paste), Pin ⌘P, Add tag, Set TTL, Move to Secure, Edit before paste ⌘E, Save to file, Open URL ⌘↩, Never capture from <app>, Show details, Delete ⌫. Each maps to a VM intent; several (pin, delete, paste-as-text) are also the footer key handlers that need wiring. **Move to Secure** (feature-14 / ui-17) reclassifies the row to `PrimaryType.credential` in place: a new `ClipStore.setPrimaryType` write plus a `moveToSecure` VM intent (the `onPin` closure pattern), masking via the existing `maskedDisplay` gate, the credential category TTL recomputed from now, and `activeFilter` switched to `.credential` when it isn't already All/Secrets. It is also an inline shield button in `HistoryRowView`, hidden on rows that are already secret.
 
 ### Masked recording mode
 **Mockup:** `masked-mode.html`. **Owns it today:** `Security/ScreenRecordingDetector.swift` (built, exposes `isRecording`), but `HistoryPanelViewModel.isMaskedForRecording` is hardcoded `false`. **Status:** PLANNED (detector exists, not wired).
@@ -177,6 +178,8 @@ Design rule: surface only the top of the usage curve, bury the rest behind `⌘.
 | Panel | Row density | B · comfortable |
 | Panel | Type indicator | B · icon chip |
 | Panel | Category filter | A · pills |
+| Panel | Row secure action | shield · Move to Secure (inline) |
+| Menu bar | Capture toggle | switch row · screenshot auto-capture |
 | Settings | Navigation | B · sidebar |
 | Onboarding | Card layout | B · hero + content |
 
@@ -191,6 +194,8 @@ Reusable SwiftUI views to add (keep them small and single-purpose, no capture/st
 | `PinnedSection` | grouped pinned rows | new |
 | `EmptyStateView` | empty / no-results | new |
 | `RowContextMenu` | row actions | new `.contextMenu` + intents |
+| Move-to-Secure path | reclassify row → Secrets | new `ClipStore.setPrimaryType` + VM `moveToSecure` intent + inline shield in `HistoryRowView` |
+| Popover capture switch | screenshot toggle in quick row | switch in `MenuBarPopoverContent`, bound to `screenshotAutoCaptureEnabled` |
 | `MaskedBanner` | recording mode | new; wire `ScreenRecordingDetector` |
 | `RevealSheet` | credential reveal | new; `LAContext` |
 | `LockView` | locked panel | new |
@@ -227,6 +232,8 @@ flowchart TD
 7. Row context menu + footer key handlers (pin / delete / paste-as-text).
 8. Empty / no-results states + search highlight.
 9. Security surfaces — credential reveal (`LAContext`), masked mode (wire `ScreenRecordingDetector`), lock screen. These pair with the non-UI enforcement in [[design]] §6.4 / §6.5.
+10. Screenshot auto-capture switch in the popover quick row (ui-16; reuses the shipped setting + popover, low risk).
+11. Move to Secure — reclassify-in-place core (feature-14) + inline shield action and Secrets-filter follow (ui-17).
 
 ---
 *Generated: 2026-06-07*

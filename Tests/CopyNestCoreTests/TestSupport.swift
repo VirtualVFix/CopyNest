@@ -88,6 +88,25 @@ final class NoticeRecorder: @unchecked Sendable {
     var last: UserNotice? { notices.last }
 }
 
+/// Thread-safe recorder for the `@Sendable` `ScreenshotWatcher.onResolveNotice` callback: the
+/// folder ids whose access-lost notice the watcher cleared (readable again / dropped / stopped).
+final class FolderIDRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [UUID] = []
+
+    func record(_ id: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.append(id)
+    }
+
+    var ids: [UUID] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
 /// A byte buffer that begins with the PNG magic header, used wherever a capture/OCR test
 /// needs image bytes the pipeline accepts as a PNG without a real encoder. The tail is
 /// deterministic filler so identical `byteCount`s produce identical bytes (the dedupe

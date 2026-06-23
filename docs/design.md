@@ -366,6 +366,8 @@ Two design points:
 
 > Each layer's outcome maps to a **RedactionRule**: `Drop` (never store), `StoreMasked` (metadata only — kind, length, source app — content discarded), `ShortTTL` (store encrypted with TTL = 60 s, masked in list, Touch ID to reveal), or `Tag` (store normally, attach a label for filtering). Defaults: marker → `Drop`. source → `ShortTTL`. format → `ShortTTL` for credentials, `Tag` for PII. entropy → `ShortTTL`. NL → `Tag`. All defaults are user-overridable per category in Settings → Security.
 
+> **User override — "Move to Secure" (feature-14).** The automatic layers can miss a secret the user recognizes (an internal URL, a passphrase the entropy layer let through). A per-row **Move to Secure** action reclassifies any item to `PrimaryType.credential` after the fact: it masks the row, applies the credential category TTL from that moment, and keeps the item in place. It only ever escalates protection (text → secret), touches the `primary_type` metadata column alone (ciphertext, nonce, and content HMAC are unchanged), and logs no content. Surfaced as the row-menu item and an inline shield button (ui-17). Un-marking is a deliberate follow-up, not in v1.
+
 ### 6.4 Auth, Lock, and In-Memory Hygiene
 
 - **Idle auto-lock**: configurable timeout (default 5 min) wipes the in-memory plaintext LRU and the in-memory FTS5 index; re-opening the panel requires Touch ID / Optic ID (if enabled) or simply re-decrypting from the on-disk DB (key still in Keychain).

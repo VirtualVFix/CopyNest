@@ -1979,6 +1979,63 @@ svg { display: block; }
   .ntf-foot .grow { flex: 1; }
   .ntf-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--label-2); cursor: pointer; }
   .ntf-actions { display: flex; gap: 8px; align-items: center; }
+
+
+/* === new affordances gallery (added) === */
+/*
+ * Variant-exploration chrome for two new affordances (added).
+ * App surfaces reuse the shared design system unchanged; only .gx-* is local.
+ */
+.gx-section { width: min(1180px, 100%); display: flex; flex-direction: column; gap: 16px; }
+.gx-section + .gx-section { margin-top: 40px; }
+.gx-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.gx-head .gx-num { font: 700 12px/1 var(--font-mono); color: var(--accent-hi); letter-spacing: 0.06em; }
+.gx-head h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+.gx-head .gx-where { font-size: 12.5px; color: var(--label-2); }
+.gx-head .gx-where code { font-family: var(--font-mono); font-size: 11px; color: var(--label-2); background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 4px; }
+.gx-lede { font-size: 13px; color: var(--label-2); max-width: 820px; line-height: 1.55; }
+.gx-lede code { font-family: var(--font-mono); font-size: 11.5px; color: var(--label-2); background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 4px; }
+.gx-lede b { color: var(--label); font-weight: 600; }
+.gx-grid { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; align-items: stretch; }
+.gx-card { flex: 1 1 320px; max-width: 372px; display: flex; flex-direction: column; gap: 13px; background: rgba(255,255,255,0.025); border: 0.5px solid var(--sep); border-radius: 14px; padding: 16px 16px 17px; }
+.gx-card.is-pick { border-color: rgba(50,215,75,0.38); box-shadow: 0 0 0 1px rgba(50,215,75,0.16); }
+.gx-card-h { display: flex; align-items: center; gap: 9px; }
+.gx-vtag { font: 700 11px/1 var(--font-mono); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(255,255,255,0.08); color: var(--label); }
+.gx-card.is-pick .gx-vtag { background: var(--accent-soft); color: var(--accent-hi); }
+.gx-name { font-size: 13.5px; font-weight: 600; color: var(--label); }
+.gx-pick { margin-left: auto; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: var(--green); border: 1px solid rgba(50,215,75,0.4); border-radius: 4px; padding: 1px 6px; text-transform: uppercase; }
+.gx-stage { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 10px; border-radius: 10px; background: radial-gradient(620px 300px at 30% -20%, rgba(58,47,85,0.5) 0%, transparent 60%), radial-gradient(520px 280px at 100% 120%, rgba(18,58,77,0.45) 0%, transparent 55%), #141418; border: 0.5px solid rgba(255,255,255,0.05); }
+.gx-rat { font-size: 12px; color: var(--label-2); line-height: 1.5; }
+.gx-rat b { color: var(--label); font-weight: 600; }
+.gx-statelabel { font: 600 10px/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--label-3); }
+.gx-pop { width: 264px; }
+.gx-pop .last { padding: 11px 12px; }
+.gx-pop .quick { gap: 7px; padding: 10px; }
+.gx-pop .quick.four .qbtn { padding: 8px 2px; font-size: 10.5px; gap: 4px; }
+.qbtn.on { background: var(--accent-soft); border-color: rgba(10,132,255,0.35); color: var(--accent-hi); }
+.qbtn.on svg { color: var(--accent-hi); }
+.qbtn.off { color: var(--label-3); }
+.qbtn.off svg { color: var(--label-3); }
+.qbtn { position: relative; }
+.qbtn .statedot { position: absolute; top: 6px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--green); border: 1.5px solid #232329; }
+.gx-switchrow { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-top: 0.5px solid var(--sep); }
+.gx-switchrow svg { color: var(--label-2); width: 15px; height: 15px; flex: none; }
+.gx-switchrow .lab { flex: 1; font-size: 12.5px; color: var(--label); }
+.gx-panelslice { width: 340px; }
+.gx-panelslice .row { cursor: default; }
+.ra-btn.ra-wide { width: auto; padding: 0 9px; gap: 5px; font: 500 11px/1 var(--font-ui); }
+.secret-tag { font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--t-credential); background: rgba(255,69,58,0.16); border: 0.5px solid rgba(255,69,58,0.32); border-radius: 4px; padding: 1px 5px; }
+.gx-flow { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; justify-content: center; }
+.gx-flow .arrow { color: var(--label-3); display: grid; place-items: center; }
+.gx-flow .arrow svg { width: 22px; height: 22px; }
+.gx-step { display: flex; flex-direction: column; align-items: center; gap: 9px; }
+.gx-steplabel { font: 600 11px/1.4 var(--font-ui); color: var(--label-2); text-align: center; max-width: 240px; }
+.gx-steplabel b { color: var(--label); }
+.gx-rules { width: min(820px,100%); margin: 4px auto 0; display: flex; flex-direction: column; gap: 7px; }
+.gx-rule { display: flex; gap: 9px; align-items: flex-start; font-size: 12.5px; color: var(--label-2); line-height: 1.5; }
+.gx-rule svg { color: var(--green); width: 15px; height: 15px; flex: none; margin-top: 1px; }
+.gx-rule b { color: var(--label); font-weight: 600; }
+.minicats { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 0.5px solid var(--sep); }
 </style>
 </head>
 <body>
@@ -1994,6 +2051,12 @@ svg { display: block; }
   </header>
 
   <section class="cards rise" style="animation-delay:.05s">
+    <a class="card-link" href="#affordances">
+      <div class="ci" style="background:linear-gradient(160deg,#7a78f0,#5e5ce6)"><svg class="icon-lg"><use href="#i-sliders"/></svg></div>
+      <h3>New affordances</h3>
+      <p>Two additions to compare: the screenshot-capture toggle and the inline mark-as-secret action.</p>
+      <span class="st planned">New</span>
+    </a>
     <a class="card-link" href="#menubar">
       <div class="ci" style="background:linear-gradient(160deg,#9a9aa0,#6e6e73)"><svg class="icon-lg"><use href="#i-clipboard"/></svg></div>
       <h3>Menu bar</h3>
@@ -2083,6 +2146,261 @@ svg { display: block; }
     Not-to-scale where noted. Colors, materials, and SF-Symbol-style icons mimic
     macOS 15 dark mode; the live app renders real vibrancy and the actual SF Symbols.
   </p>
+</main></section>
+<section class="page" id="affordances"><a class="backlink" href="#home"><svg class="icon-sm"><use href="#i-chevron-r" style="transform:rotate(180deg);transform-origin:center"/></svg> Gallery</a><main class="stage">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-photo-off" viewBox="0 0 24 24">
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <circle cx="8.5" cy="10" r="1.6" fill="currentColor"/>
+    <path d="m4.5 17 4.5-4.2 3 2.6 3.2-3.4 4.3 4.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M3.4 3.4 20.6 20.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+  </symbol>
+</svg>
+  <header class="stage-head rise">
+    <div class="eyebrow">CopyNest · design exploration</div>
+    <h1>New affordances — variant gallery</h1>
+    <p>Two additions, shown side by side so you can pick one per row. Everything inside the mockups reuses the existing design system — these are placements and state treatments, not a new visual language. Pick a variant for each, and I'll promote the winners into the curated design doc and write the plans.</p>
+  </header>
+
+  <section class="gx-section">
+    <div class="gx-head">
+      <span class="gx-num">01</span>
+      <h2>Screenshot auto-capture toggle</h2>
+      <span class="gx-where">in the quick-control row · <code>AppSettings.screenshotAutoCaptureEnabled</code></span>
+    </div>
+    <p class="gx-lede">A fourth control next to <b>Pause · Lock · Settings</b> in the menu-bar popover's quick row. The wrinkle: this is a persistent on/off setting, while Lock and Settings are one-shot actions. Pause is already a stateful toggle (it flips Pause&harr;Resume), so the row isn't strictly action-only — the question is how the on/off state should read. Three takes below.</p>
+
+    <div class="gx-grid">
+
+      <div class="gx-card">
+        <div class="gx-card-h"><span class="gx-vtag">A</span><span class="gx-name">Tinted button — state by colour</span></div>
+        <div class="gx-stage">
+          <span class="gx-statelabel">On</span>
+          <div class="menu gx-pop">
+            <div class="last">
+              <span class="tchip text" style="width:24px;height:24px"><svg style="width:13px;height:13px"><use href="#i-text"/></svg></span>
+              <div style="flex:1;min-width:0"><div class="preview" style="font-size:12.5px">Hey team. Pushed the fix for the rate-limiter…</div><div class="meta" style="margin-top:2px">Slack · 2 min ago</div></div>
+            </div>
+            <div class="quick four">
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-hand"/></svg>Pause</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-lock"/></svg>Lock</button>
+              <button class="btn qbtn on"><svg class="icon-sm"><use href="#i-photo"/></svg>Shots</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-gear"/></svg>Settings</button>
+            </div>
+          </div>
+          <span class="gx-statelabel">Off</span>
+          <div class="menu gx-pop">
+            <div class="quick four">
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-hand"/></svg>Pause</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-lock"/></svg>Lock</button>
+              <button class="btn qbtn off"><svg class="icon-sm"><use href="#i-photo-off"/></svg>Shots</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-gear"/></svg>Settings</button>
+            </div>
+          </div>
+        </div>
+        <div class="gx-rat"><b>Active = accent fill</b>, the same treatment a selected category pill or segment already uses. Instant to read, zero new vocabulary. Downside: state leans on colour, so it's weaker under Increase Contrast and for colour-blind users (the slashed icon when off is the backstop).</div>
+      </div>
+
+      <div class="gx-card">
+        <div class="gx-card-h"><span class="gx-vtag">B</span><span class="gx-name">Switch row — the literal toggle</span></div>
+        <div class="gx-stage">
+          <span class="gx-statelabel">3 buttons + a switch beneath</span>
+          <div class="menu gx-pop">
+            <div class="last">
+              <span class="tchip text" style="width:24px;height:24px"><svg style="width:13px;height:13px"><use href="#i-text"/></svg></span>
+              <div style="flex:1;min-width:0"><div class="preview" style="font-size:12.5px">Hey team. Pushed the fix for the rate-limiter…</div><div class="meta" style="margin-top:2px">Slack · 2 min ago</div></div>
+            </div>
+            <div class="quick">
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-hand"/></svg>Pause</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-lock"/></svg>Lock</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-gear"/></svg>Settings</button>
+            </div>
+            <div class="gx-switchrow">
+              <svg><use href="#i-photo"/></svg>
+              <span class="lab">Auto-capture screenshots</span>
+              <span class="switch on"></span>
+            </div>
+          </div>
+        </div>
+        <div class="gx-rat"><b>An actual switch</b>, the literal reading of "add a switch," and the exact control that drives this setting in <code>Settings → Capture</code>. Unambiguously stateful. Downside: it's a different control shape than the three buttons, so it sits <i>under</i> the set rather than inside it — less "one row."</div>
+      </div>
+
+      <div class="gx-card is-pick">
+        <div class="gx-card-h"><span class="gx-vtag">C</span><span class="gx-name">Glyph button — state by icon</span><span class="gx-pick">Recommended</span></div>
+        <div class="gx-stage">
+          <span class="gx-statelabel">On</span>
+          <div class="menu gx-pop">
+            <div class="last">
+              <span class="tchip text" style="width:24px;height:24px"><svg style="width:13px;height:13px"><use href="#i-text"/></svg></span>
+              <div style="flex:1;min-width:0"><div class="preview" style="font-size:12.5px">Hey team. Pushed the fix for the rate-limiter…</div><div class="meta" style="margin-top:2px">Slack · 2 min ago</div></div>
+            </div>
+            <div class="quick four">
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-hand"/></svg>Pause</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-lock"/></svg>Lock</button>
+              <button class="btn qbtn"><span class="statedot"></span><svg class="icon-sm"><use href="#i-photo"/></svg>Shots</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-gear"/></svg>Settings</button>
+            </div>
+          </div>
+          <span class="gx-statelabel">Off</span>
+          <div class="menu gx-pop">
+            <div class="quick four">
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-hand"/></svg>Pause</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-lock"/></svg>Lock</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-photo-off"/></svg>Shots</button>
+              <button class="btn qbtn"><svg class="icon-sm"><use href="#i-gear"/></svg>Settings</button>
+            </div>
+          </div>
+        </div>
+        <div class="gx-rat"><b>Four equal buttons</b> — reads as one set, the brief's priority. State rides on the glyph (clean camera vs slashed) plus a small green "live" dot when on, so it survives Increase Contrast and colour blindness. It's also the most consistent with the row's existing stateful control, <b>Pause</b>, which flips by glyph/label rather than tint.</div>
+      </div>
+
+    </div>
+  </section>
+
+  <section class="gx-section">
+    <div class="gx-head">
+      <span class="gx-num">02</span>
+      <h2>Inline “mark as secret” action</h2>
+      <span class="gx-where">in the row-action cluster · reclassifies to <code>CategoryFilter.credential</code></span>
+    </div>
+    <p class="gx-lede">A per-row action that turns any history item into a secret — same slot as <b>Paste · Pin · Delete</b>, revealed on the hovered/selected row. Note the naming: the credential <b>eye</b> already means "reveal/hide an existing secret's text," so this needs its own glyph for "make this a secret." Three glyph/affordance takes; the required behaviour (reclassify in place, switch the filter to Secrets) is documented in the strip below and applies to whichever button you pick.</p>
+
+    <div class="gx-grid">
+
+      <div class="gx-card is-pick">
+        <div class="gx-card-h"><span class="gx-vtag">A</span><span class="gx-name">Key icon — matches the Secrets chip</span><span class="gx-pick">Recommended</span></div>
+        <div class="gx-stage">
+          <div class="panel gx-panelslice">
+            <div class="rows">
+              <div class="row sel">
+                <div class="tchip link"><svg><use href="#i-link"/></svg></div>
+                <div class="body"><div class="preview">https://dashboard.internal/acme/api-keys</div><div class="meta">Safari<span class="dot"></span>5 min ago</div></div>
+                <div class="row-actions" style="display:flex">
+                  <div class="ra-btn" title="Paste"><svg class="icon-sm"><use href="#i-return"/></svg></div>
+                  <div class="ra-btn" title="Pin"><svg class="icon-sm"><use href="#i-pin"/></svg></div>
+                  <div class="ra-btn" title="Move to Secure"><svg class="icon-sm"><use href="#i-key"/></svg></div>
+                  <div class="ra-btn danger" title="Delete"><svg class="icon-sm"><use href="#i-trash"/></svg></div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="tchip text"><svg><use href="#i-text"/></svg></div>
+                <div class="body"><div class="preview">Standup notes: shipped the retry fix, on to…</div><div class="meta">Notes<span class="dot"></span>11 min ago</div></div>
+                <div class="size">2 KB</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="gx-rat"><b>The key glyph</b> is already the Secrets / credential type icon, so "key = make this a secret" needs no learning. Icon-only keeps the cluster tight. It's a non-destructive action, so it takes the standard accent hover — only Delete stays red.</div>
+      </div>
+
+      <div class="gx-card">
+        <div class="gx-card-h"><span class="gx-vtag">B</span><span class="gx-name">Shield icon — “conceal/protect”</span></div>
+        <div class="gx-stage">
+          <span class="gx-statelabel">Before</span>
+          <div class="panel gx-panelslice">
+            <div class="rows">
+              <div class="row sel">
+                <div class="tchip text"><svg><use href="#i-text"/></svg></div>
+                <div class="body"><div class="preview" style="font-family:var(--font-mono);font-size:12px">sk-live-7f3a9c2e1b8d4a6f0e5c</div><div class="meta">Terminal<span class="dot"></span>now</div></div>
+                <div class="row-actions" style="display:flex">
+                  <div class="ra-btn" title="Paste"><svg class="icon-sm"><use href="#i-return"/></svg></div>
+                  <div class="ra-btn" title="Pin"><svg class="icon-sm"><use href="#i-pin"/></svg></div>
+                  <div class="ra-btn" title="Move to Secure"><svg class="icon-sm"><use href="#i-shield"/></svg></div>
+                  <div class="ra-btn danger" title="Delete"><svg class="icon-sm"><use href="#i-trash"/></svg></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <span class="gx-statelabel">After — same position, masked</span>
+          <div class="panel gx-panelslice">
+            <div class="rows">
+              <div class="row sel">
+                <div class="tchip credential"><svg><use href="#i-key"/></svg></div>
+                <div class="body"><div class="preview"><span class="dots">•••••••••••••••••••••</span></div><div class="meta"><span class="secret-tag">Secret</span><span class="dot"></span>Terminal<span class="dot"></span>now</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="gx-rat"><b>A shield</b> leans on "protect/conceal" rather than the literal key, and sidesteps any echo of the reveal-eye. The card shows the payoff: the row keeps its place but flips to the red key chip with masked content and a <b>Secret</b> tag. Trade-off: the shield isn't used elsewhere for this category, so it's slightly less direct than the key.</div>
+      </div>
+
+      <div class="gx-card">
+        <div class="gx-card-h"><span class="gx-vtag">C</span><span class="gx-name">Labeled — icon + “Hide”</span></div>
+        <div class="gx-stage">
+          <div class="panel gx-panelslice">
+            <div class="rows">
+              <div class="row sel">
+                <div class="tchip link"><svg><use href="#i-link"/></svg></div>
+                <div class="body"><div class="preview">https://dashboard.internal/acme/api-keys</div><div class="meta">Safari<span class="dot"></span>5 min ago</div></div>
+                <div class="row-actions" style="display:flex">
+                  <div class="ra-btn" title="Paste"><svg class="icon-sm"><use href="#i-return"/></svg></div>
+                  <div class="ra-btn" title="Pin"><svg class="icon-sm"><use href="#i-pin"/></svg></div>
+                  <div class="ra-btn ra-wide" title="Move to Secure"><svg class="icon-sm"><use href="#i-key"/></svg>Hide</div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="tchip text"><svg><use href="#i-text"/></svg></div>
+                <div class="body"><div class="preview">Standup notes: shipped the retry fix, on to…</div><div class="meta">Notes<span class="dot"></span>11 min ago</div></div>
+                <div class="size">2 KB</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="gx-rat"><b>A word, not just a glyph.</b> "Hide" spells out the consequence and can't be mistaken for Delete, which matters because reclassifying is a meaningful change. Costs more horizontal room, so Delete moves into the <code>⌘.</code> menu on this variant to keep the cluster from crowding.</div>
+      </div>
+
+    </div>
+
+    <div class="gx-head" style="margin-top:26px">
+      <span class="gx-num">02·b</span>
+      <h2 style="font-size:16px">How it behaves</h2>
+      <span class="gx-where">independent of the glyph you pick</span>
+    </div>
+    <div class="gx-stage" style="padding:24px 16px">
+      <div class="gx-flow">
+        <div class="gx-step">
+          <div class="panel" style="width:300px">
+            <div class="minicats">
+              <span class="pill" aria-selected="true">Links</span>
+              <span class="pill">Text</span>
+              <span class="pill">Secrets</span>
+            </div>
+            <div class="rows">
+              <div class="row"><div class="tchip link"><svg><use href="#i-link"/></svg></div><div class="body"><div class="preview">https://acme.test/login</div><div class="meta">Safari<span class="dot"></span>3 min</div></div></div>
+              <div class="row sel"><div class="tchip link"><svg><use href="#i-link"/></svg></div><div class="body"><div class="preview">https://dashboard.internal/api-keys</div><div class="meta">Safari<span class="dot"></span>5 min</div></div><div class="row-actions" style="display:flex"><div class="ra-btn" title="Move to Secure" style="background:var(--accent);color:#fff;border-color:transparent"><svg class="icon-sm"><use href="#i-key"/></svg></div></div></div>
+              <div class="row"><div class="tchip link"><svg><use href="#i-link"/></svg></div><div class="body"><div class="preview">https://acme.test/pricing</div><div class="meta">Safari<span class="dot"></span>9 min</div></div></div>
+            </div>
+          </div>
+          <div class="gx-steplabel">Filter is <b>Links</b>. You press the secret action on the middle row.</div>
+        </div>
+
+        <div class="arrow"><svg><use href="#i-chevron-r"/></svg></div>
+
+        <div class="gx-step">
+          <div class="panel" style="width:300px">
+            <div class="minicats">
+              <span class="pill">Links</span>
+              <span class="pill">Text</span>
+              <span class="pill" aria-selected="true">Secrets</span>
+            </div>
+            <div class="rows">
+              <div class="row"><div class="tchip link"><svg><use href="#i-link"/></svg></div><div class="body"><div class="preview">https://acme.test/login</div><div class="meta">Safari<span class="dot"></span>3 min</div></div></div>
+              <div class="row sel"><div class="tchip credential"><svg><use href="#i-key"/></svg></div><div class="body"><div class="preview"><span class="dots">•••••••••••••••••</span></div><div class="meta"><span class="secret-tag">Secret</span><span class="dot"></span>Safari<span class="dot"></span>5 min</div></div></div>
+              <div class="row"><div class="tchip link"><svg><use href="#i-link"/></svg></div><div class="body"><div class="preview">https://acme.test/pricing</div><div class="meta">Safari<span class="dot"></span>9 min</div></div></div>
+            </div>
+          </div>
+          <div class="gx-steplabel">Row is now a <b>Secret</b> — same slot in the list. Filter jumped to <b>Secrets</b> so it stays on screen.</div>
+        </div>
+      </div>
+
+      <div class="gx-rules">
+        <div class="gx-rule"><svg><use href="#i-check"/></svg><span><b>Reclassify in place.</b> The item keeps its position in the list — it is never promoted to the top.</span></div>
+        <div class="gx-rule"><svg><use href="#i-check"/></svg><span><b>Keep it visible.</b> If the active filter is neither <b>All</b> nor <b>Secrets</b>, switch to <b>Secrets</b> so the just-hidden row doesn't drop out of view. If it's already All or Secrets, leave the filter alone.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <p class="note" style="margin-top:48px">Scaffolding (the <code>.gx-*</code> cards) is gallery chrome only. Every app surface — popover, quick row, panel rows, pills, chips, the switch — composes the shared classes unchanged.</p>
 </main></section>
 <section class="page" id="panel"><a class="backlink" href="#home"><svg class="icon-sm"><use href="#i-chevron-r" style="transform:rotate(180deg);transform-origin:center"/></svg> Gallery</a><main class="stage">
   <header class="stage-head rise">

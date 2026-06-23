@@ -28,6 +28,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 11 | [Secure Enclave key wrap](feature-11-secure-enclave-key-wrap.md) | Done (ECIES wrap + sw fallback; permanent-SE-key verified manually in the signed .app) | none |
 | 12 | [CloudKit E2EE sync](feature-12-cloudkit-sync.md) | Stub | provisioning |
 | 13 | [iOS companion](feature-13-ios-companion.md) | Planned | F12 |
+| 14 | [Move to Secure reclassify](feature-14-move-to-secure-reclassify.md) | Planned | none |
 
 ## UI track
 
@@ -46,6 +47,10 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 11 | [Custom About + Acknowledgements](ui-11-about-window.md) | Done (placeholder Website/Source URLs are TODO(ship); user live pass pending) | U8, U10 |
 | 12 | [User notifications](ui-12-user-notifications.md) | Planned (advisory size-cap skip + permission folder-access; popover + panel banner) | U8 |
 | 13 | [Permissions settings](ui-13-permissions-settings.md) | Planned (consolidated grant/revoke section; status + System Settings deep-links) | U1, U9, U12 |
+| 14 | [Capture-animation by category](ui-14-capture-animation-by-category.md) | Planned (per-`PrimaryType` icon-pulse toggles under the master animation switch) | U1, U8 |
+| 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Planned (start dormant, notify instead of prompting; defer SR detector + gate clipboard reads on consent) | U12, U13 |
+| 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Planned | U8 |
+| 17 | [Inline Move to Secure + filter follow](ui-17-inline-move-to-secure.md) | Planned | U3, U7, F14 |
 
 ## Fix track (inserted)
 

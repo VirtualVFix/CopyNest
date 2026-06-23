@@ -103,4 +103,18 @@ final class NoticeCenterTests: XCTestCase {
         XCTAssertNil(center.advisory, "the oversize advisory is cleared")
         XCTAssertNil(center.permission, "the capture-failure notice is cleared")
     }
+
+    // The folder-access notice's "Turn off folder watching" disables the whole screenshot
+    // folder-watch feature and clears every folder notice it raised, so the user can make the
+    // prompt stop for good (not just remove one folder).
+    func testDisableFolderWatchingFlipsSettingAndClearsFolderNotices() {
+        let (center, box) = makeCenter()
+        box.settings.screenshotAutoCaptureEnabled = true
+        center.post(.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A"))
+        center.post(.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "B"))
+        center.disableFolderWatching()
+        XCTAssertFalse(box.settings.screenshotAutoCaptureEnabled, "folder watching is turned off")
+        XCTAssertNil(center.permission, "every folder-access notice is cleared")
+        XCTAssertNil(center.badgeSeverity)
+    }
 }

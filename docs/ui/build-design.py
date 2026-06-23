@@ -218,6 +218,7 @@ PILLS = ('<div class="cats">'
 INLINE_ACTIONS = ('<div class="row-actions">'
                   '<div class="ra-btn" title="Paste"><svg class="icon-sm"><use href="#i-return"/></svg></div>'
                   '<div class="ra-btn" title="Pin"><svg class="icon-sm"><use href="#i-pin"/></svg></div>'
+                  '<div class="ra-btn" title="Move to Secure"><svg class="icon-sm"><use href="#i-shield"/></svg></div>'
                   '<div class="ra-btn danger" title="Delete"><svg class="icon-sm"><use href="#i-trash"/></svg></div></div>')
 
 
@@ -317,6 +318,7 @@ menu_pop = '''
     <button class="btn qbtn"><svg class="icon-sm"><use href="#i-lock"/></svg>Lock</button>
     <button class="btn qbtn"><svg class="icon-sm"><use href="#i-gear"/></svg>Settings</button>
   </div>
+  <div style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:.5px solid var(--sep)"><svg class="icon" style="width:15px;height:15px;color:var(--label-2)"><use href="#i-photo"/></svg><span style="flex:1;font-size:12.5px">Auto-capture screenshots</span><span class="switch on"></span></div>
   <div class="mhead">CopyNest · 25 items</div>
   <div class="mi"><svg><use href="#i-search"/></svg> Open history… <span class="k">⌥⌘V</span></div>
   <div class="sep"></div>
@@ -334,13 +336,14 @@ B.append('<section class="surface" id="s1">'
              "The always-there entry point. A status-item glyph that shows what CopyNest is doing, and a click target for the common commands.",
              "The right side of the macOS menu bar. The popover drops under the icon.",
              "Not user-configurable. The icon state is driven by app activity; the menu contents are fixed.")
-         + '<p class="mockcap">Your pick: icon states, plus menu <b>variant B (rich popover)</b> carrying <b>variant A</b>&rsquo;s items — the count header and command list. Pause, Lock, and Settings sit only in the quick row.</p>'
+         + '<p class="mockcap">Your pick: icon states, plus menu <b>variant B (rich popover)</b> carrying <b>variant A</b>&rsquo;s items — the count header and command list. Pause, Lock, and Settings sit only in the quick row, with a screenshot auto-capture switch just beneath them.</p>'
          + '<div style="display:flex;gap:22px;flex-wrap:wrap;justify-content:center;align-items:flex-start">'
          + menu_states + menu_pop + '</div>'
          + spec([
              '<b>Icon states</b> from <code>MenuBarController.updateState</code>: idle (plain), capturing (~150&nbsp;ms green pulse on commit), locked (gray lock badge while idle-locked), sync busy (rotating arrow while CloudKit pushes). Compose with layered SF Symbol images.',
              'Swap the plain <code>NSMenu</code> for a <b>popover</b> (NSPopover or borderless NSWindow hosting SwiftUI) anchored to the status item.',
              'Top of the popover: the <b>last clip</b> with a one-tap <b>Paste</b>, then a quick row (Pause · Lock · Settings).',
+             '<b>Screenshot auto-capture switch:</b> a toggle row under the quick buttons, bound to <code>AppSettings.screenshotAutoCaptureEnabled</code> (the same flag as <code>Settings &rarr; Capture</code>). Flipping it writes through the settings plumbing so <code>ScreenshotWatcher</code> starts or stops live; it shows the current on/off state.',
              'Below it, variant A&rsquo;s list with no repeats: the <b>count header</b>, Open history (⌥⌘V), the iCloud status + last-sync line, About, and Quit (⌘Q). Lock, Pause, and Settings live only in the quick row above.',
              '<b>Update state:</b> after an update the icon shows a badge and the menu gains a <b>What&rsquo;s New</b> item, both clearing once the notes are viewed (see #13).',
              '<b>Notice state:</b> an amber badge + <b>1 item not captured</b> row for an advisory, a red badge + <b>Action needed: folder access</b> row for a permission notice (see #15). Permission outranks advisory in the badge.',
@@ -475,7 +478,7 @@ mode_inline = '''
     <div class="row sel"><span class="qnum">3</span><div class="tchip text"><svg><use href="#i-text"/></svg></div><div class="body"><div class="preview">Hey team. Pushed the fix for the rate-limiter…</div><div class="meta">Slack<span class="dot"></span>2 min</div></div>''' + INLINE_ACTIONS + '''</div>
     <div class="row"><span class="qnum">4</span><div class="tchip link"><svg><use href="#i-link"/></svg></div><div class="body"><div class="preview">github.com/virtualvfix/CopyNest/pull/42</div><div class="meta">Firefox<span class="dot"></span>4 min</div></div><div class="size">48 B</div></div>
   </div>
-  <div class="p-foot min"><div class="keys"><span>Selected row reveals <b>Paste · Pin · Delete</b></span><span class="more"><span class="kbd">⌘.</span> more</span></div></div>
+  <div class="p-foot min"><div class="keys"><span>Selected row reveals <b>Paste · Pin · Secure · Delete</b></span><span class="more"><span class="kbd">⌘.</span> more</span></div></div>
 </div>
 '''
 mode_strip = '''
@@ -516,6 +519,7 @@ B.append('<section class="surface" id="s2">'
              '<span class="vtag">View setting</span><b>Inline actions / quick strip:</b> the two fast-access modes from #3.',
              '<span class="vtag">View setting</span><b>Paste on select:</b> with the preview pane off, a click on the row body pastes and closes the panel. Pin and Delete inline buttons are the exception; the inline Paste button also pastes and closes. A click only ever selects while preview is on.',
              '<b>Category filter:</b> the shipped pill row with live counts. No change.',
+             '<b>Move to Secure (inline):</b> a shield button reclassifies the row to the Secrets category <b>in place</b> — it keeps its slot (never jumps to the top) and the content masks. If the active filter is neither All nor Secrets, the panel switches to Secrets so the row stays visible. Hidden on rows that are already secret. Mirrors the ⌘. menu item (#6).',
              '<b>Quick numbers:</b> draw <code>1</code>–<code>9</code> on the first nine rows; bind ⌘1–9 (and bare 1–9 when search is empty) to paste that row. A local key monitor while the panel is key.',
              'Smart-paste, arrow-key nav, pinned section, and the contextual footer carry over from the shipped panel.',
          ], '<code>Panel/HistoryPanelView.swift</code>, <code>HistoryRowView.swift</code>, <code>HistoryPanelViewModel.swift</code>, <code>Components/CategoryPill.swift</code>. Preview body needs the v0.2 <code>preview</code> decryption.')
@@ -538,7 +542,7 @@ place = '''
       <li><svg class="icon-sm"><use href="#i-check"/></svg> Recent clips, newest first</li>
       <li><svg class="icon-sm"><use href="#i-check"/></svg> Quick numbers 1–9</li>
       <li><svg class="icon-sm"><use href="#i-check"/></svg> Search</li>
-      <li><svg class="icon-sm"><use href="#i-check"/></svg> Inline Paste · Pin · Delete</li>
+      <li><svg class="icon-sm"><use href="#i-check"/></svg> Inline Paste · Pin · Secure · Delete</li>
     </ul>
   </div>
   <div class="place-col buried">
@@ -546,7 +550,6 @@ place = '''
     <ul>
       <li><svg class="icon-sm"><use href="#i-tag"/></svg> Add tag, set TTL</li>
       <li><svg class="icon-sm"><use href="#i-pencil"/></svg> Edit before paste</li>
-      <li><svg class="icon-sm"><use href="#i-shield"/></svg> Move to Secure</li>
       <li><svg class="icon-sm"><use href="#i-save"/></svg> Save to file, open URL</li>
       <li><svg class="icon-sm"><use href="#i-ban"/></svg> Never capture from an app</li>
     </ul>
@@ -689,7 +692,7 @@ row_menu = '''
 B.append('<section class="surface" id="s6">'
          + head('6', 'Row action menu', 'Planned', 'planned')
          + meta(
-             "The full set of things you can do to one clip. The top three (Paste, Pin, Delete) are also the inline actions; the long tail lives here.",
+             "The full set of things you can do to one clip. The top four (Paste, Pin, Move to Secure, Delete) are also the inline actions; the long tail lives here.",
              "Right-click or ⌃-click a row, or press ⌘. on the focused row.",
              "Not configurable. &ldquo;Open URL&rdquo; only appears on link rows; security items honor the retention model.")
          + '<p class="mockcap">Approved as designed.</p>' + row_menu
@@ -697,6 +700,7 @@ B.append('<section class="surface" id="s6">'
              'A SwiftUI <code>.contextMenu</code> (right-click / ⌃click) plus a <b>⌘.</b> handler on the focused row.',
              'Each item maps to a view-model intent. Paste / Pin / Delete / Paste-as-text are shared with the footer keys and the inline actions.',
              '&ldquo;Open URL&rdquo; only on link rows; &ldquo;Move to Secure&rdquo; and &ldquo;Set TTL&rdquo; respect the security model.',
+             '<b>Move to Secure</b> reclassifies the row to Secrets in place (keeps its position, masks the content, applies the credential TTL) and switches the filter to Secrets when needed so the row stays on screen. Also an inline row action (#2); hidden on rows that are already secret.',
          ], '<code>Panel/HistoryRowView.swift</code> + view-model intents (today only tap-to-select exists).')
          + '</section>')
 

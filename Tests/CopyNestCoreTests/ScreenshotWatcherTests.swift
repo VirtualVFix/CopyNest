@@ -217,6 +217,86 @@ final class ScreenshotWatcherTests: XCTestCase {
         XCTAssertEqual(attaches.first?.text, "text inside the relayed screenshot")
     }
 
+    // The watcher is the authority on folder access, so it must CLEAR a watchedFolderAccessLost
+    // notice once the condition that raised it is gone, not just post it. Without this the notice
+    // lingers after the user re-grants or stops watching.
+
+    // Re-granting access (the bookmark now resolves to a readable folder) resolves the notice.
+    func testReGrantingFolderAccessResolvesTheNotice() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("copynest-regrant-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let folderID = UUID()
+        var settings = AppSettings.default
+        settings.screenshotAutoCaptureEnabled = true
+        // A bookmark that can't resolve: startWatching fails the access check and posts the notice.
+        settings.watchedFolders = [WatchedFolder(id: folderID, displayName: "Shots", bookmarkData: Data([0xDE, 0xAD, 0xBE, 0xEF]))]
+
+        let notices = NoticeRecorder()
+        let resolves = FolderIDRecorder()
+        let watcher = makeWatcher(settings: settings, onNotice: { notices.record($0) }, onResolveNotice: { resolves.record($0) })
+        await watcher.start()
+        XCTAssertEqual(notices.last?.kind, .watchedFolderAccessLost, "a stale bookmark posts the access-lost notice")
+        XCTAssertTrue(resolves.ids.isEmpty, "nothing resolved while access is still lost")
+
+        // The user re-grants: same folder id, a real bookmark to a readable folder.
+        let bookmark = try FolderAccess.makeBookmark(for: tmp)
+        settings.watchedFolders = [WatchedFolder(id: folderID, displayName: tmp.lastPathComponent, bookmarkData: bookmark)]
+        await watcher.updateSettings(settings)
+
+        XCTAssertEqual(resolves.ids, [folderID], "once the folder is readable the notice is resolved")
+    }
+
+    // Removing the watched folder from settings (e.g. via the Settings list, which never went
+    // through the notice's own "Stop watching" button) resolves its notice.
+    func testRemovingWatchedFolderResolvesTheNotice() async throws {
+        let folderID = UUID()
+        var settings = AppSettings.default
+        settings.screenshotAutoCaptureEnabled = true
+        settings.watchedFolders = [WatchedFolder(id: folderID, displayName: "Shots", bookmarkData: Data([0xDE, 0xAD, 0xBE, 0xEF]))]
+
+        let resolves = FolderIDRecorder()
+        let watcher = makeWatcher(settings: settings, onResolveNotice: { resolves.record($0) })
+        await watcher.start()
+
+        settings.watchedFolders = []
+        await watcher.updateSettings(settings)
+
+        XCTAssertEqual(resolves.ids, [folderID], "dropping a watched folder clears its access-lost notice")
+    }
+
+    // Turning off screenshot auto-capture entirely resolves every outstanding folder notice.
+    func testDisablingCaptureResolvesOutstandingFolderNotices() async throws {
+        let folderID = UUID()
+        var settings = AppSettings.default
+        settings.screenshotAutoCaptureEnabled = true
+        settings.watchedFolders = [WatchedFolder(id: folderID, displayName: "Shots", bookmarkData: Data([0xDE, 0xAD, 0xBE, 0xEF]))]
+
+        let resolves = FolderIDRecorder()
+        let watcher = makeWatcher(settings: settings, onResolveNotice: { resolves.record($0) })
+        await watcher.start()
+
+        settings.screenshotAutoCaptureEnabled = false
+        await watcher.updateSettings(settings)
+
+        XCTAssertEqual(resolves.ids, [folderID], "stopping the watcher clears outstanding folder notices")
+    }
+
+    private func makeWatcher(
+        settings: AppSettings,
+        onNotice: ScreenshotWatcher.NoticeHandler? = nil,
+        onResolveNotice: ScreenshotWatcher.ResolveHandler? = nil
+    ) -> ScreenshotWatcher {
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        return ScreenshotWatcher(coordinator: coordinator, settings: settings, onNotice: onNotice, onResolveNotice: onResolveNotice)
+    }
+
     func testAppSettingsDecodesV0_1PayloadWithoutScreenshotFields() throws {
         // Legacy JSON written by v0.1: none of the screenshot fields are present.
         let legacy: [String: Any] = [

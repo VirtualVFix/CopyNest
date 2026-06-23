@@ -201,11 +201,14 @@ is still a no-op placeholder (`CloudSyncService`), so it is cosmetic. **What's N
 is intentionally absent (hidden, not disabled) until ui-10 ships the update-notes
 surface and a `lastSeenVersion`.
 
+**Screenshot auto-capture switch (ui-16).** A toggle row sits just below the quick row, bound to `AppSettings.screenshotAutoCaptureEnabled` — the same flag as Settings → Capture (§8.1). Flipping it writes through the settings plumbing (publish → persist → live `ScreenshotWatcher` start/stop), so the user can pause folder-watch screenshot capture from the menu bar without opening Settings. It reflects the current on/off state on every popover open, like the quick-row labels.
+
 ```
 ┌────────────────────────────────────────┐
 │  [icon] last clip preview…   [ Paste ] │  ← masked ▓ if credential / recording
 │  ────────────────────────────────────  │
 │  [Pause]  [Lock]  [Settings]           │  ← quick row (these live ONLY here)
+│  Auto-capture screenshots         (●)  │  ← switch (mirrors Settings → Capture)
 │  ────────────────────────────────────  │
 │  CopyNest · 25 items                   │  ← live count (notExpiredCondition)
 │  Open history…                         │
@@ -285,6 +288,9 @@ The TTL countdown renders from the stored expiry.
 - Times are dimmed (`.tertiary`) so the preview text stays the focus.
 - **Type indicator** has three modes (`Settings.TypeIndicator`): `chip` (icon), `bar` (color
   capsule), and `none` (a plain list with no icon and no color bar; the pin still shows).
+- The selected/hovered row reveals the **inline action cluster** (ui-03): Paste · Pin ·
+  **Move to Secure** (shield) · Delete. Move to Secure reclassifies the row to a secret in
+  place (§6.4); the shield is hidden on rows that are already secret.
 
 The **category pills** (All / Text / Links / Images / Code / Secrets) are
 **SHIPPED** and wired to filtering: tapping a pill sets `activeFilter` on the
@@ -363,9 +369,13 @@ pasting, Pin/Unpin, Set TTL (1h/1d/7d/30d/Keep forever, counted from now), Open
 URL (link rows only, http/https only), Never capture from this app, Show details,
 Delete. All paste/copy entries route through the feature-05 gated funnel, so a
 credential still demands Touch ID. **Pending entries are hidden, not disabled**
-(macOS menus reserve disabled for "not applicable now"): Add tag, Move to Secure,
-Edit before paste, Save to file, and Paste with transform land with their owning
-plans (tags, secure store, edit, save-to-file, feature-06). The row interactions
+(macOS menus reserve disabled for "not applicable now"): Add tag, Edit before paste,
+Save to file, and Paste with transform land with their owning plans (tags, edit,
+save-to-file, feature-06). **Move to Secure** is wired (feature-14): it reclassifies
+the row to the Secrets category in place — keeps its position, masks the content, and
+applies the credential TTL — and switches the active filter to Secrets when needed so
+the row stays on screen. It is also an inline shield button in the row-action cluster
+(ui-17), hidden on rows that are already secret. The row interactions
 folded into ui-02/ui-03/infra-02 remain shipped (body tap, inline cluster, the
 key monitor); the menu reuses those same view-model methods.
 
@@ -615,6 +625,9 @@ which the mockup below predates.
 │   Maximum image size:  [ 10 ▾ ] MB                       │
 │   Larger images will be skipped with a brief notice.     │
 │                                                          │
+│   Auto-capture screenshots saved to disk         (●)     │
+│   Watches your screenshot folder; also in the menu bar.  │
+│                                                          │
 │   ─────────────────────────────────────────              │
 │                                                          │
 │   Never capture from these apps:                         │
@@ -627,6 +640,8 @@ which the mockup below predates.
 │                                                          │
 └──────────────────────────────────────────────────────────┘
 ```
+
+The **Auto-capture screenshots** toggle (`screenshotAutoCaptureEnabled`) is also surfaced as a switch in the menu-bar popover (§5.2, ui-16); both bind to the same setting.
 
 ### 8.2 Settings → Security
 

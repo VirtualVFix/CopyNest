@@ -115,11 +115,13 @@ public final class NoticeCenter: ObservableObject {
     }
 
     /// "Grant" / "Stop watching" succeeded, or access was restored: clear the notice for good.
+    /// A thin convenience over `resolvePermission(id:)` for callers that hold the live notice.
     public func resolve(_ notice: UserNotice) {
-        permissionNotices.removeAll { $0.id == notice.id }
+        resolvePermission(id: notice.id)
     }
 
-    /// Clear a permission notice by id (e.g. the watcher reports a folder is readable again).
+    /// Clear a permission notice by id (e.g. the watcher reports a folder is readable again). The
+    /// single implementation; `resolve(_:)` forwards here.
     public func resolvePermission(id: String) {
         permissionNotices.removeAll { $0.id == id }
     }
@@ -133,5 +135,14 @@ public final class NoticeCenter: ObservableObject {
         mutate { $0.captureClipboardImages = false }
         if advisory?.kind == .oversizedImageSkipped { advisory = nil }
         permissionNotices.removeAll { $0.kind == .clipboardCaptureFailed }
+    }
+
+    /// The folder-access notice's "Turn off folder watching": disable the whole screenshot
+    /// folder-watch feature and clear every folder-access notice it raised. The watcher stops on
+    /// the settings change, so no further access-lost notice fires; this is the "make the prompt
+    /// stop for good" path, distinct from "Stop watching" (which drops just one folder).
+    public func disableFolderWatching() {
+        mutate { $0.screenshotAutoCaptureEnabled = false }
+        permissionNotices.removeAll { $0.kind == .watchedFolderAccessLost }
     }
 }

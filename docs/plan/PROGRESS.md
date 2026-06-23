@@ -45,6 +45,8 @@ honoring every cross-track dependency.
 | 24 | feature-13 iOS companion | F | F12 | blocked |
 | 25 | ui-12 User notifications (+ clipboard image capture toggle & capture fix) | U | U8 | done* |
 | 26 | ui-13 Permissions settings (consolidated grant/revoke section) | U | U1, U9, U12 | todo |
+| 27 | ui-14 Capture-animation by category (per-PrimaryType icon-pulse toggles) | U | U1, U8 | todo |
+| 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | todo |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
 

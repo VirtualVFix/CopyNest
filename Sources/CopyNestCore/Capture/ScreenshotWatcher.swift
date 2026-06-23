@@ -7,31 +7,48 @@
 import AppKit
 import Darwin
 import Foundation
+import os
 
 public actor ScreenshotWatcher {
     public static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "tiff", "tif", "gif"]
 
+    /// Folder-access diagnostics: why a folder's notice was posted or resolved. Metadata only
+    /// (a folder UUID + a fixed reason string), never a path or content. Pairs with the
+    /// AppDelegate "folder-access" grant log so one run shows whether a grant cleared the notice
+    /// or the watcher re-posted it.
+    private static let log = Logger(subsystem: "ai.copynest.CopyNest", category: "folder-access")
+
     public typealias NoticeHandler = @Sendable (UserNotice) -> Void
+    /// Called with a folder id when its access-lost notice should be cleared: the folder became
+    /// readable (access granted), was dropped from watching, or capture was turned off. The
+    /// watcher posts the notice, so the watcher must also resolve it.
+    public typealias ResolveHandler = @Sendable (UUID) -> Void
 
     private let coordinator: CaptureCoordinator
     private var settings: AppSettings
     private let onNotice: NoticeHandler?
+    private let onResolveNotice: ResolveHandler?
     private var folderStates: [UUID: FolderState] = [:]
+    /// Folder ids with an outstanding access-lost notice, so the watcher can clear exactly those
+    /// (and only those) when a folder recovers or leaves, even folders it isn't watching now.
+    private var notifiedFolders: Set<UUID> = []
     private var monotonicChangeCount: Int = 1
     private var isStarted: Bool = false
 
-    public init(coordinator: CaptureCoordinator, settings: AppSettings, onNotice: NoticeHandler? = nil) {
+    public init(coordinator: CaptureCoordinator, settings: AppSettings, onNotice: NoticeHandler? = nil, onResolveNotice: ResolveHandler? = nil) {
         self.coordinator = coordinator
         self.settings = settings
         self.onNotice = onNotice
+        self.onResolveNotice = onResolveNotice
     }
 
     /// Testability hook: bypass security-scoped bookmarks and watch a single URL directly.
     /// Production code path always uses `init(coordinator:settings:)` + `start()`.
-    internal init(coordinator: CaptureCoordinator, settings: AppSettings, directURL: URL, folder: WatchedFolder, onNotice: NoticeHandler? = nil) {
+    internal init(coordinator: CaptureCoordinator, settings: AppSettings, directURL: URL, folder: WatchedFolder, onNotice: NoticeHandler? = nil, onResolveNotice: ResolveHandler? = nil) {
         self.coordinator = coordinator
         self.settings = settings
         self.onNotice = onNotice
+        self.onResolveNotice = onResolveNotice
         let baseline = Self.listImages(at: directURL)
         let state = FolderState(folder: folder, url: directURL, securityScoped: false, lastSeen: baseline, stream: nil)
         self.folderStates = [folder.id: state]
@@ -61,6 +78,11 @@ public actor ScreenshotWatcher {
             release(state)
         }
         folderStates.removeAll()
+        // Capture is off: any outstanding folder-access notice is moot, so clear it. Array()
+        // snapshots so resolveAccessLost can mutate notifiedFolders during the loop.
+        for id in Array(notifiedFolders) {
+            resolveAccessLost(id)
+        }
     }
 
     private func reconcileFolders() async {
@@ -70,6 +92,14 @@ public actor ScreenshotWatcher {
             if let state = folderStates.removeValue(forKey: id) {
                 release(state)
             }
+        }
+
+        // Clear notices for folders no longer in settings. The drop loop above only covers
+        // folders we were actively watching; a folder that LOST access (never entered
+        // folderStates) and is then removed via Settings would otherwise keep its stale notice.
+        // filter() snapshots so resolveAccessLost can mutate notifiedFolders during the loop.
+        for id in notifiedFolders.filter({ !desired.contains($0) }) {
+            resolveAccessLost(id)
         }
 
         for folder in settings.watchedFolders {
@@ -92,7 +122,7 @@ public actor ScreenshotWatcher {
             guard let (resolved, _) = try? FolderAccess.resolve(bookmark: bookmark) else {
                 // Bookmark stale or denied. Leave the entry out and surface a permission notice
                 // so the user can re-grant; without this the screenshot relay silently stops.
-                onNotice?(.watchedFolderAccessLost(folderID: folder.id, folderDisplayName: folder.displayName))
+                postAccessLost(folder, reason: "bookmark-resolve-failed")
                 return
             }
             url = resolved
@@ -104,13 +134,13 @@ public actor ScreenshotWatcher {
             url = Self.realHomeDesktopURL()
             securityScoped = false
         } else {
-            onNotice?(.watchedFolderAccessLost(folderID: folder.id, folderDisplayName: folder.displayName))
+            postAccessLost(folder, reason: "no-bookmark")
             return
         }
 
         guard FileManager.default.isReadableFile(atPath: url.path) else {
             if securityScoped { url.stopAccessingSecurityScopedResource() }
-            onNotice?(.watchedFolderAccessLost(folderID: folder.id, folderDisplayName: folder.displayName))
+            postAccessLost(folder, reason: "not-readable scoped=\(securityScoped)")
             return
         }
 
@@ -121,6 +151,24 @@ public actor ScreenshotWatcher {
         let state = FolderState(folder: folder, url: url, securityScoped: securityScoped, lastSeen: baseline, stream: stream)
         folderStates[folder.id] = state
         stream.start()
+        // Access is confirmed readable: clear any access-lost notice we'd posted for this folder.
+        resolveAccessLost(folder.id)
+    }
+
+    /// Post the access-lost notice and remember the folder, so the watcher can later clear
+    /// exactly this notice once the folder recovers or leaves.
+    private func postAccessLost(_ folder: WatchedFolder, reason: String) {
+        Self.log.error("watcher: post access-lost folder=\(folder.id, privacy: .public) reason=\(reason, privacy: .public)")
+        notifiedFolders.insert(folder.id)
+        onNotice?(.watchedFolderAccessLost(folderID: folder.id, folderDisplayName: folder.displayName))
+    }
+
+    /// Clear the outstanding access-lost notice for a folder, if one was posted. No-op otherwise,
+    /// so a folder that never failed doesn't fire a spurious resolve.
+    private func resolveAccessLost(_ folderID: UUID) {
+        guard notifiedFolders.remove(folderID) != nil else { return }
+        Self.log.info("watcher: resolve access-lost folder=\(folderID, privacy: .public)")
+        onResolveNotice?(folderID)
     }
 
     /// The real (non-container) ~/Desktop, resolved via the password database so it works even

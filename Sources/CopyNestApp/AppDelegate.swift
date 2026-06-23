@@ -22,6 +22,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// (CLAUDE.md §6 telemetry rule; a GRDB description can embed SQL and bound args).
     private static let log = Logger(subsystem: "ai.copynest.CopyNest", category: "maintenance")
 
+    /// Folder-grant diagnostics: which branch the "Grant Access…" flow takes and whether the
+    /// freshly picked bookmark verifies as readable. Metadata only (a folder UUID + booleans),
+    /// never a path or content, so it's safe to leave in. Pairs with the watcher's
+    /// "folder-access" log so one run localizes a stuck access-lost notice to grant vs. notify.
+    private static let grantLog = Logger(subsystem: "ai.copynest.CopyNest", category: "folder-access")
+
     private var menuBar: MenuBarController?
     private var poller: PasteboardPoller?
     private var workspace: WorkspaceObserver?
@@ -211,6 +217,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             settings: settings,
             onNotice: { [weak self] notice in
                 Task { @MainActor in self?.noticeCenter?.post(notice) }
+            },
+            // The watcher is the authority on folder access: it clears its own access-lost notice
+            // once a folder is readable again, dropped, or capture is turned off, so the notice
+            // never lingers past the condition that raised it.
+            onResolveNotice: { [weak self] folderID in
+                Task { @MainActor in
+                    self?.noticeCenter?.resolvePermission(id: UserNotice.watchedFolderAccessLostID(folderID: folderID))
+                }
             }
         )
         self.screenshotWatcher = screenshotWatcher
@@ -343,6 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             Task { await grantWatchedFolderAccess() }
         case .stopWatchingFolder:
             stopWatchingFolderFromNotice()
+        case .disableFolderWatching:
+            noticeCenter.disableFolderWatching()
         }
     }
 
@@ -354,39 +370,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         return (permission, folderID)
     }
 
-    /// "Grant Access…": re-run the directory picker, re-bookmark, replace the folder's stale
-    /// bookmark in settings (same id), and resolve the notice. update(settings:) restarts the
-    /// watcher, so capture resumes without a relaunch.
+    /// "Grant Access…": re-run the directory picker, re-bookmark, and replace the folder's stale
+    /// bookmark in settings (same id). update(settings:) restarts the watcher. We then confirm the
+    /// NEW bookmark actually resolves to a readable folder (the same resolve+access+read the watcher
+    /// uses) and, if so, clear the notice right here. Waiting on the watcher's async reconcile alone
+    /// was unreliable — it left the notice up after a real grant — so we resolve on the verified
+    /// grant and keep the watcher's resolve-on-success only as the backup for grants made outside
+    /// this picker. If the bookmark doesn't grant access, we leave the notice (the watcher re-posts).
     @MainActor
     private func grantWatchedFolderAccess() async {
-        guard let (notice, folderID) = currentFolderNotice() else { return }
+        guard let (notice, folderID) = currentFolderNotice() else {
+            Self.grantLog.info("grant: no current folder notice; nothing to grant")
+            return
+        }
         // The folder was removed from settings since the notice posted (e.g. via Settings): the
         // notice is stale, so clear it rather than prompt a picker that would resurrect a folder
         // the user dropped.
         guard settings.watchedFolders.contains(where: { $0.id == folderID }) else {
+            Self.grantLog.info("grant: folder \(folderID, privacy: .public) gone from settings; resolving stale notice")
             noticeCenter?.resolve(notice)
             return
         }
-        guard
-            let url = await FolderAccess.presentPicker(
-                message: "Choose the folder again so CopyNest can resume capturing screenshots from it."
-            ),
-            let bookmark = try? FolderAccess.makeBookmark(for: url)
-        else { return }
+        guard let url = await FolderAccess.presentPicker(
+            message: "Choose the folder again so CopyNest can resume capturing screenshots from it."
+        ) else {
+            Self.grantLog.info("grant: folder \(folderID, privacy: .public) picker cancelled; notice kept")
+            return
+        }
+        guard let bookmark = try? FolderAccess.makeBookmark(for: url) else {
+            // makeBookmark throwing means security-scoped bookmarking failed (entitlement/sandbox),
+            // not a user cancel. The notice stays and the user gets no feedback -- a real defect.
+            Self.grantLog.error("grant: folder \(folderID, privacy: .public) makeBookmark FAILED; notice kept")
+            return
+        }
         var updated = settings
         // Re-find the index after the async picker; settings may have changed while it was open.
         guard let idx = updated.watchedFolders.firstIndex(where: { $0.id == folderID }) else {
+            Self.grantLog.info("grant: folder \(folderID, privacy: .public) index gone after picker; resolving notice")
             noticeCenter?.resolve(notice)
             return
         }
         updated.watchedFolders[idx].bookmarkData = bookmark
         updated.watchedFolders[idx].displayName = url.lastPathComponent
         update(settings: updated)
-        noticeCenter?.resolve(notice)
+        // Verified grant: the bookmark resolves to a readable directory (the same check the watcher
+        // makes in startWatching), so the access loss is genuinely fixed. Clear the notice now
+        // instead of waiting on the watcher's async reconcile, which didn't reliably clear it.
+        var isStale = false
+        let granted = (try? FolderAccess.withAccess(to: bookmark) { url -> Bool in
+            isStale = (try? FolderAccess.resolve(bookmark: bookmark).isStale) ?? false
+            return FileManager.default.isReadableFile(atPath: url.path)
+        }) ?? false
+        Self.grantLog.info("grant: folder \(folderID, privacy: .public) verified granted=\(granted, privacy: .public) stale=\(isStale, privacy: .public)")
+        if granted { noticeCenter?.resolve(notice) }
     }
 
     /// "Stop watching": drop the folder from settings (restarts the watcher without it) and
-    /// resolve the notice for good.
+    /// resolve the notice for good. Unlike the grant path, resolving here is unconditional: a
+    /// removed folder can't become readable on its own, so we clear it on this runloop tick for
+    /// immediate feedback. The watcher's reconcile-drop sweep also resolves the same id moments
+    /// later — a harmless idempotent no-op, kept so removal via Settings is covered too.
     private func stopWatchingFolderFromNotice() {
         guard let (notice, folderID) = currentFolderNotice() else { return }
         var updated = settings

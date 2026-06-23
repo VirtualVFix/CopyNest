@@ -15,7 +15,8 @@ public enum NoticeAction: Sendable {
     case suppressAdvisory    // "Don't show this again" (advisory only)
     case dismiss             // hide this presentation (Got it / Later / ✕)
     case grantFolderAccess   // re-grant a watched folder
-    case stopWatchingFolder  // remove the watched folder
+    case stopWatchingFolder  // remove this one watched folder
+    case disableFolderWatching // turn off the whole screenshot folder-watch feature
 }
 
 extension UserNotice {
@@ -56,8 +57,13 @@ struct NoticeActionButtons: View {
                 Button("Disable capture") { onAction(.disableCapture) }
             }
         case .watchedFolderAccessLost:
-            Button("Stop watching") { onAction(.stopWatchingFolder) }
+            // Recovery first: "Grant Access…" is the fix the notice asks for. "Stop watching" drops
+            // just this folder; "Turn off folder watching" (last, most destructive) disables the
+            // whole feature so the prompt stops for good (only otherwise reachable via
+            // Settings ▸ Capture).
             Button("Grant Access…") { onAction(.grantFolderAccess) }
+            Button("Stop watching") { onAction(.stopWatchingFolder) }
+            Button("Turn off folder watching") { onAction(.disableFolderWatching) }
         }
     }
 }
