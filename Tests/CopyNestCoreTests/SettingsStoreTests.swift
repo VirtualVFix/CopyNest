@@ -142,10 +142,51 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.load().suppressedNotices, [], "a pre-feature blob loads nothing muted")
     }
 
+    // Fix #3 + #8: a fresh install (no stored blob -> `.default`) watches Desktop and animates
+    // captures. The seeded Desktop entry carries no bookmark yet (granted on first use).
+    func testFreshDefaultWatchesDesktopAndAnimatesCapture() {
+        let d = AppSettings.default
+        XCTAssertTrue(d.screenshotAutoCaptureEnabled, "screenshot folder-watch ships on for fresh installs")
+        XCTAssertTrue(d.captureAnimationEnabled)
+        XCTAssertEqual(d.watchedFolders.count, 1)
+        XCTAssertEqual(d.watchedFolders.first?.isDefault, true)
+        XCTAssertEqual(d.watchedFolders.first?.displayName, "Desktop")
+        XCTAssertNil(d.watchedFolders.first?.bookmarkData, "the seeded default has no bookmark until granted")
+    }
+
+    // Upgrade safety: an existing blob that predates the screenshot fields must NOT have
+    // folder-watch silently switched on, even though fresh installs default it on. The capture
+    // animation, harmless to default on, follows `.default`.
+    func testOldBlobKeepsScreenshotOffButAnimationOn() {
+        let (store, defaults, key) = makeStore()
+        defaults.set(Data(#"{"maxItems": 25}"#.utf8), forKey: key)
+        let loaded = store.load()
+        XCTAssertFalse(loaded.screenshotAutoCaptureEnabled, "upgrade must not silently enable folder-watch")
+        XCTAssertTrue(loaded.watchedFolders.isEmpty)
+        XCTAssertTrue(loaded.captureAnimationEnabled, "a pre-feature blob defaults the animation on")
+    }
+
+    func testDefaultDesktopIsUngrantedSeedEntry() {
+        let desktop = WatchedFolder.defaultDesktop
+        XCTAssertTrue(desktop.isDefault)
+        XCTAssertNil(desktop.bookmarkData)
+        XCTAssertEqual(desktop.displayName, "Desktop")
+    }
+
+    // A legacy WatchedFolder blob (non-optional bookmarkData, no isDefault key) still decodes:
+    // bookmarkData carries through and isDefault defaults to false.
+    func testWatchedFolderDecodesLegacyBlobWithoutIsDefault() throws {
+        let json = #"{"id":"11111111-1111-1111-1111-111111111111","displayName":"Old Shots","bookmarkData":"AQIDBA=="}"#
+        let folder = try JSONDecoder().decode(WatchedFolder.self, from: Data(json.utf8))
+        XCTAssertFalse(folder.isDefault, "a legacy folder blob without isDefault defaults to false")
+        XCTAssertEqual(folder.bookmarkData, Data([1, 2, 3, 4]))
+        XCTAssertEqual(folder.displayName, "Old Shots")
+    }
+
     // These rawValues land in persisted JSON, so reordering or renaming a case would
     // silently break old blobs. Pin them.
     func testViewEnumRawValuesAreStable() {
         XCTAssertEqual(RowDensity.allCases.map(\.rawValue), ["compact", "comfortable", "rich"])
-        XCTAssertEqual(TypeIndicator.allCases.map(\.rawValue), ["chip", "bar"])
+        XCTAssertEqual(TypeIndicator.allCases.map(\.rawValue), ["chip", "bar", "none"])
     }
 }

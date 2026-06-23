@@ -5,6 +5,7 @@
 
 #if canImport(SwiftUI)
 import SwiftUI
+import AppKit
 import CopyNestCore
 
 /// The compact "quick strip": a wide-short horizontal bar of up to `cellCount` cells
@@ -67,7 +68,9 @@ public struct QuickStripView: View {
                         row: row,
                         quickNumber: index + 1,
                         isSelected: viewModel.selectedID == row.id,
-                        isMasked: viewModel.isMaskedForRecording
+                        isMasked: viewModel.isMaskedForRecording,
+                        typeIndicator: viewModel.settings.typeIndicator,
+                        thumbnailProvider: { await viewModel.thumbnail(for: $0) }
                     )
                     .onTapGesture {
                         viewModel.pasteRow(at: index, asPlainText: false)
@@ -82,13 +85,17 @@ public struct QuickStripView: View {
 /// text, then `source · time`. Kept its own small view so `QuickStripView.body` stays
 /// inside the type-checker budget, mirroring how `HistoryRowView` is the list's row.
 /// The cell renders text through the shared `maskedDisplay` gate (never its own `if`),
-/// always uses the icon-chip form (a full-height bar has no meaning in a card), and
-/// acts only on the row index for paste, never on `row.preview`.
+/// uses the icon-chip form (or no icon when the type indicator is `.none`; a full-height
+/// bar has no meaning in a card), and acts only on the row index for paste, never on
+/// `row.preview`. Image cells show the same gated thumbnail the list row does.
 private struct StripCell: View {
     let row: HistoryRow
     let quickNumber: Int
     let isSelected: Bool
     let isMasked: Bool
+    var typeIndicator: TypeIndicator = .chip
+    var thumbnailProvider: ((HistoryRow) async -> NSImage?)? = nil
+    @State private var thumbnail: NSImage?
 
     private static let width: CGFloat = 104
 
@@ -108,11 +115,13 @@ private struct StripCell: View {
 
     private var topRow: some View {
         HStack(spacing: 4) {
-            Image(systemName: row.primaryType.iconName)
-                .font(.system(size: 12))
-                .foregroundStyle(row.primaryType.indicatorColor)
-                .frame(width: 22, height: 22)
-                .background(row.primaryType.indicatorColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+            if typeIndicator != .none {
+                Image(systemName: row.primaryType.iconName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(row.primaryType.indicatorColor)
+                    .frame(width: 22, height: 22)
+                    .background(row.primaryType.indicatorColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+            }
             Spacer(minLength: 0)
             QuickNumberBadge(number: quickNumber)
         }
@@ -128,12 +137,31 @@ private struct StripCell: View {
                 .lineLimit(2)
                 .truncationMode(.tail)
         case .image:
-            // Compact surface: a labeled placeholder, not the full thumbnail (the list row
-            // and detail pane carry the real preview).
-            Label("Image", systemImage: "photo")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            imageThumbnail
+        }
+    }
+
+    /// The cell's image preview: the same gated, cached thumbnail the list row uses, loaded
+    /// lazily. Falls back to a labeled name (with extension) while loading or if decode fails.
+    @ViewBuilder private var imageThumbnail: some View {
+        Group {
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 34, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+            } else {
+                Label(imageDisplayName(for: row), systemImage: "photo")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .task(id: row.id) {
+            guard thumbnail == nil, let thumbnailProvider else { return }
+            thumbnail = await thumbnailProvider(row)
         }
     }
 

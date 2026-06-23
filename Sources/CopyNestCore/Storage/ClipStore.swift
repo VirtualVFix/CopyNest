@@ -58,6 +58,13 @@ public final class ClipStore: ClipStoring {
             try db.create(index: "items_captured_at_idx", on: "items", columns: ["captured_at"])
             try db.create(index: "items_pinned_idx", on: "items", columns: ["pinned"])
         }
+        // v2: a nullable display name for image/file clips (a screenshot's filename, or a
+        // synthesized "Image.png"). Plaintext metadata, same posture as source_app_name.
+        migrator.registerMigration("v2") { db in
+            try db.alter(table: "items") { t in
+                t.add(column: "file_name", .text)
+            }
+        }
         try migrator.migrate(dbQueue)
     }
 
@@ -71,8 +78,8 @@ public final class ClipStore: ClipStoring {
             try db.execute(sql: """
                 INSERT OR REPLACE INTO items
                 (id, captured_at, last_seen_at, expires_at, primary_type, source_bundle_id, source_app_name,
-                 source_device, pinned, redacted, byte_size, content_hash, labels_json, key_id, cloud_state)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 source_device, pinned, redacted, byte_size, content_hash, labels_json, key_id, cloud_state, file_name)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [
                     item.id.uuidString,
                     item.capturedAt.timeIntervalSince1970,
@@ -88,7 +95,8 @@ public final class ClipStore: ClipStoring {
                     item.contentHash,
                     labelsJSON,
                     item.encryption.keyID.uuidString,
-                    item.cloudSyncState.rawValue
+                    item.cloudSyncState.rawValue,
+                    item.fileName
                 ])
 
             for ref in item.contentRefs {

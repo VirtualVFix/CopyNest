@@ -859,6 +859,14 @@ public func maskedDisplay(for row: HistoryRow, isMasked: Bool, revealedText: Str
     return .text(row.preview.isEmpty ? "(empty)" : row.preview)
 }
 
+/// The display name for an image clip: its stored filename (a watched-folder screenshot's real
+/// name, or the synthesized "Image.png" set at capture), falling back to "Image" for an older
+/// row captured before the name column. Plaintext metadata, never clipboard content.
+public func imageDisplayName(for row: HistoryRow) -> String {
+    if let name = row.fileName, !name.isEmpty { return name }
+    return "Image"
+}
+
 /// Whether a row is the masked SHAPE that grows the reveal eye and triggers the
 /// credential paste/reveal gate, derived from the one mask gate (never a second
 /// predicate). `isMasked: false` asks the type/redaction shape only, so a live

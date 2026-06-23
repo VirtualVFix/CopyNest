@@ -136,10 +136,15 @@ The pure `resolve()` + `symbol` mapping is unit-tested; the NSImage composition 
 Wired today: **idle** (no badge), **capturing** (a ~350 ms transient on a real
 capture commit: the base swaps to the filled `doc.on.clipboard.fill` glyph plus a
 green dot, with a short scale pop on the button so it reads as motion, not a glyph
-nobody notices. Driven by the count growing between poll-callback feeds; a
-duplicate/skipped copy does not pulse. The filled glyph is the one deliberate break
-from the otherwise-stable base, since a corner dot alone was too easy to miss),
-**locked** (a gray lock badge from the
+nobody notices. Driven by an EXPLICIT capture-commit signal: `CaptureCoordinator`'s
+`onCapture` hook fires on a fresh insert AND a dedup-bump (re-copying the same thing),
+from every path (poll, clipboard image, folder-watch screenshot); `AppDelegate`'s
+`handleCaptureCommitted` pulses the icon. This replaced the older "count grew between
+feeds" heuristic, which missed folder-watch captures and dedup-bumps. A skipped/dropped
+copy does not pulse. The user can mute the pulse with the "Animate menu-bar icon on copy"
+setting (General); the count + open panel still refresh. The filled glyph is the one
+deliberate break from the otherwise-stable base, since a corner dot alone was too easy to
+miss), **locked** (a gray lock badge from the
 fed `isLocked`), and **updateAvailable** (ui-10: an indigo sparkle when there are
 bundled release notes the user hasn't seen; `updateState(updateAvailable:)` carries
 the flag, computed from `UpdateNotesDecision`, and it clears the moment the notes are
@@ -152,7 +157,7 @@ Idle:        ┌─────────────────┐
              │ … ⌘ 100% [bat] [CN] │   ← [CN] is the clipboard glyph, template-tinted
              └─────────────────┘
 
-Capturing:   [CN]·   (green dot, ~150 ms, only when a new item is committed)
+Capturing:   [CN]·   (filled glyph + green dot + scale pop, ~350 ms, on every committed copy)
 
 Locked:      [CN]L   (gray lock badge; shown whenever isLocked is fed true)
 
@@ -268,8 +273,18 @@ The TTL countdown renders from the stored expiry.
 - The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes.
 - Image rows show an inline decoded thumbnail (aspect-fit, ≤96 pt) in place of the
   preview text, loaded lazily off the encrypted payload and cached (NSCache) so scrolling
-  doesn't re-decrypt; the detail pane shows the full image. A masked/recording-hidden image
-  shows blocks, never a thumbnail. (EXIF stripping is a follow-up, not done in v1.)
+  doesn't re-decrypt; the detail pane shows the full image (with the image's name above it).
+  The quick-strip cells show the SAME gated thumbnail (via the shared `thumbnail(for:)`). A
+  masked/recording-hidden image shows blocks, never a thumbnail. (EXIF stripping is a follow-up,
+  not done in v1.)
+- Image/file clips carry a display name with extension (`HistoryRow.fileName`): a watched-folder
+  screenshot keeps its real filename; a clipboard image with no name gets a synthesized
+  "Image.png" from its best image UTI. It shows in the detail-pane header, the row/strip thumbnail
+  fallback, and the menu-bar popover's last-clip line (which now shows ONE type icon + the name,
+  not a duplicate photo glyph). Plaintext metadata, never clipboard content.
+- Times are dimmed (`.tertiary`) so the preview text stays the focus.
+- **Type indicator** has three modes (`Settings.TypeIndicator`): `chip` (icon), `bar` (color
+  capsule), and `none` (a plain list with no icon and no color bar; the pin still shows).
 
 The **category pills** (All / Text / Links / Images / Code / Secrets) are
 **SHIPPED** and wired to filtering: tapping a pill sets `activeFilter` on the
@@ -815,15 +830,21 @@ the open panel re-renders live, no relaunch.
 │   Type indicator        [ Icon chip              ▾ ]     │
 │   ☑  Inline row actions     Show Paste · Pin · Delete    │
 │   ☐  Quick-strip mode       Open as a compact clip bar   │
-│   ☐  Paste on select        Click pastes when preview off│
+│   ☐  Paste on select        (disabled while preview on)  │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
 ```
 
 New `AppSettings` fields: `previewPaneEnabled` (default true), `rowDensity`
 (`compact`/`comfortable`/`rich`, default comfortable), `typeIndicator`
-(`chip`/`bar`, default chip), `inlineActions` (default true), `quickStripMode`
-(default false), `pasteOnSelect` (default false).
+(`chip`/`bar`/`none`, default chip), `inlineActions` (default true), `quickStripMode`
+(default false), `pasteOnSelect` (default false). The "Animate menu-bar icon on copy"
+toggle (`captureAnimationEnabled`, default true) lives in **General**, not here, since it's
+a menu-bar behavior, not a panel-view option.
+
+**Paste on select** is DISABLED in the UI while the preview pane is on (and inert even if a
+saved blob has it true): a body click can't both paste and drive a master-detail preview, so
+`tapAction()` selects in that combination.
 
 **Paste on select**: with the preview pane off and this on, a click on the row body
 pastes the item and closes the panel. Pin and Delete inline buttons stay exceptions;

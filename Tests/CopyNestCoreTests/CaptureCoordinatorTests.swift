@@ -714,6 +714,27 @@ final class CaptureCoordinatorTests: XCTestCase {
                        "the disable gate wins over the size check")
     }
 
+    // The clipboard-image toggle is independent of folder-watch: a folder-watched screenshot
+    // (gateClipboardImages == false) is still captured when captureClipboardImages is off, since
+    // folder-watch obeys screenshotAutoCaptureEnabled instead.
+    func testFolderWatchImageBypassesClipboardImageGate() async {
+        var settings = AppSettings.default
+        settings.captureClipboardImages = false
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil,
+                                 suggestedName: "Screenshot.png", gateClipboardImages: false)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "a folder-watch screenshot is not gated by the clipboard-image toggle")
+        XCTAssertNil(skip.last, "no clipboardImageDisabled skip for the folder-watch path")
+        XCTAssertNil(failure.last)
+    }
+
     // The capture-path bug fix: a screenshot carrying a huge TIFF AND a fitting PNG must store
     // the PNG, not abort the whole capture on the oversized TIFF.
     func testMultiRepScreenshotKeepsFittingPNGDropsOversizedTIFF() async {
@@ -787,6 +808,106 @@ final class CaptureCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(failure.last, .storeWriteFailed)
         XCTAssertNil(skip.last, "a store failure is a failure, not a skip")
+    }
+
+    // MARK: - onCapture signal (fix #1/#6): every committed capture notifies the UI
+
+    func testOnCaptureFiresOnFreshInsert() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("hello".utf8)])
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onCapture: { captured.record() }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(captured.commits, 1, "a fresh insert signals one capture")
+    }
+
+    func testOnCaptureFiresOnDedupBump() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("again".utf8)])
+        let store = FakeStore()
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onCapture: { captured.record() }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the second identical copy dedupes, not re-inserts")
+        XCTAssertEqual(captured.commits, 2, "re-copying the same content still signals a capture")
+    }
+
+    func testOnCaptureDoesNotFireOnSkip() async {
+        // A concealed marker (skip) and a denied-source skip must NOT signal a capture.
+        let captured = CaptureRecorder()
+        let concealed = FakePasteboard(changeCount: 1,
+                                       types: [PasteboardMarker.concealed.rawValue, PasteboardUTI.utf8PlainText],
+                                       data: [PasteboardUTI.utf8PlainText: Data("secret".utf8)])
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onCapture: { captured.record() }
+        )
+        await coordinator.handle(snapshot: concealed, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(captured.commits, 0, "a skipped item is not a committed capture")
+    }
+
+    // MARK: - fileName (fix #9): a display name with extension for image clips
+
+    func testImageClipFileNameSynthesizedFromUTI() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let store = FakeStore()
+        let coordinator = imageCoordinator(settings: .default, store: store,
+                                           skip: SkipRecorder(), failure: FailureRecorder())
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.fileName, "Image.png",
+                       "a clipboard image with no real name gets a synthesized name with extension")
+    }
+
+    func testSuggestedNamePreservedAsFileName() async {
+        // The folder-watch path passes the real filename; it must survive onto the stored clip.
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let store = FakeStore()
+        let coordinator = imageCoordinator(settings: .default, store: store,
+                                           skip: SkipRecorder(), failure: FailureRecorder())
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil,
+                                 suggestedName: "Screenshot 2026-06-22 at 10.30.png")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.fileName, "Screenshot 2026-06-22 at 10.30.png")
+    }
+
+    func testTextClipHasNilFileName() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertNil(item?.fileName, "a text clip carries no file name")
     }
 }
 

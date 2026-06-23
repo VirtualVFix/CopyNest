@@ -18,6 +18,39 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
     public let byteSize: Int
     public let preview: String
     public let labels: Set<ClassifierLabel>
+    /// Display name for image/file clips (a screenshot's filename or a synthesized "Image.png");
+    /// nil for text. Plaintext metadata, not clipboard content.
+    public let fileName: String?
+
+    // Explicit init so `fileName` can default to nil; otherwise the synthesized memberwise init
+    // would force every existing call site (and test) to pass it.
+    public init(
+        id: UUID,
+        primaryType: PrimaryType,
+        sourceBundleID: String?,
+        sourceAppName: String?,
+        capturedAt: Date,
+        expiresAt: Date?,
+        pinned: Bool,
+        redacted: Bool,
+        byteSize: Int,
+        preview: String,
+        labels: Set<ClassifierLabel>,
+        fileName: String? = nil
+    ) {
+        self.id = id
+        self.primaryType = primaryType
+        self.sourceBundleID = sourceBundleID
+        self.sourceAppName = sourceAppName
+        self.capturedAt = capturedAt
+        self.expiresAt = expiresAt
+        self.pinned = pinned
+        self.redacted = redacted
+        self.byteSize = byteSize
+        self.preview = preview
+        self.labels = labels
+        self.fileName = fileName
+    }
 }
 
 /// The pane/peek's read model. Value-type Sendable so it crosses the HistoryQuery
@@ -48,6 +81,32 @@ public struct ItemDetail: Equatable, Sendable {
     public let capturedAt: Date
     public let expiresAt: Date?
     public let byteSize: Int
+    /// Display name for image/file clips (a screenshot's filename or a synthesized "Image.png");
+    /// nil for text. Plaintext metadata, not clipboard content.
+    public let fileName: String?
+
+    // Explicit init so `fileName` defaults to nil and existing call sites/tests need no change.
+    public init(
+        id: UUID,
+        body: Body,
+        formats: [Format],
+        sourceAppName: String?,
+        sourceBundleID: String?,
+        capturedAt: Date,
+        expiresAt: Date?,
+        byteSize: Int,
+        fileName: String? = nil
+    ) {
+        self.id = id
+        self.body = body
+        self.formats = formats
+        self.sourceAppName = sourceAppName
+        self.sourceBundleID = sourceBundleID
+        self.capturedAt = capturedAt
+        self.expiresAt = expiresAt
+        self.byteSize = byteSize
+        self.fileName = fileName
+    }
 }
 
 public actor HistoryQuery {
@@ -93,7 +152,7 @@ public actor HistoryQuery {
         try await dbQueue.read { db in
             var sql = """
                 SELECT items.id, primary_type, source_bundle_id, source_app_name,
-                       captured_at, expires_at, pinned, redacted, byte_size, labels_json
+                       captured_at, expires_at, pinned, redacted, byte_size, labels_json, file_name
                   FROM items
             """
             var args: [DatabaseValueConvertible] = []
@@ -145,7 +204,8 @@ public actor HistoryQuery {
                     redacted: redacted,
                     byteSize: row["byte_size"],
                     preview: preview,
-                    labels: labels
+                    labels: labels,
+                    fileName: row["file_name"]
                 )
             }
         }
@@ -221,7 +281,7 @@ public actor HistoryQuery {
                 db,
                 sql: """
                     SELECT primary_type, source_bundle_id, source_app_name, captured_at,
-                           expires_at, redacted, byte_size, labels_json FROM items
+                           expires_at, redacted, byte_size, labels_json, file_name FROM items
                      WHERE id = ? AND \(Self.notExpiredCondition)
                     """,
                 arguments: [id.uuidString, now.timeIntervalSince1970]
@@ -259,7 +319,8 @@ public actor HistoryQuery {
                 sourceBundleID: itemRow["source_bundle_id"],
                 capturedAt: Date(timeIntervalSince1970: itemRow["captured_at"]),
                 expiresAt: (itemRow["expires_at"] as Double?).map { Date(timeIntervalSince1970: $0) },
-                byteSize: itemRow["byte_size"]
+                byteSize: itemRow["byte_size"],
+                fileName: itemRow["file_name"]
             )
         }
     }

@@ -50,4 +50,20 @@ public enum PasteboardUTI {
             || uti == "public.heic"
             || uti == "com.compuserve.gif"
     }
+
+    /// The conventional filename extension for a pasteboard UTI (e.g. `public.png` -> "png"),
+    /// used to build a display name for a clipboard image that carries no real filename. Prefers
+    /// the system's `preferredFilenameExtension`, with literal fallbacks for the synthesized UTIs
+    /// the system can't resolve. nil when the UTI maps to no sensible extension.
+    public static func fileExtension(forUTI uti: String) -> String? {
+        if let ext = UTType(uti)?.preferredFilenameExtension { return ext }
+        switch uti {
+        case png: return "png"
+        case tiff: return "tiff"
+        case "public.jpeg": return "jpg"
+        case "public.heic": return "heic"
+        case "com.compuserve.gif": return "gif"
+        default: return nil
+        }
+    }
 }

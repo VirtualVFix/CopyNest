@@ -168,6 +168,17 @@ struct HistoryRowView: View {
                     .frame(maxHeight: .infinity)
             }
             .frame(width: typeSlotWidth, alignment: .leading)
+        case .none:
+            // Plain list: no type icon, no color bar. The pin (a user-set state, not a type
+            // signal) still shows; the slot keeps its width so rows stay aligned.
+            Group {
+                if row.pinned {
+                    Image(systemName: "pin.fill")
+                        .foregroundStyle(.orange)
+                        .font(.system(size: metrics.typeSlotSize * 0.78))
+                }
+            }
+            .frame(width: typeSlotWidth, alignment: .leading)
         }
     }
 
@@ -214,9 +225,11 @@ struct HistoryRowView: View {
                     .frame(maxHeight: metrics.isSingleLine ? 18 : 52, alignment: .leading)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
             } else {
-                Label("Image", systemImage: "photo")
+                Label(imageDisplayName(for: row), systemImage: "photo")
                     .font(.system(size: metrics.previewFontSize))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
         .task(id: row.id) {
@@ -237,7 +250,7 @@ struct HistoryRowView: View {
             }
             separatorDot
             Text(RelativeTimeFormat.age(of: row.capturedAt))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.tertiary)
             separatorDot
             Text(byteSizePretty)
                 .foregroundStyle(.tertiary)
@@ -267,6 +280,7 @@ struct HistoryRowView: View {
             }
             Text(RelativeTimeFormat.age(of: row.capturedAt))
                 .lineLimit(1)
+                .foregroundStyle(.tertiary)
             separatorDot
             Text(byteSizePretty)
         }

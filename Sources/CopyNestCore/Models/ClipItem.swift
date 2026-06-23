@@ -21,6 +21,11 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
     public var classifierLabels: Set<ClassifierLabel>
     public var encryption: EncryptionMetadata
     public var cloudSyncState: CloudSyncState
+    /// A display name for image/file clips: the original filename for a watched-folder
+    /// screenshot, or a synthesized "Image.<ext>" for a clipboard image. nil for text and
+    /// anything without a meaningful name. Plaintext metadata, like `sourceAppName`; never
+    /// clipboard content.
+    public var fileName: String?
 
     public init(
         id: UUID = UUID(),
@@ -37,7 +42,8 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         contentHash: Data,
         classifierLabels: Set<ClassifierLabel> = [],
         encryption: EncryptionMetadata,
-        cloudSyncState: CloudSyncState = .local
+        cloudSyncState: CloudSyncState = .local,
+        fileName: String? = nil
     ) {
         self.id = id
         self.contentRefs = contentRefs
@@ -54,6 +60,7 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         self.classifierLabels = classifierLabels
         self.encryption = encryption
         self.cloudSyncState = cloudSyncState
+        self.fileName = fileName
     }
 }
 

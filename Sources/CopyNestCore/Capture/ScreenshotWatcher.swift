@@ -86,21 +86,54 @@ public actor ScreenshotWatcher {
     }
 
     private func startWatching(_ folder: WatchedFolder) async {
-        do {
-            let (url, _) = try FolderAccess.resolve(bookmark: folder.bookmarkData)
-            let started = url.startAccessingSecurityScopedResource()
-            let baseline = Self.listImages(at: url)
-            let stream = DirectoryStream(url: url) { [weak self] changed in
-                Task { await self?.handleEvent(folderID: folder.id, urls: changed) }
+        let url: URL
+        let securityScoped: Bool
+        if let bookmark = folder.bookmarkData {
+            guard let (resolved, _) = try? FolderAccess.resolve(bookmark: bookmark) else {
+                // Bookmark stale or denied. Leave the entry out and surface a permission notice
+                // so the user can re-grant; without this the screenshot relay silently stops.
+                onNotice?(.watchedFolderAccessLost(folderID: folder.id, folderDisplayName: folder.displayName))
+                return
             }
-            let state = FolderState(folder: folder, url: url, securityScoped: started, lastSeen: baseline, stream: stream)
-            folderStates[folder.id] = state
-            stream.start()
-        } catch {
-            // Bookmark stale or denied. Leave the entry out and surface a permission notice so
-            // the user can re-grant; without this the screenshot relay silently stops.
+            url = resolved
+            securityScoped = url.startAccessingSecurityScopedResource()
+        } else if folder.isDefault {
+            // Seeded default (Desktop) with no granted bookmark yet. Resolve the real path
+            // directly: works in the unsandboxed build; under the sandbox the readability check
+            // below fails and we surface the access-lost notice so the user grants once.
+            url = Self.realHomeDesktopURL()
+            securityScoped = false
+        } else {
             onNotice?(.watchedFolderAccessLost(folderID: folder.id, folderDisplayName: folder.displayName))
+            return
         }
+
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            if securityScoped { url.stopAccessingSecurityScopedResource() }
+            onNotice?(.watchedFolderAccessLost(folderID: folder.id, folderDisplayName: folder.displayName))
+            return
+        }
+
+        let baseline = Self.listImages(at: url)
+        let stream = DirectoryStream(url: url) { [weak self] changed in
+            Task { await self?.handleEvent(folderID: folder.id, urls: changed) }
+        }
+        let state = FolderState(folder: folder, url: url, securityScoped: securityScoped, lastSeen: baseline, stream: stream)
+        folderStates[folder.id] = state
+        stream.start()
+    }
+
+    /// The real (non-container) ~/Desktop, resolved via the password database so it works even
+    /// under the App Sandbox where `NSHomeDirectory()` returns the container. Access still
+    /// requires a grant in the sandboxed build; this only resolves the path to watch.
+    public static func realHomeDesktopURL() -> URL {
+        let home: String
+        if let pw = getpwuid(getuid()) {
+            home = String(cString: pw.pointee.pw_dir)
+        } else {
+            home = NSHomeDirectory()
+        }
+        return URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("Desktop", isDirectory: true)
     }
 
     internal func handleEvent(folderID: UUID, urls: [URL]) async {
@@ -155,7 +188,11 @@ public actor ScreenshotWatcher {
         await coordinator.handle(
             snapshot: snapshot,
             sourceBundleID: sourceBundleID,
-            sourceAppName: sourceAppName
+            sourceAppName: sourceAppName,
+            suggestedName: fileURL.lastPathComponent,
+            // Folder-watch is gated by screenshotAutoCaptureEnabled (this watcher only runs when
+            // it's on); don't also gate it on the clipboard-image toggle, which is independent.
+            gateClipboardImages: false
         )
     }
 

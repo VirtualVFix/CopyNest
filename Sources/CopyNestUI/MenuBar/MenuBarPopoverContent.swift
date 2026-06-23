@@ -89,11 +89,13 @@ struct MenuBarPopoverContent: View {
                 .truncationMode(.tail)
                 .font(.system(size: 12))
         case .image:
-            // Compact surface: a labeled placeholder (the list row + detail pane show the image).
-            Label("Image", systemImage: "photo")
+            // The row already draws the single type icon (lastClipRow). Show just the image's
+            // name with extension here, no second photo glyph.
+            Text(imageDisplayName(for: row))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .truncationMode(.middle)
         }
     }
 

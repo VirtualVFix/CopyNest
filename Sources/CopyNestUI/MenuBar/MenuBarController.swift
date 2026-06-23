@@ -40,10 +40,6 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private var notice: UserNotice?         // ui-12: the live notice to badge + surface, if any
     private let popover = NSPopover()
     private var popoverModel = MenuBarPopoverModel(lastClip: nil)
-    /// The last count fed through updateState, so a real capture (count grew) flashes the
-    /// capturing pulse. nil until the first feed, so the launch seed (nil -> N) does not
-    /// pulse; only an increase between two real feeds does (the plan's count-grew heuristic).
-    private var lastKnownCount: Int?
 
     public private(set) var paused: Bool = false
     public private(set) var itemCount: Int = 0
@@ -78,11 +74,9 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         updateAvailable: Bool,         // ui-10: unseen-notes flag (was a hard-coded-false stub)
         notice: UserNotice? = nil      // ui-12: the notice to badge + show, or nil
     ) {
-        // A real capture is the only thing that grows the visible count between two feeds;
-        // flash the capturing badge on it (skipped/duplicate copies don't grow the count).
-        if let previous = lastKnownCount, itemCount > previous { pulseCapture() }
-        lastKnownCount = itemCount
-
+        // updateState only feeds display state. The capturing pulse is fired explicitly by
+        // AppDelegate's capture-commit hook (gated by the user's animation setting), so a feed
+        // never guesses a capture from the count.
         self.itemCount = itemCount
         self.paused = paused
         self.syncStatus = syncStatus

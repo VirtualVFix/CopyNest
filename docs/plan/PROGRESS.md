@@ -44,6 +44,7 @@ honoring every cross-track dependency.
 | 23 | feature-12 CloudKit E2EE sync | F | provisioning | blocked |
 | 24 | feature-13 iOS companion | F | F12 | blocked |
 | 25 | ui-12 User notifications (+ clipboard image capture toggle & capture fix) | U | U8 | done* |
+| 26 | ui-13 Permissions settings (consolidated grant/revoke section) | U | U1, U9, U12 | todo |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
 

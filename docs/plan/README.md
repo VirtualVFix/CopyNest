@@ -45,6 +45,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 10 | [Update notes](ui-10-update-notes.md) | Done (window form; popover/banner deferred; user live pass pending) | U8 |
 | 11 | [Custom About + Acknowledgements](ui-11-about-window.md) | Done (placeholder Website/Source URLs are TODO(ship); user live pass pending) | U8, U10 |
 | 12 | [User notifications](ui-12-user-notifications.md) | Planned (advisory size-cap skip + permission folder-access; popover + panel banner) | U8 |
+| 13 | [Permissions settings](ui-13-permissions-settings.md) | Planned (consolidated grant/revoke section; status + System Settings deep-links) | U1, U9, U12 |
 
 ## Fix track (inserted)
 

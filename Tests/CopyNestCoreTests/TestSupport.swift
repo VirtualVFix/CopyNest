@@ -49,6 +49,25 @@ final class FailureRecorder: @unchecked Sendable {
     var last: CaptureCoordinator.CaptureFailure? { failures.last }
 }
 
+/// Thread-safe counter for the `@Sendable` `CaptureCoordinator.onCapture` callback (a
+/// committed capture: fresh insert or dedup-bump). Same box pattern as `SkipRecorder`.
+final class CaptureRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func record() {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+    }
+
+    var commits: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+}
+
 /// Thread-safe recorder for the `@Sendable` `ScreenshotWatcher.onNotice` callback.
 final class NoticeRecorder: @unchecked Sendable {
     private let lock = NSLock()

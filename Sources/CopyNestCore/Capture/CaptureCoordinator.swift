@@ -79,6 +79,11 @@ public actor CaptureCoordinator {
 
     public typealias SkipHandler = @Sendable (SkipReason, [String]) -> Void
     public typealias FailureHandler = @Sendable (CaptureFailure, [String]) -> Void
+    /// Fired when a copy is committed to history: a fresh insert OR a dedup-bump of an existing
+    /// row (re-copying the same thing). The single signal the UI uses to refresh the open panel
+    /// and pulse the menu-bar icon, so every capture path (poll, image, folder-watch) is covered.
+    /// Carries nothing (no content), runs off the main actor; the handler hops as needed.
+    public typealias CaptureHandler = @Sendable () -> Void
 
     private var settings: AppSettings
     private let store: ClipStoring
@@ -88,6 +93,7 @@ public actor CaptureCoordinator {
     private let ocr: OCRExtracting?
     private let onSkip: SkipHandler?
     private let onFailure: FailureHandler?
+    private let onCapture: CaptureHandler?
 
     /// The in-flight post-insert OCR task, if any. Internal so tests can await it for
     /// determinism (fix-03 rule: no sleeps). Production is fire-and-forget; the handle
@@ -102,7 +108,8 @@ public actor CaptureCoordinator {
         indexer: SearchIndexing? = nil,
         ocr: OCRExtracting? = nil,
         onSkip: SkipHandler? = nil,
-        onFailure: FailureHandler? = nil
+        onFailure: FailureHandler? = nil,
+        onCapture: CaptureHandler? = nil
     ) {
         self.settings = settings
         self.store = store
@@ -112,13 +119,18 @@ public actor CaptureCoordinator {
         self.ocr = ocr
         self.onSkip = onSkip
         self.onFailure = onFailure
+        self.onCapture = onCapture
     }
 
     public func updateSettings(_ settings: AppSettings) {
         self.settings = settings
     }
 
-    public func handle(snapshot: PasteboardSnapshotting, sourceBundleID: String?, sourceAppName: String?) async {
+    /// `gateClipboardImages` is the clipboard `captureClipboardImages` opt-out: true for the
+    /// pasteboard path (a clipboard image obeys that toggle), false for the folder-watch path,
+    /// which has its own `screenshotAutoCaptureEnabled` gate upstream and must not be re-gated by
+    /// the clipboard toggle (the two are independent settings, CLAUDE.md §6 ui-12).
+    public func handle(snapshot: PasteboardSnapshotting, sourceBundleID: String?, sourceAppName: String?, suggestedName: String? = nil, gateClipboardImages: Bool = true) async {
         // accessBehavior == .alwaysDeny: the user told the OS not to let us read. Stop BEFORE any
         // content read, including the classifier's text read below. This is the hardest stop; we
         // reflect the choice and never write it (the OS owns it). `types()` is metadata only (no
@@ -153,8 +165,9 @@ public actor CaptureCoordinator {
 
         // The user turned off clipboard image/screenshot capture. Gate BEFORE the size check, so
         // a disabled feature never emits an oversize/failure notice. A normal user choice:
-        // logged, never surfaced as a notice.
-        if !settings.captureClipboardImages, hasImageType {
+        // logged, never surfaced as a notice. Skipped for the folder-watch path
+        // (gateClipboardImages == false), which obeys screenshotAutoCaptureEnabled instead.
+        if gateClipboardImages, !settings.captureClipboardImages, hasImageType {
             noteSkip(.clipboardImageDisabled, types)
             return
         }
@@ -223,6 +236,9 @@ public actor CaptureCoordinator {
         let hashDigest = crypto.mac(hashInput)
         if await store.recentHash() == hashDigest {
             try? await store.touchLastSeen(hash: hashDigest)
+            // A re-copy of the same content is still a user copy: signal it so the icon pulses
+            // and the open panel refreshes, even though no new row is added.
+            onCapture?()
             noteSkip(.duplicate, types)
             return
         }
@@ -250,7 +266,8 @@ public actor CaptureCoordinator {
             byteSize: totalBytes,
             contentHash: hashDigest,
             classifierLabels: outcome.labels,
-            encryption: EncryptionMetadata(keyID: crypto.keyID)
+            encryption: EncryptionMetadata(keyID: crypto.keyID),
+            fileName: Self.displayName(suggestedName: suggestedName, primary: primary, refs: refs)
         )
 
         do {
@@ -280,6 +297,9 @@ public actor CaptureCoordinator {
             if let ocr, let imageData = Self.ocrCandidate(item: item, hasPlainText: hasPlainText, ocrEnabled: settings.ocrImageText) {
                 scheduleOCR(ocr: ocr, item: item, imageData: imageData)
             }
+            // Row is inserted and the store is consistent (purge/evict done): signal the UI to
+            // refresh the open panel and pulse the icon. Last so a refresh sees the final state.
+            onCapture?()
         } catch {
             // A store write failed (disk full, read-only, crypto/key trouble): a copy is
             // silently lost otherwise. Log the error TYPE only, never `localizedDescription`
@@ -331,6 +351,19 @@ public actor CaptureCoordinator {
         if uti == PasteboardUTI.url { return .link }
         if hasText, current == .other { return .text }
         return current
+    }
+
+    /// The clip's display name with extension. A watched-folder screenshot keeps its real
+    /// filename (`suggestedName`); a clipboard image with no name gets a synthesized
+    /// "Image.<ext>" from its best image payload (PNG preferred). nil for non-image clips with
+    /// no suggested name. Plaintext metadata only, never content.
+    static func displayName(suggestedName: String?, primary: PrimaryType, refs: [ContentRef]) -> String? {
+        if let suggestedName, !suggestedName.isEmpty { return suggestedName }
+        guard primary == .image else { return nil }
+        let imageUTI = refs.first(where: { $0.uti == PasteboardUTI.png })?.uti
+            ?? refs.first(where: { isImageUTI($0.uti) })?.uti
+        let ext = imageUTI.flatMap(PasteboardUTI.fileExtension(forUTI:)) ?? "png"
+        return "Image.\(ext)"
     }
 
     /// The OCR gate, decided on capture-time facts only. Returns the image bytes to

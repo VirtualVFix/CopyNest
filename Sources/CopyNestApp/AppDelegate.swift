@@ -177,6 +177,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             },
             onFailure: { [weak self] failure, _ in
                 Task { @MainActor in self?.postCaptureFailureNotice(failure) }
+            },
+            // Every committed capture (fresh insert or dedup-bump, from any path) refreshes the
+            // open panel + header count and pulses the icon. Replaces the old count-grew guess.
+            onCapture: { [weak self] in
+                Task { @MainActor in await self?.handleCaptureCommitted() }
             }
         )
         self.coordinator = coordinator
@@ -283,8 +288,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// Refresh the menu-bar header count + popover model from the current store/VM state. The
     /// count is the metadata-only HistoryQuery.count (no decrypt); the last clip is the newest
     /// VISIBLE row from the SAME gated recent() read the panel uses (its preview is already
-    /// empty for a secret). Fed on launch, after every capture, and on popover-open. The
-    /// controller flashes the capturing pulse when the count grew between feeds (a real commit).
+    /// empty for a secret). Fed on launch, after every capture (via handleCaptureCommitted),
+    /// and on popover-open. The capturing pulse is fired separately by the capture-commit hook.
     private func refreshMenuBarCount() {
         guard let query = historyQuery else { return }
         Task { [weak self] in
@@ -674,26 +679,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         await panelVM.reload()
     }
 
+    /// A refresh is running; another commit arrived while it ran, so loop once more.
+    private var captureRefreshInFlight = false
+    private var captureRefreshPending = false
+
+    /// A capture was committed (fresh insert or dedup-bump), from any path. Pulse the menu-bar
+    /// icon (per commit, unless muted), then refresh the open panel + header count. The single
+    /// capture→UI hook. The panel/count refresh is trailing-coalesced: a burst (folder-watch
+    /// drop, rapid re-copy) collapses to one in-flight refresh plus one final pass, so N commits
+    /// don't trigger N store reads, while the last commit still sees final state.
+    @MainActor
+    private func handleCaptureCommitted() async {
+        if settings.captureAnimationEnabled { menuBar?.pulseCapture() }
+        guard !captureRefreshInFlight else { captureRefreshPending = true; return }
+        captureRefreshInFlight = true
+        defer { captureRefreshInFlight = false }
+        repeat {
+            captureRefreshPending = false
+            await refreshPanelIfNeeded()
+            refreshMenuBarCount()
+        } while captureRefreshPending
+    }
+
     /// Starts the pasteboard poll loop. `self` is captured weakly so the running
     /// loop never keeps the delegate alive. Shared by `bootstrap()` and the
     /// resume path of `togglePause()` so both stay in sync — same weak capture and
     /// the same per-tick panel refresh.
     private func startPolling(_ poller: PasteboardPoller, coordinator: CaptureCoordinator) {
         Task {
-            await poller.start { [weak self] snapshot in
-                guard let self else { return }
+            await poller.start { snapshot in
                 let frontmost = await MainActor.run { NSWorkspace.shared.frontmostApplication }
                 await coordinator.handle(
                     snapshot: snapshot,
                     sourceBundleID: frontmost?.bundleIdentifier,
                     sourceAppName: frontmost?.localizedName
                 )
-                await self.refreshPanelIfNeeded()
-                // The poll callback is the one place the app learns a capture happened
-                // (fix-01's observability seam). Refresh the header count here so it tracks
-                // captures, and the controller flashes the capturing pulse when it grows.
-                // The callback runs off the main actor, so hop back to feed the controller.
-                await MainActor.run { self.refreshMenuBarCount() }
+                // No panel/count refresh here: the coordinator's onCapture hook
+                // (handleCaptureCommitted) drives that for EVERY capture path (poll, image,
+                // folder-watch, dedup-bump), so a skip no longer triggers a needless reload.
             }
         }
     }

@@ -103,11 +103,21 @@ struct ViewSettingsControls: View {
         Picker("Type indicator", selection: $settings.typeIndicator) {
             Text("Icon chip").tag(TypeIndicator.chip)
             Text("Color bar").tag(TypeIndicator.bar)
+            Text("None").tag(TypeIndicator.none)
         }
         Toggle("Inline row actions", isOn: $settings.inlineActions)
         Toggle("Quick-strip mode", isOn: $settings.quickStripMode)
         Toggle("Show preview pane", isOn: $settings.previewPaneEnabled)
+        // Paste-on-select can't coexist with the preview pane: a body click can't both paste
+        // and drive a master-detail preview (HistoryPanelViewModel.tapAction already enforces
+        // this), so the toggle is disabled while the pane is on.
         Toggle("Paste on select", isOn: $settings.pasteOnSelect)
+            .disabled(settings.previewPaneEnabled)
+        if settings.previewPaneEnabled {
+            Text("Disabled while the preview pane is on — selecting a row previews it instead.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -132,6 +142,7 @@ private struct GeneralTab: View {
         Form {
             Section {
                 Toggle("Launch CopyNest at login", isOn: $settings.launchAtLogin)
+                Toggle("Animate menu-bar icon on copy", isOn: $settings.captureAnimationEnabled)
             }
             Section("Updates") {
                 // Opt-OUT: ticked = don't auto-pop. Binds to the INVERSE of the stored

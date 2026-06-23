@@ -186,12 +186,13 @@ final class HistoryPanelLockTests: XCTestCase {
         id: UUID = UUID(),
         primaryType: PrimaryType = .text,
         redacted: Bool = false,
-        preview: String = "x"
+        preview: String = "x",
+        fileName: String? = nil
     ) -> HistoryRow {
         HistoryRow(
             id: id, primaryType: primaryType, sourceBundleID: nil, sourceAppName: nil,
             capturedAt: Date(), expiresAt: nil, pinned: false, redacted: redacted,
-            byteSize: 0, preview: preview, labels: []
+            byteSize: 0, preview: preview, labels: [], fileName: fileName
         )
     }
 
@@ -566,6 +567,14 @@ final class HistoryPanelLockTests: XCTestCase {
         if case .image = detailDisplay(for: d, isMasked: true) {
             XCTFail("the recording mask must hide an image detail body")
         }
+    }
+
+    // 20e. The image display name (fix #9): the stored filename when present, else "Image".
+    func testImageDisplayNameUsesFileNameElseFallback() {
+        XCTAssertEqual(imageDisplayName(for: makeRow(primaryType: .image, preview: "", fileName: "shot.png")),
+                       "shot.png")
+        XCTAssertEqual(imageDisplayName(for: makeRow(primaryType: .image, preview: "", fileName: nil)),
+                       "Image", "an unnamed image falls back to a generic label")
     }
 
     // MARK: - Gated paste

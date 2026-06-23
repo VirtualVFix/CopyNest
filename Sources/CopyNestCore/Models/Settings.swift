@@ -39,6 +39,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var inlineActions: Bool
     public var quickStripMode: Bool
     public var pasteOnSelect: Bool
+    /// Whether the menu-bar icon plays a brief pulse when a clip is captured. Default on;
+    /// the user can mute it. Only the animation is gated; the count + open panel still update.
+    public var captureAnimationEnabled: Bool
 
     // Capture-pipeline behavior (feature-09). Opt-in: recognize the text inside
     // newly captured images so search can find them. Default false; see `.default`.
@@ -82,8 +85,11 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.pollingIdleHz = try c.decodeIfPresent(Double.self, forKey: .pollingIdleHz) ?? fallback.pollingIdleHz
         self.pollingBoostHz = try c.decodeIfPresent(Double.self, forKey: .pollingBoostHz) ?? fallback.pollingBoostHz
         self.pollingBoostSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .pollingBoostSeconds) ?? fallback.pollingBoostSeconds
-        self.screenshotAutoCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotAutoCaptureEnabled) ?? fallback.screenshotAutoCaptureEnabled
-        self.watchedFolders = try c.decodeIfPresent([WatchedFolder].self, forKey: .watchedFolders) ?? fallback.watchedFolders
+        // Conservative on absence, deliberately NOT `.default` (which now ships Desktop-on for
+        // fresh installs): an upgrading user whose blob predates these fields must not have
+        // screenshot folder-watch silently switched on. Fresh installs get `.default` (no decode).
+        self.screenshotAutoCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotAutoCaptureEnabled) ?? false
+        self.watchedFolders = try c.decodeIfPresent([WatchedFolder].self, forKey: .watchedFolders) ?? []
         self.captureClipboardImages = try c.decodeIfPresent(Bool.self, forKey: .captureClipboardImages) ?? fallback.captureClipboardImages
         self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? fallback.launchAtLogin
         self.previewPaneEnabled = try c.decodeIfPresent(Bool.self, forKey: .previewPaneEnabled) ?? fallback.previewPaneEnabled
@@ -92,6 +98,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.inlineActions = try c.decodeIfPresent(Bool.self, forKey: .inlineActions) ?? fallback.inlineActions
         self.quickStripMode = try c.decodeIfPresent(Bool.self, forKey: .quickStripMode) ?? fallback.quickStripMode
         self.pasteOnSelect = try c.decodeIfPresent(Bool.self, forKey: .pasteOnSelect) ?? fallback.pasteOnSelect
+        self.captureAnimationEnabled = try c.decodeIfPresent(Bool.self, forKey: .captureAnimationEnabled) ?? fallback.captureAnimationEnabled
         self.ocrImageText = try c.decodeIfPresent(Bool.self, forKey: .ocrImageText) ?? fallback.ocrImageText
         self.suppressedNotices = try c.decodeIfPresent(Set<String>.self, forKey: .suppressedNotices) ?? fallback.suppressedNotices
         self.showUpdateNotesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .showUpdateNotesOnLaunch) ?? fallback.showUpdateNotesOnLaunch
@@ -123,6 +130,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         inlineActions: Bool = true,
         quickStripMode: Bool = false,
         pasteOnSelect: Bool = false,
+        captureAnimationEnabled: Bool = true,
         ocrImageText: Bool = false,
         suppressedNotices: Set<String> = [],
         showUpdateNotesOnLaunch: Bool = true
@@ -152,6 +160,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.inlineActions = inlineActions
         self.quickStripMode = quickStripMode
         self.pasteOnSelect = pasteOnSelect
+        self.captureAnimationEnabled = captureAnimationEnabled
         self.ocrImageText = ocrImageText
         self.suppressedNotices = suppressedNotices
         self.showUpdateNotesOnLaunch = showUpdateNotesOnLaunch
@@ -183,8 +192,12 @@ public struct AppSettings: Codable, Hashable, Sendable {
         pollingIdleHz: 1.0,
         pollingBoostHz: 4.0,
         pollingBoostSeconds: 5.0,
-        screenshotAutoCaptureEnabled: false,
-        watchedFolders: [],
+        // Screenshot folder-watch ships on, watching Desktop (macOS's default screenshot
+        // location). The signed sandbox build needs a one-time Desktop grant; the unbundled
+        // build watches it immediately. A privacy-relevant default, consistent with
+        // captureClipboardImages being opt-out. Disable both here.
+        screenshotAutoCaptureEnabled: true,
+        watchedFolders: [.defaultDesktop],
         // Opt-out, not opt-in: clipboard screenshots are a core use case, so capture is on by
         // default. The user can disable it here or straight from an oversize/failure notice.
         captureClipboardImages: true,
@@ -197,6 +210,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         inlineActions: true,
         quickStripMode: false,
         pasteOnSelect: false,
+        captureAnimationEnabled: true,
         // Consent-first and cost-aware: recognizing text in every image is extra work
         // and extra derived content; the user opts in (CLAUDE.md §6 concealed-by-default).
         ocrImageText: false,
@@ -214,10 +228,10 @@ public enum RowDensity: String, Codable, Hashable, Sendable, CaseIterable {
     case compact, comfortable, rich
 }
 
-/// How a row signals its category: an icon chip (shipped) or a leading color bar
-/// (ui-04). The field is the source of truth; ui-04 renders the bar variant.
+/// How a row signals its category: an icon chip (shipped), a leading color bar (ui-04), or
+/// nothing at all (`none`, a plain text-only list). The field is the source of truth.
 public enum TypeIndicator: String, Codable, Hashable, Sendable, CaseIterable {
-    case chip, bar
+    case chip, bar, none
 }
 
 public enum TTLOption: Codable, Hashable, Sendable {

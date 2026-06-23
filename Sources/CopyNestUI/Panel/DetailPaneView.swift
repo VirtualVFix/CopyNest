@@ -76,13 +76,20 @@ struct DetailPaneView: View {
     /// crash, matching the text path.
     @ViewBuilder private func imageBody(for detail: ItemDetail) -> some View {
         if case .image(let data) = detail.body, let nsImage = NSImage(data: data) {
-            ScrollView {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(detail.fileName ?? "Image")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                ScrollView {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             textBody("(image unreadable)")
         }
