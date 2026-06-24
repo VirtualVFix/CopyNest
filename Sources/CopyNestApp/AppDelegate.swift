@@ -372,11 +372,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// "Grant Access…": re-run the directory picker, re-bookmark, and replace the folder's stale
     /// bookmark in settings (same id). update(settings:) restarts the watcher. We then confirm the
-    /// NEW bookmark actually resolves to a readable folder (the same resolve+access+read the watcher
-    /// uses) and, if so, clear the notice right here. Waiting on the watcher's async reconcile alone
-    /// was unreliable — it left the notice up after a real grant — so we resolve on the verified
-    /// grant and keep the watcher's resolve-on-success only as the backup for grants made outside
-    /// this picker. If the bookmark doesn't grant access, we leave the notice (the watcher re-posts).
+    /// new bookmark is actually usable (FolderAccess.isAccessible: resolves + scope activates + the
+    /// directory lists, the same capability test the watcher uses so they can't disagree). On
+    /// success we clear the notice here rather than waiting on the watcher's async reconcile. On
+    /// failure access genuinely didn't take: we keep the notice and show an error, so the button
+    /// never reads as a silent no-op (the user's recurring complaint).
     @MainActor
     private func grantWatchedFolderAccess() async {
         guard let (notice, folderID) = currentFolderNotice() else {
@@ -398,9 +398,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             return
         }
         guard let bookmark = try? FolderAccess.makeBookmark(for: url) else {
-            // makeBookmark throwing means security-scoped bookmarking failed (entitlement/sandbox),
-            // not a user cancel. The notice stays and the user gets no feedback -- a real defect.
-            Self.grantLog.error("grant: folder \(folderID, privacy: .public) makeBookmark FAILED; notice kept")
+            // makeBookmark throwing means security-scoped bookmarking failed (the app isn't signed
+            // with an effective bookmarks.app-scope entitlement on this machine). Not a user
+            // cancel, so tell the user instead of leaving a dead button + a stuck notice.
+            Self.grantLog.error("grant: folder \(folderID, privacy: .public) makeBookmark FAILED")
+            presentFolderGrantFailed(folderName: url.lastPathComponent)
             return
         }
         var updated = settings
@@ -413,16 +415,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         updated.watchedFolders[idx].bookmarkData = bookmark
         updated.watchedFolders[idx].displayName = url.lastPathComponent
         update(settings: updated)
-        // Verified grant: the bookmark resolves to a readable directory (the same check the watcher
-        // makes in startWatching), so the access loss is genuinely fixed. Clear the notice now
-        // instead of waiting on the watcher's async reconcile, which didn't reliably clear it.
-        var isStale = false
-        let granted = (try? FolderAccess.withAccess(to: bookmark) { url -> Bool in
-            isStale = (try? FolderAccess.resolve(bookmark: bookmark).isStale) ?? false
-            return FileManager.default.isReadableFile(atPath: url.path)
-        }) ?? false
-        Self.grantLog.info("grant: folder \(folderID, privacy: .public) verified granted=\(granted, privacy: .public) stale=\(isStale, privacy: .public)")
-        if granted { noticeCenter?.resolve(notice) }
+        // Verified grant: the bookmark resolves AND the directory lists (the same capability test
+        // the watcher uses, so they can't disagree and re-post what we just cleared). On success
+        // clear the notice now rather than waiting on the watcher's async reconcile. On failure
+        // the access genuinely didn't take, so keep the notice and surface why -- otherwise the
+        // button looks broken (it's the user's recurring complaint).
+        let granted = FolderAccess.isAccessible(bookmark: bookmark)
+        Self.grantLog.info("grant: folder \(folderID, privacy: .public) verified granted=\(granted, privacy: .public)")
+        if granted {
+            noticeCenter?.resolve(notice)
+        } else {
+            presentFolderGrantFailed(folderName: url.lastPathComponent)
+        }
+    }
+
+    /// A folder grant the user actively made didn't take: macOS handed back a folder CopyNest
+    /// still can't read (most often because this build isn't code-signed with effective
+    /// folder-access entitlements). Shown only after a real pick (never on cancel), so
+    /// "Grant Access…" never reads as a silent no-op. The access-lost notice stays up on purpose:
+    /// access really did fail, and the user can retry or turn folder watching off from it.
+    private func presentFolderGrantFailed(folderName: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "CopyNest still can’t read “\(folderName)”."
+        alert.informativeText = """
+            macOS didn’t grant access to that folder, so screenshot capture from it can’t resume. \
+            Try choosing it again, or turn off folder watching. If this keeps happening, the app \
+            may not be signed with folder-access permissions on this Mac.
+            """
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     /// "Stop watching": drop the folder from settings (restarts the watcher without it) and

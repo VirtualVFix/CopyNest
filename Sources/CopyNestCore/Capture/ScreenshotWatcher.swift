@@ -138,9 +138,14 @@ public actor ScreenshotWatcher {
             return
         }
 
-        guard FileManager.default.isReadableFile(atPath: url.path) else {
+        // Capability test, not a POSIX R_OK: actually list the directory. isReadableFile can
+        // return false for a security-scoped dir even when the scope is active, which would
+        // (wrongly) re-post an access-lost notice the user just cleared. Listing is also exactly
+        // what the relay needs, and matches FolderAccess.isAccessible so grant-verify and the
+        // watcher never disagree about the same bookmark.
+        guard (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil else {
             if securityScoped { url.stopAccessingSecurityScopedResource() }
-            postAccessLost(folder, reason: "not-readable scoped=\(securityScoped)")
+            postAccessLost(folder, reason: "not-listable scoped=\(securityScoped)")
             return
         }
 

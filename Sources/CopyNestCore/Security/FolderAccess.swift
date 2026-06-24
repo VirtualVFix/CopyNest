@@ -50,6 +50,17 @@ public enum FolderAccess {
         defer { if started { url.stopAccessingSecurityScopedResource() } }
         return try body(url)
     }
+
+    /// Whether the folder behind `bookmark` is actually usable right now: it resolves, its
+    /// security scope activates, and the directory lists. Stricter than `isReadableFile` (a POSIX
+    /// `R_OK` that can return true for a path the sandbox still blocks, or false for a
+    /// security-scoped dir whose scope wasn't active) -- listing is the capability the watcher
+    /// needs, so grant-verification and the watcher reach the same verdict for the same bookmark.
+    public static func isAccessible(bookmark: Data) -> Bool {
+        ((try? withAccess(to: bookmark) { url in
+            (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil
+        }) ?? false)
+    }
 }
 
 extension NSOpenPanel {

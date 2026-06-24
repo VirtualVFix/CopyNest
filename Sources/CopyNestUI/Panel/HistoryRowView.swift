@@ -249,7 +249,7 @@ struct HistoryRowView: View {
                     .foregroundStyle(.secondary)
             }
             separatorDot
-            Text(RelativeTimeFormat.age(of: row.capturedAt))
+            RelativeAgeText(capturedAt: row.capturedAt)
                 .foregroundStyle(.tertiary)
             separatorDot
             Text(byteSizePretty)
@@ -261,7 +261,9 @@ struct HistoryRowView: View {
                 } icon: {
                     Image(systemName: "timer")
                 }
-                .foregroundStyle(.orange)
+                // Gray, not orange: the TTL is ambient metadata, not a warning. Matches the
+                // muted age/size next to it so the row's preview stays the focal point.
+                .foregroundStyle(.tertiary)
             }
         }
         .font(.system(size: 11))
@@ -278,7 +280,7 @@ struct HistoryRowView: View {
                     .layoutPriority(-1)
                 separatorDot
             }
-            Text(RelativeTimeFormat.age(of: row.capturedAt))
+            RelativeAgeText(capturedAt: row.capturedAt)
                 .lineLimit(1)
                 .foregroundStyle(.tertiary)
             separatorDot

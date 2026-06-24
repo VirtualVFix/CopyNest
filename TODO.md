@@ -1,6 +1,6 @@
 # TODO list
 
-- [ ] Fix Pin
+- [ ] Fix Pin system
 - [ ] Implement past transform
 - [ ] Fix Quick Strip offsets to fit iamges preview
-- [ ] 
+- [ ] Fix preview page

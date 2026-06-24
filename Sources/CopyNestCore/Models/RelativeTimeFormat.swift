@@ -5,14 +5,44 @@
 
 import Foundation
 
-/// Compact single-unit time strings for the history panel. Deliberately coarse:
-/// one unit, no locale phrasing, so rows stay scannable. Buckets are 1-59s, 1-59m,
-/// 1-23h, 1-99d; the day bucket is capped at 99d.
+/// Compact single-unit time strings for the history panel. Deliberately coarse: one short token,
+/// no locale phrasing, so rows stay scannable. The age column coarsens as a clip ages, which also
+/// means it changes rarely (the panel refreshes it once per boundary, see `nextAgeBoundary`).
 public enum RelativeTimeFormat {
-    /// How long ago `date` was, e.g. "5m ago". Floored at "1s ago" so a just-copied
-    /// item (or a clock-skewed future `date`) never shows 0 or a negative.
+    /// How old `date` is, as a row label: "now" (<=15s), "<1m" (<60s), "Nm" (<60m), "Nh" (<24h),
+    /// "Nd" (<=99d), ">99d" beyond. No "ago" suffix. A clock-skewed future `date` reads "now".
     public static func age(of date: Date, now: Date = Date()) -> String {
-        unit(now.timeIntervalSince(date)) + " ago"
+        let elapsed = now.timeIntervalSince(date)
+        if elapsed <= 15 { return "now" }
+        if elapsed < 60 { return "<1m" }
+        let minutes = Int(elapsed) / 60
+        if minutes < 60 { return "\(minutes)m" }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours)h" }
+        let days = hours / 24
+        if days <= 99 { return "\(days)d" }
+        return ">99d"
+    }
+
+    /// The next instant at which `age(of: date)` would change, so the panel can schedule exactly
+    /// one refresh per boundary instead of polling: 15s (now -> "<1m"), then each whole minute,
+    /// each whole hour, each whole day. Returns nil once the age is terminal (">99d"): there is no
+    /// later boundary, so nothing more to schedule.
+    public static func nextAgeBoundary(of date: Date, now: Date = Date()) -> Date? {
+        let elapsed = now.timeIntervalSince(date)
+        if elapsed < 15 { return date.addingTimeInterval(15) }
+        if elapsed < 60 { return date.addingTimeInterval(60) }
+        if elapsed < 3600 {
+            let nextMinute = floor(elapsed / 60) + 1
+            return date.addingTimeInterval(nextMinute * 60)
+        }
+        if elapsed < 86_400 {
+            let nextHour = floor(elapsed / 3600) + 1
+            return date.addingTimeInterval(nextHour * 3600)
+        }
+        let days = floor(elapsed / 86_400)
+        if days < 99 { return date.addingTimeInterval((days + 1) * 86_400) }
+        return nil
     }
 
     /// Time left until `date`, bare (no "ago"/"in"), for TTL countdowns: "42s", "3h".
