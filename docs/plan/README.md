@@ -29,6 +29,8 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 12 | [CloudKit E2EE sync](feature-12-cloudkit-sync.md) | Stub | provisioning |
 | 13 | [iOS companion](feature-13-ios-companion.md) | Planned | F12 |
 | 14 | [Move to Secure reclassify](feature-14-move-to-secure-reclassify.md) | Planned | none |
+| 15 | [Generic notice engine (actions as data)](feature-15-notice-engine.md) | Planned (notice rebuild; refactors ui-12 core) | none |
+| 16 | [Notice + app log store](feature-16-notice-log-store.md) | Planned (notice rebuild; backs ui-19 Logs) | F15 |
 
 ## UI track
 
@@ -51,6 +53,8 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Planned (start dormant, notify instead of prompting; defer SR detector + gate clipboard reads on consent) | U12, U13 |
 | 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Planned | U8 |
 | 17 | [Inline Move to Secure + filter follow](ui-17-inline-move-to-secure.md) | Planned | U3, U7, F14 |
+| 18 | [Notice rendering across surfaces](ui-18-notice-rendering.md) | Planned (notice rebuild; click-to-popover, truncation, close-vs-retrigger) | F15, U8 |
+| 19 | [Settings ▸ Logs section](ui-19-settings-logs.md) | Planned (notice rebuild; metadata-only audit view) | F16, U9 |
 
 ## Fix track (inserted)
 

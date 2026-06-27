@@ -1,0 +1,40 @@
+{
+  "skill_name": "copynest-docs",
+  "evals": [
+    {
+      "id": 0,
+      "name": "document-changed-component",
+      "prompt": "I just finished the move-to-secure reclassify feature in CopyNestCore/Storage and the inline shield in the panel. Update the docs to match.",
+      "expected_output": "Triggers copynest-docs. Diffs the change, maps it to storage-arch.md and ui-panel-arch.md under docs/components/ (creating them if missing), documents the new ClipStore mutation + VM intent with security invariants, adds the wiki-link TOC + Links + a mermaid diagram, cross-links the two docs and the owning plan, follows the ~/.claude/CLAUDE.md md rules and humanize style, and verifies links resolve. No real secrets in examples.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "split-monolith-by-component",
+      "prompt": "Our docs/design.md is a giant file. Split out per-component architecture docs for capture, storage, and security, with diagrams and cross-links, and keep design.md as the overview.",
+      "expected_output": "Triggers copynest-docs. Creates docs/components/{capture,storage,security}-arch.md following the md rules (tags, wiki-TOC, Links, metadata footer), each with a mermaid architecture diagram and the security invariants, cross-links them to each other and back to design.md, adds docs/components/README.md as the index, and updates design.md to link out without wholesale-reformatting it.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "add-diagram-and-crosslinks",
+      "prompt": "Add a mermaid diagram of the capture pipeline (poll -> detect -> skip/classify -> read -> seal -> store) and cross-link it from the storage and security docs.",
+      "expected_output": "Triggers copynest-docs. Adds a valid flowchart TD mermaid diagram that makes the detect-before-read ordering explicit, places it in the capture component doc, and adds wiki-links from storage-arch.md and security-arch.md. Verifies the mermaid parses and the links resolve.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "negative-code-comment",
+      "prompt": "Add a doc comment to the CryptoBox.seal function explaining the AAD.",
+      "expected_output": "Should NOT trigger copynest-docs. This is an in-source code comment, not docs/ markdown. copynest-docs is for the docs/ tree.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "name": "negative-readme-prose-only",
+      "prompt": "Reword the first paragraph of the top-level README to sound less robotic.",
+      "expected_output": "Borderline / should NOT strongly trigger copynest-docs. It's a humanize tweak to a single non-docs/ file; the humanize style applies but this isn't a component-doc generation/update task.",
+      "files": []
+    }
+  ]
+}

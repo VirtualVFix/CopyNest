@@ -1,6 +1,6 @@
 # Feature 08 · NaturalLanguage PII tagging
 
-**Track:** Feature  **Order:** 8  **Status:** Planned  **Depends on:** none
+**Track:** Feature  **Order:** 8  **Status:** Done* (2026-06-14; tag-only, masking policy → feature-08b; user live pass pending; see PROGRESS.md)  **Depends on:** none
 
 ## Goal
 

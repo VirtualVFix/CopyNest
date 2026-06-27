@@ -558,6 +558,18 @@ notice, nothing logged with content.** Locations:
 `MenuBar/MenuBarIconState.swift`; re-grant via `Security/FolderAccess.swift` +
 `Settings/WatchedFoldersList.swift`.
 
+**Notice rebuild** (planned, feature-15 / feature-16 / ui-18 / ui-19): ui-12 shipped with
+the action buttons hardcoded per kind in `NoticeActionButtons`. The rebuild (spec:
+`docs/prompts/prompts.md` "Notification rebuild") makes the engine generic — each kind
+declares its actions as data (`NoticeActionDescriptor` on `UserNotice`, no per-kind UI
+switch); actions render across popover/menu/history with label truncation; a notice click
+opens the popover and removes it from the compact surfaces, re-triggerable via a new
+`acknowledge` state kept distinct from `suppress`; and a metadata-only `LogStore`
+(`CopyNestCore/Logging/`) plus a Settings ▸ Logs section records every notice + action +
+selected app log/errors. Same invariants: metadata only (the Logs too), no permission kind
+in `suppressedNotices`, Core UI-free with injectable handlers/sinks. See the plan files and
+`docs/plan/PROGRESS.md`.
+
 ---
 
 ## 11. Sync & cross-device (area G)

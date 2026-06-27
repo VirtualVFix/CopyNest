@@ -1,6 +1,6 @@
 # UI 11 · Custom About + Acknowledgements
 
-**Track:** UI  **Order:** 11  **Status:** Partial  **Depends on:** U8 (About menu item), U10 (What's New)
+**Track:** UI  **Order:** 11  **Status:** Done* (2026-06-14; placeholder Website/Source URLs are TODO(ship); user live pass pending; see PROGRESS.md)  **Depends on:** U8 (About menu item), U10 (What's New)
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # UI 02 · Quick numbers + minimal chrome
 
-**Track:** UI  **Order:** 2  **Status:** Planned  **Depends on:** none
+**Track:** UI  **Order:** 2  **Status:** Done* (2026-06-09; filter-fold step deferred; user live pass pending; see PROGRESS.md)  **Depends on:** none
 
 ## Goal
 

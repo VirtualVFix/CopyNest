@@ -1,6 +1,6 @@
 # Feature 10 · SQLCipher whole-DB encryption
 
-**Track:** Feature  **Order:** 10  **Status:** Planned  **Depends on:** none
+**Track:** Feature  **Order:** 10  **Status:** Blocked (feasibility proven; needs a GRDB-fork strategy decision; see PROGRESS.md + the -detailed plan)  **Depends on:** none
 
 ## Goal
 

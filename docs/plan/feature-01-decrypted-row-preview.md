@@ -1,6 +1,6 @@
 # Feature 01 · Decrypted row preview
 
-**Track:** Feature  **Order:** 1  **Status:** Planned  **Depends on:** none
+**Track:** Feature  **Order:** 1  **Status:** Done (2026-06-09, see PROGRESS.md)  **Depends on:** none
 
 ## Goal
 

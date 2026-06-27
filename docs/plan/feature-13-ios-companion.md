@@ -1,6 +1,6 @@
 # Feature 13 · iOS companion
 
-**Track:** Feature  **Order:** 13  **Status:** Planned  **Depends on:** F12 (sync)
+**Track:** Feature  **Order:** 13  **Status:** Blocked (depends on F12 + provisioning; see PROGRESS.md)  **Depends on:** F12 (sync)
 
 ## Goal
 

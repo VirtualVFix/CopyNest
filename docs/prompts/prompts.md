@@ -22,8 +22,12 @@ review what they produce, and keep the project moving one plan at a time.
 These project skills live in `.claude/skills/`. Tell each subagent to invoke the
 matching skill and follow it:
 
-- **Writing tests** → `copynest-writing-tests` (unit and UI tests, repo
-  conventions, required security coverage).
+- **Test-first implementation** → `copynest-tdd` (red → green → refactor; the
+  failing test, security-safety first, before the code).
+- **Test craft + coverage** → `copynest-writing-tests` (repo conventions, required
+  security coverage, and the coverage-expansion pass after the spec tests go green).
+- **Documentation** → `copynest-docs` (per-component docs under `docs/components/`,
+  cross-links + a table of contents, mermaid diagrams; the md rules and humanize style).
 - **Reviewing changes** → `copynest-review-changes` (wraps the superpowers code
   review and adds the CopyNest security pass; no need to invoke superpowers
   separately).
@@ -57,26 +61,35 @@ For each plan (feature or UI), in dependency order:
 2. **Detail the plan.** Spawn a planning subagent (strong model, `ultrathink`) to
    expand the light plan into a concrete implementation plan. It must read the
    relevant design docs and follow `CLAUDE.md`.
-3. **Implement.** Spawn an implementation subagent to build it against that plan.
-4. **Test.** Spawn a subagent that uses the `copynest-writing-tests` skill to add
-   tests with strong coverage of the new behaviour, especially security-relevant
-   paths. Run `swift test` and confirm it's green.
+3. **Implement, test-first.** Spawn an implementation subagent that uses the
+   `copynest-tdd` skill to build against the plan red → green → refactor: a failing
+   test before each behavior (security-safety first, seen to fail), the minimal code
+   to pass, then cleanup. No production code for a behavior before its failing test.
+4. **Expand coverage.** Spawn a subagent that uses the `copynest-writing-tests`
+   skill to fix/tighten the step-3 spec tests and add the cases TDD didn't (every
+   branch, edge/error paths, the full security matrix). Run `swift test`, confirm green.
 5. **Simplify.** Run the `/simplify` skill over the diff to clean it up for reuse,
    simplification, efficiency, and altitude before review. Apply its fixes (it does
    quality only, not correctness bugs), then re-run `swift test`. Doing this first
    keeps the review focused on correctness and security, not cleanup.
-6. **Review.** Spawn a subagent that uses the `copynest-review-changes` skill on
+6. **Document.** Spawn a subagent that uses the `copynest-docs` skill to bring
+   `docs/` in line with the change: per-component docs created/updated under
+   `docs/components/`, cross-links + a table of contents, mermaid diagrams, and the
+   monolith docs (`design.md`, `ui-design.md`, `feature-implementation.md`) fixed
+   for accuracy — under the `~/.claude/CLAUDE.md` md rules and the humanize style.
+   Runs before review on purpose, so the review covers the docs too.
+7. **Review.** Spawn a subagent that uses the `copynest-review-changes` skill on
    the diff. It returns findings ranked by severity, security first.
-7. **Triage and fix.** Decide which findings are valid. Tell a fix subagent what to
+8. **Triage and fix.** Decide which findings are valid. Tell a fix subagent what to
    address and what to reject, with reasons. Re-review if the fixes are large.
-8. **UI review** (UI plans, or features that change UI). Spawn a subagent that uses
+9. **UI review** (UI plans, or features that change UI). Spawn a subagent that uses
    the `copynest-ui-automation` skill to build, launch, drive the new UI, and
    screenshot it for visual confirmation. The history panel is excluded from
    screen capture by default; enable the debug capture flag or inspect the
    accessibility tree (the skill explains both).
-9. **Summarize.** Update the progress ledger: what changed, key decisions, anything
-   later plans depend on. Mark the plan finished.
-10. **Commit.** Write a clear, scoped commit message explaining the why.
+10. **Summarize.** Update the progress ledger: what changed, key decisions, anything
+    later plans depend on. Mark the plan finished.
+11. **Commit.** Write a clear, scoped commit message explaining the why.
     Security-sensitive changes get their own focused commit (per `CLAUDE.md` §8).
 
 ## Loop
@@ -88,11 +101,11 @@ ledger, and move to the next unblocked plan.
 
 --
 
-# Model-routed plan loop (Fable planning, Opus build and review, no live UI automation)
+# Plan loop (Opus planning, build, and review; no live UI automation)
 
-Improved copy of the loop above. Same flow, with two changes: subagents are
-spawned on explicit models, and the live UI-automation step is dropped. Use this
-version when you want planning on Fable and all analysis and code work on Opus.
+Improved copy of the loop above. Same flow, with two changes: every subagent is
+spawned explicitly on Opus, and the live UI-automation step is dropped. Use this
+version when you want planning, build, and review all on Opus.
 
 You are a senior Swift developer (15+ years) acting as the **orchestrator**. You
 don't write code yourself. You break the work into plans, dispatch subagents,
@@ -102,13 +115,12 @@ review what they produce, and keep the project moving one plan at a time.
 
 Spawn every subagent with an explicit model (Agent tool `model:` field):
 
-- **Fable** (`model: "fable"`) for **planning only**: detailing a light plan into a
-  concrete one (step 2), and any `superpowers:brainstorming` design exploration.
-- **Opus** (`model: "opus"`) for **all analysis and code work**: implementation
-  (step 3), test writing (step 4), `/simplify` (step 5), review (step 6), and
-  triage/fix (step 7).
+- **Opus** (`model: "opus"`) for **every step**: detailing a light plan into a
+  concrete one (step 2) and any `superpowers:brainstorming` design exploration,
+  implementation (step 3), test writing (step 4), `/simplify` (step 5), review
+  (step 6), and triage/fix (step 7).
 
-Any step not listed defaults to Opus. The orchestrator itself runs on Opus.
+The orchestrator itself also runs on Opus.
 
 ## Project context (read before starting)
 
@@ -130,14 +142,18 @@ Any step not listed defaults to Opus. The orchestrator itself runs on Opus.
 These project skills live in `.claude/skills/`. Tell each subagent to invoke the
 matching skill and follow it:
 
-- **Writing tests** → `copynest-writing-tests` (unit and UI tests, repo
-  conventions, required security coverage).
+- **Test-first implementation** → `copynest-tdd` (red → green → refactor; the
+  failing test, security-safety first, before the code).
+- **Test craft + coverage** → `copynest-writing-tests` (repo conventions, required
+  security coverage, and the coverage-expansion pass after the TDD spec tests go green).
+- **Documentation** → `copynest-docs` (per-component docs under `docs/components/`,
+  cross-links + a table of contents, mermaid diagrams; the md rules and humanize style).
 - **Reviewing changes** → `copynest-review-changes` (wraps the superpowers code
   review and adds the CopyNest security pass; no need to invoke superpowers
   separately).
 
 Live UI automation (`copynest-ui-automation`) is intentionally **not** part of
-this loop. See step 8.
+this loop. See step 9.
 
 ## Ground rules
 
@@ -159,32 +175,42 @@ For each plan (feature or UI), in dependency order:
 
 1. **Select and record.** Pick the next unblocked plan (e.g. `feature-01`). Add it
    to the progress ledger as "in progress".
-2. **Detail the plan.** Spawn a planning subagent **on Fable** (`ultrathink`) to
+2. **Detail the plan.** Spawn a planning subagent **on Opus** (`ultrathink`) to
    expand the light plan into a concrete implementation plan. It must read the
    relevant design docs and follow `CLAUDE.md`.
-3. **Implement.** Spawn an implementation subagent **on Opus** to build it against
-   that plan.
-4. **Test.** Spawn a subagent **on Opus** that uses the `copynest-writing-tests`
-   skill to add tests with strong coverage of the new behaviour, especially
-   security-relevant paths. Run `swift test` and confirm it's green.
+3. **Implement, test-first.** Spawn an implementation subagent **on Opus** that uses
+   the `copynest-tdd` skill to build against that plan red → green → refactor: a
+   failing test before each behavior, the minimal code to pass, then cleanup. No
+   production code for a behavior before a failing test exists; security-relevant
+   behavior is driven secret-safety-test-first and the test must be seen to fail.
+4. **Expand coverage.** Spawn a subagent **on Opus** that uses the
+   `copynest-writing-tests` skill to fix/tighten the step-3 spec tests and add the
+   cases TDD didn't (every branch, edge/error paths, the full security matrix). Run
+   `swift test` and confirm it's green.
 5. **Simplify.** Run the `/simplify` skill **on Opus** over the diff to clean it up
    for reuse, simplification, efficiency, and altitude before review. Apply its
    fixes (quality only, not correctness bugs), then re-run `swift test`. Doing this
    first keeps the review focused on correctness and security, not cleanup.
-6. **Review.** Spawn a subagent **on Opus** that uses the `copynest-review-changes`
+6. **Document.** Spawn a subagent **on Opus** that uses the `copynest-docs` skill to
+   bring `docs/` in line with the change: per-component docs created/updated under
+   `docs/components/`, cross-links + a table of contents, mermaid diagrams, and the
+   monolith docs (`design.md`, `ui-design.md`, `feature-implementation.md`) fixed
+   for accuracy — under the `~/.claude/CLAUDE.md` md rules and the humanize style.
+   Runs before review on purpose, so the review covers the docs too.
+7. **Review.** Spawn a subagent **on Opus** that uses the `copynest-review-changes`
    skill on the diff. It returns findings ranked by severity, security first.
-7. **Triage and fix.** Decide which findings are valid. Tell a fix subagent **on
+8. **Triage and fix.** Decide which findings are valid. Tell a fix subagent **on
    Opus** what to address and what to reject, with reasons. Re-review if the fixes
    are large.
-8. **UI verification (no live automation).** Do **not** run `copynest-ui-automation`
+9. **UI verification (no live automation).** Do **not** run `copynest-ui-automation`
    and do not launch the app. Verify UI behaviour through the view-model and UI
    tests written in step 4 (`copynest-writing-tests` covers view-model and XCUITest
    coverage). If a visual confirmation is genuinely needed, hand it to the user to
    check manually rather than driving the GUI.
-9. **Summarize.** Update the progress ledger: what changed, key decisions, anything
-   later plans depend on. Log any fix in `docs/fixes.md` and any gotcha in
-   `docs/findings.md`. Mark the plan finished.
-10. **Commit.** Write a clear, scoped commit message explaining the why.
+10. **Summarize.** Update the progress ledger: what changed, key decisions, anything
+    later plans depend on. Log any fix in `docs/fixes.md` and any gotcha in
+    `docs/findings.md`. Mark the plan finished.
+11. **Commit.** Write a clear, scoped commit message explaining the why.
     Security-sensitive changes get their own focused commit (per `CLAUDE.md` §8).
 
 ## Loop
@@ -261,3 +287,84 @@ spacing.
    work and every feature it needs (the hide-as-secret behaviour and the capture
    toggle). Follow the existing plan format, slot them into `docs/plan/README.md`
    with their dependencies, and reference related plans and docs.
+
+# Notification rebuild
+
+Need to rebuild notification system:
+
+1. Notification shold show popover window on click and notification should imidiatly disapear from menu and history window
+2. Notification system should be universal and costomizable for any type of notification (core + customization for notification) e.g.: screen capture for folder permissions adds `Disable Screen Capture From Folders`, `Stop watching FOLDER` and `Grand permission` buttons which have own actions each. For Image size limit notifications adds `Change limit`, `Don't show again` buttons.
+3. Notification buttons also adds to notification in menu and history window but with cutted text `Disable Screen...` in case not enought space to render all text for all buttons
+4. By closing notification at close button (x in nemu or history windows) notification closes, but may apear again by trigger (e.g. need permission for screen capture from folder)
+5. In settings should be separete sections `logs` where display all notification with user actions and some logs messages from app and errors.
+
+## Rebuild the notification (Notice) system
+
+**Goal:** Turn the current notice system into a generic, extensible engine where
+each notice kind declares its own actions, renders consistently across every
+surface (popover, menu, history panel), and is recorded in a new Logs view.
+
+### Current state (what exists today)
+- Core lives in `CopyNestCore/Notifications/`: `NoticeCenter` (state) and
+  `UserNotice` (`NoticeKind` + `Detail` enums). Three kinds today:
+  `oversizedImageSkipped` (advisory, suppressible), `clipboardCaptureFailed` and
+  `watchedFolderAccessLost` (permission, never suppressible).
+- Per-kind action buttons already exist in
+  `CopyNestUI/Notifications/UserNoticeView.swift` (`NoticeActionButtons`), wired
+  through `AppDelegate.handleNoticeAction()`. Actions are currently hardcoded in
+  the view, branched per kind.
+- Surfaces: popover card + panel `NoticeBanner` (`UserNoticeView.swift`),
+  menu-bar badge (`MenuBarIconState`), right-click fallback menu row
+  (`MenuBarController`).
+- No notice history / Logs view exists.
+
+### Requirements
+
+1. **Click opens the popover, then the notice leaves the compact surfaces.**
+   Clicking a notice in the menu or history list opens the main popover window
+   focused on that notice. Once opened, the notice is immediately removed from
+   the menu and the history list (it lives in the popover from then on, and in
+   the Logs). Define precisely what "removed" means: dismissed for this session
+   vs. resolved permanently (see open questions).
+
+2. **Generic core + per-notice customization.** Move action definitions out of
+   the view and into the notice model. A notice kind should declare its own
+   actions as data (id, title, role/style, handler), so the core engine renders
+   any kind without a per-kind switch in the UI. Examples:
+   - Screen-capture-from-folder permission: `Disable Screen Capture From
+     Folders`, `Stop watching FOLDER`, `Grant permission` — each its own action.
+   - Image size limit: `Change limit`, `Don't show again`.
+   Adding a new kind = define its title/message + action list, no UI changes.
+
+3. **Same actions in compact surfaces, with truncation.** The action buttons
+   render in the menu and history rows too, not just the popover. When there
+   isn't room for every button's full label, truncate labels (`Disable
+   Screen...`) rather than dropping buttons or wrapping. Full label stays in the
+   popover and on hover/tooltip.
+
+4. **Close vs. retrigger.** The close button (`x` in the menu / history row)
+   dismisses the notice from view, but does NOT permanently suppress it: the same
+   notice can reappear when its trigger fires again (e.g. screen-capture-from-
+   folder permission is still needed). Keep this distinct from "Don't show
+   again", which is the existing suppression path and must stay blocked for
+   permission kinds (`NoticeCenter.suppress` guard — release blocker if violated).
+
+5. **Settings ▸ Logs section.** Add a separate Logs section in Settings that
+   lists every notice that fired, the user action taken on it (or none), plus
+   selected app log messages and errors. This is a history/audit view.
+
+### Constraints (do not regress)
+- A notice carries METADATA ONLY (kind, byte cap, source app name, folder name).
+  Never clipboard content. Nothing logged with content — this applies to the new
+  Logs view too: log the kind and action, never the copied payload.
+- Permission/action-needed kinds can never enter `AppSettings.suppressedNotices`.
+- Core (`NoticeCenter`/`UserNotice`) stays UI-free and unit-testable; keep action
+  handlers injectable rather than reaching into AppKit from the core.
+
+### Open questions to confirm before building
+- Req 1: when a notice is clicked and opened in the popover, is it gone from the
+  menu/history for the session only, or until re-triggered (req 4 semantics)?
+- Logs retention: how long do log entries persist, and are they encrypted at rest
+  like clips, or plaintext metadata? Is there a clear/export action?
+- Do app log messages and errors come from an existing logger, or does this
+  introduce one? Define the severity levels shown.

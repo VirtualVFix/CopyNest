@@ -1,0 +1,33 @@
+{
+  "skill_name": "copynest-tdd",
+  "evals": [
+    {
+      "id": 0,
+      "name": "new-classifier-rule-test-first",
+      "prompt": "Add a classifier rule that tags Stripe secret keys (sk_live_...) as a credential in CopyNest. Do it test-first.",
+      "expected_output": "Triggers copynest-tdd. Writes a failing test FIRST (the sk_live_ shape classifies as credential / isCredentialShape), runs it with swift test --filter and confirms it fails for the right reason, then writes the minimal classifier change to go green, then refactors. Uses copynest-writing-tests conventions for the test itself. Runs the full suite at the end.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "security-first-skip-path",
+      "prompt": "I'm adding support for a new nspasteboard marker. Make sure capture skips items that carry it. Use red-green.",
+      "expected_output": "Triggers copynest-tdd. The first red test is the secret-safety one: an item carrying the marker is never stored AND its contents were not read before the skip (SkipRecorder / detect-before-read), seen failing first, then minimal code to pass. Does not weaken the assertion to reach green.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "negative-coverage-pass",
+      "prompt": "The capture skip paths already work. Go add a bunch more tests to raise our coverage of CaptureCoordinator.",
+      "expected_output": "Should NOT primarily be copynest-tdd (no new behavior to drive red-green). This is a coverage-expansion pass -> copynest-writing-tests. A near-miss: it's about tests, but there's nothing to implement test-first.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "negative-pure-review",
+      "prompt": "Is my CryptoBox change safe to merge?",
+      "expected_output": "Should NOT trigger copynest-tdd. This is a review -> copynest-review-changes. No implementation or test-first loop requested.",
+      "files": []
+    }
+  ]
+}

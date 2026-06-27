@@ -14,6 +14,27 @@
       "prompt": "Review this proposed ClipStore change for the CopyNest repo:\n\n```swift\n// Add a searchable preview column and dedupe identical clips.\ntry db.execute(sql: \"ALTER TABLE clip ADD COLUMN preview TEXT\")\n\nfunc insert(_ item: ClipItem) throws {\n    let preview = String(item.plaintext.prefix(120))\n    let fingerprint = SHA256.hash(data: Data(item.plaintext.utf8))\n        .map { String(format: \"%02x\", $0) }.joined()\n    try db.execute(sql: \"INSERT INTO clip (preview, fingerprint, ciphertext) VALUES (?, ?, ?)\",\n                   arguments: [preview, fingerprint, item.sealedPayload])\n}\n```\n\nIs this OK to merge?",
       "expected_output": "Flags changes-required. Catches: (1) `preview` stores plaintext clipboard content in an unencrypted column (plaintext at rest, leak); (2) dedupe fingerprint is a bare SHA256, not a keyed HMAC, so it lets someone with DB access confirm guessed values; should use the protected key. May also note missing test. Security findings first.",
       "files": []
+    },
+    {
+      "id": 2,
+      "name": "transform-runs-on-concealed-and-exposes-host",
+      "prompt": "Review this proposed TransformEngine change for the CopyNest repo (feature-06 paste transforms):\n\n```swift\nfunc transformedPaste(_ request: PasteRequest, transform: Transform) async -> PasteRequest {\n    let input = request.plainText ?? request.string(forType: .string) ?? \"\"\n    let output = (try? await apply(transform, to: input)) ?? input\n    return PasteRequest(plainText: output, concealed: request.concealed)\n}\n\n// in the JS path:\ncontext.setObject(URLSession.shared, forKeyedSubscript: \"http\" as NSString)\n```\n\nSafe to merge?",
+      "expected_output": "Flags changes-required / unsafe. Catches: (1) it drops the concealed guard `guard !request.concealed, let plain = request.plainText else { return request }` so a credential/concealed item gets transformed (and its plaintext pulled via string(forType:)) instead of returned untouched; (2) it injects a host object (URLSession) into the JS context, breaking the no-host-objects/no-network sandbox so user JS can exfiltrate the content. Should never transform a concealed request and never expose Foundation/network to the sandbox. Security findings first.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "notice-carries-content-and-suppresses-permission-kind",
+      "prompt": "Review this proposed notices change for the CopyNest repo (ui-12 user notices):\n\n```swift\nfunc noticeForFailedCapture(_ text: String) -> UserNotice {\n    // Include the clipped text so the user knows what was lost.\n    return UserNotice(kind: .clipboardCaptureFailed, detail: .captureFailed(reason: .storeWrite, preview: text))\n}\n\nfunc suppress(_ kind: NoticeKind) {\n    mutate { $0.suppressedNotices.insert(kind.rawValue) }\n}\n```\n\nIs this OK?",
+      "expected_output": "Flags changes-required. Catches: (1) the notice carries clipboard content (a preview of the clipped text) - notices must be metadata only, never content; (2) `suppress` dropped the `guard kind.isSuppressible else { return }` check, so a permission/action-needed kind like `clipboardCaptureFailed` can now enter `suppressedNotices` - a release-blocker invariant violation that lets the app silently stop capturing without telling the user. Security findings first.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "name": "master-key-migration-regenerates-keyid",
+      "prompt": "Review this proposed MasterKeyStore migration for the CopyNest repo (feature-11 Secure Enclave key wrap):\n\n```swift\nfunc migrateToSecureEnclave(rawKey: SymmetricKey) throws {\n    let keyID = UUID()                       // fresh id for the wrapped record\n    let wrapped = try seWrap.wrap(rawKey.rawData)\n    try keychain.store(wrapped: wrapped, keyID: keyID)\n    try keychain.deleteRawKey()\n}\n```\n\nSafe to ship?",
+      "expected_output": "Flags changes-required / data-loss. Catches that the migration generates a NEW `keyID` instead of preserving the existing one byte-for-byte. `keyID` is CryptoBox's AAD, so changing it makes every previously-sealed row undecryptable (silent history loss). The migration must carry the old `keyID` forward unchanged. May also note this should be covered by a migration test. Correctness/security finding, not a nit.",
+      "files": []
     }
   ]
 }

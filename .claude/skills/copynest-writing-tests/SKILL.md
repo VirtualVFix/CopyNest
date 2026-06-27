@@ -30,9 +30,12 @@ swift test --filter testConcealedMarkerDrops # one method
 The suite is fast and real. Run it before claiming a test passes — never assert
 green from reading the code. See `superpowers:verification-before-completion`.
 
-For new feature work, drive the change test-first: invoke
-`superpowers:test-driven-development` and write the failing test before the
-implementation.
+For new feature work, drive the change test-first with `copynest-tdd` — the
+project's red→green→refactor loop (it wraps `superpowers:test-driven-development`
+and adds the CopyNest security-first ordering). This skill is the layer underneath:
+how to write a good CopyNest test, and the coverage pass that hardens the spec
+tests TDD produced. If you arrived here from the plan loop's step 4, the behavior
+is already green — your job is "Coverage expansion" below, not driving new code.
 
 ## Where tests live
 
@@ -112,6 +115,41 @@ ask before adding it, or assert against the behaviour that *does* exist (e.g. th
 high-entropy fallback). Changing production code to satisfy a test you were asked
 to write is a scope surprise, and for security logic it's exactly the kind of
 change that deserves its own review.
+
+## Coverage expansion (the post-TDD pass)
+
+In the plan loop this is step 4: `copynest-tdd` (step 3) already produced the spec
+tests that drove the implementation red→green, kept deliberately minimal. Two jobs
+here.
+
+**1. Fix and tighten the TDD tests.** Written to drive one behavior, they're often
+rough:
+- rename to say what they prove (`testConcealedItemIsNotStored`, not `testCapture2`);
+- fold near-duplicates into one parameterized case or a shared helper in
+  `TestSupport.swift` (reuse `SkipRecorder`, don't reinvent the box);
+- make them hermetic — inject fakes / in-memory stores, never the real Keychain or
+  system pasteboard; inject the clock instead of depending on wall time (mirror the
+  expiry tests); no cross-test ordering dependence;
+- assert the real reason, not a proxy (check the `SkipReason`, not just "nothing
+  got stored").
+
+**2. Add the cases TDD didn't.** The spec test covers the one path that drove the
+code; coverage is the paths it didn't:
+- every branch of the new code — each `if` / `switch` / `guard` arm, the `@unknown
+  default`, and the error/throw path (e.g. a throwing store must not crash or skip
+  capture);
+- boundaries — empty, max size, the TTL `>=`-vs-`<` edge, off-by-one on quick
+  numbers, the 8 KB classifier cap;
+- the FULL security matrix for the touched path, not just the one secret shape that
+  drove it — walk "What to cover" above and add the missing markers, credential
+  shapes, and round-trip+tamper cases;
+- negative space — things that must NOT happen: no plaintext column written, no
+  clipboard content logged, a derived/OCR payload never reaching the pasteboard.
+
+Find gaps by reading the diff, not by guessing: for each new conditional and each
+new public entry point, ask "which input hits the other branch, and is there a test
+for it?". A security branch with no test is a blocker, not a nit. Run the whole
+`swift test` green before declaring done.
 
 ## Quick recipe
 

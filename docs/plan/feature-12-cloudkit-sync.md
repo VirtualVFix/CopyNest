@@ -1,6 +1,6 @@
 # Feature 12 · CloudKit E2EE sync
 
-**Track:** Feature  **Order:** 12  **Status:** Stub  **Depends on:** provisioning (DEVELOPMENT_TEAM + container)
+**Track:** Feature  **Order:** 12  **Status:** Blocked (provisioning: needs a real DEVELOPMENT_TEAM + CloudKit container; see PROGRESS.md)  **Depends on:** provisioning (DEVELOPMENT_TEAM + container)
 
 ## Goal
 

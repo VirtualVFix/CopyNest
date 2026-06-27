@@ -44,11 +44,25 @@ honoring every cross-track dependency.
 | 23 | feature-12 CloudKit E2EE sync | F | provisioning | blocked |
 | 24 | feature-13 iOS companion | F | F12 | blocked |
 | 25 | ui-12 User notifications (+ clipboard image capture toggle & capture fix) | U | U8 | done* |
+| 25.1 | extra-01 Image preview + thumbnails (cache, async decode) | U/F | U5, U8 | done† |
+| 25.2 | extra-02 File-name persistence + UTI→extension map | F | none | done† |
+| 25.3 | extra-03 Relative-age display (live boundary refresh) | U | none | done† |
+| 25.4 | extra-04 Folder-access grant verification + notice lifecycle | F | U12 | done† |
 | 26 | ui-13 Permissions settings (consolidated grant/revoke section) | U | U1, U9, U12 | todo |
 | 27 | ui-14 Capture-animation by category (per-PrimaryType icon-pulse toggles) | U | U1, U8 | todo |
 | 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | todo |
+| 29 | feature-14 Move to Secure (reclassify a clip as a secret, in place) | F | none (relates F8) | todo |
+| 30 | ui-16 Screenshot auto-capture toggle in the popover | U | U8 | todo |
+| 31 | ui-17 Inline Move to Secure shield + Secrets-filter follow | U | U3, U7, F14 | todo |
+| 32 | feature-15 Generic notice engine (actions as data) | F | none (rebuilds ui-12 core) | todo |
+| 33 | feature-16 Notice + app log store | F | F15 | todo |
+| 34 | ui-18 Notice rendering across surfaces (click→popover, truncation, close-vs-retrigger) | U | F15, U8 | todo |
+| 35 | ui-19 Settings ▸ Logs section (metadata-only audit view) | U | F16, U9 | todo |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
+A `*` suffix means code done but a user live UI pass is still pending; a `†` suffix
+marks work that landed via a direct commit OUTSIDE the plan loop (no plan file, no
+detail→implement→test→review→commit cycle) — see "Work landed outside the plan loop".
 
 `feature-12` and `feature-13` are blocked on external provisioning (a real
 `DEVELOPMENT_TEAM` and a CloudKit container). Skipped per the prompt's Loop rule;
@@ -1516,6 +1530,161 @@ log is `type(of:)` only).
 - Once a WRAPPED item exists, a failed unwrap must FAIL LOUD — never fall back to minting a new
   key (silent history loss + at-rest downgrade). Software fallback is for create/migration only.
 - The SE wrap is silent (`.privateKeyUsage`, no biometric); the Touch-ID gate is feature-05's.
+
+## Work landed outside the plan loop (direct commits, no plan file)
+
+These features shipped on `dev` AFTER ui-12 / feature-11 via direct `feat:` commits,
+not through the detail→implement→test→review→commit cycle, so they have no plan file
+and weren't logged above. Recorded here so the ledger matches the code. Verified at
+HEAD: `swift build` clean, `swift test` green at **564 tests** (was 521 at ui-12).
+They predate this doc-sync; the suite was re-run during it but no `copynest-review-changes`
+security pass was done on them as part of the loop — flagged below where it matters.
+
+### extra-01 Image preview + thumbnails — done† (commits 9ed0749, c27c0e9)
+
+Image clips render real thumbnails in the list/strip and a full image in the detail
+pane, replacing the type-icon-only rendering. `rich` density's "no image thumbnails"
+deferral from ui-04 is now closed.
+
+- **`HistoryQuery.imagePayload(for:now:)`** decrypts a row's best image payload (PNG
+  preferred over TIFF). It is gated the SAME way as the text reads: `notExpiredCondition`
+  (so it's an EIGHTH expiry carrier alongside recent/pasteRequest/fullPreview/
+  indexableEntries/attachOCRText/revealContentBypassingMask/count) AND `shouldMaskPreview`
+  BEFORE any decrypt, so a secret/expired/masked row returns nil and never reaches
+  `crypto.open`. New `ItemDetail.Body.image(Data)` carries the bytes in memory only.
+- **VM:** `imageThumbnailCache: NSCache<NSUUID, NSImage>` (bounded, memory-pressure
+  evicted) + `thumbnail(for:)`. Decoding is `nonisolated async` (c27c0e9) so large images
+  don't block the MainActor and a cache hit skips re-decode on scroll. The thumbnail path
+  is gated by the recording mask.
+- **UI:** `HistoryRowView`, `DetailPaneView`, and `QuickStripView` render the thumbnail/
+  image; non-image rows are unchanged.
+- Tests: `HistoryQueryImagePreviewTests` (8, incl. the masking + expiry gates).
+- **Security note:** this is a NEW decrypt-for-display surface. It reuses the shipped gate
+  ordering (expiry → mask → decrypt), but it has NOT had a `copynest-review-changes` pass
+  in the loop. Worth one before release given it touches the decrypt path.
+
+### extra-02 File-name persistence + UTI→extension map — done† (commit 99137e3)
+
+Clips carry a display file name end to end (useful for image/file clips), and UTIs map
+to file extensions.
+
+- **Store:** a v2 migration adds a `file_name TEXT` column to `items`; `ClipItem.fileName`,
+  `HistoryRow.fileName`, and `ItemDetail.fileName` thread it through insert and both reads.
+  Migration follows the existing additive pattern (no rewrite of sealed rows).
+- **`PasteboardUTI.fileExtension(forUTI:)`** maps e.g. `public.png`→`png`, `public.tiff`→
+  `tiff`. `HistoryRowView.imageDisplayName(for:)` and the strip use it as a fallback when
+  no stored name exists.
+- Tests: `ClipStoreFileNameTests` (round-trip in recent/detail), `PasteboardUTITests`
+  (UTI→extension), plus enhanced SettingsStore/CaptureCoordinator/HistoryPanelLock cases.
+- Metadata only (a name + a UTI string), no clipboard content; same cleartext-metadata
+  posture as the other `items` columns until feature-10/SQLCipher.
+
+### extra-03 Relative-age display (live boundary refresh) — done† (commit 38a2b41)
+
+Rows show a compact relative age ("now", "5m", "3h", "2d", ">99d") that refreshes itself
+at the exact instant the label would change, with no per-second VM polling.
+
+- **Core:** `RelativeTimeFormat.age(of:now:)` and `nextAgeBoundary(of:now:)` (pure,
+  unit-tested).
+- **UI:** new `RelativeAgeText` view driven by `TimelineView(AgeTimelineSchedule)`; the
+  schedule yields only the next boundary instant and terminates at the terminal bucket
+  (">99d"). Used by `HistoryRowView` and `QuickStripView`.
+- Tests: `RelativeTimeFormatTests` (9), `AgeTimelineScheduleTests` (3). No security surface
+  (reads only `captured_at` metadata).
+
+### extra-04 Folder-access grant verification + notice lifecycle — done† (commits 38a2b41, 168327a)
+
+The watched-folder (screenshot auto-capture) access flow now verifies a grant before
+clearing its notice, and the ui-12 `watchedFolderAccessLost` notice has a real lifecycle.
+
+- **`FolderAccess.isAccessible(bookmark:)`** tests true readability via
+  `contentsOfDirectory` (stricter than `isReadableFile`).
+- **`AppDelegate.grantWatchedFolderAccess()`** re-picks a bookmark, verifies it reads,
+  and resolves the access-lost notice ONLY on a verified grant (doesn't wait on the
+  watcher's async reconcile). New "grant"/"folder-access" log categories (diagnostics
+  only, no content).
+- **`ScreenshotWatcher`:** `onResolveNotice` callback + `notifiedFolders` set;
+  `resolveAccessLost(_:)`/`postAccessLost(_:reason:)`; auto-resolves when a folder recovers
+  access or is dropped from settings, and clears all when screenshot capture is disabled.
+- Tests: enhanced `ScreenshotWatcherTests` (folder notice lifecycle), `FolderAccessTests` (3).
+- NOTE: commit 168327a's message also claims "screenshot auto-capture toggle" and "move to
+  secure"; the toggle it refers to is the existing Settings-tab `screenshotAutoCaptureEnabled`
+  control, and the "move to secure" code never landed (see feature-14 below). The commit's
+  real new code is this folder-notice lifecycle plus the plan files for feature-14/ui-14/
+  ui-15/ui-16/ui-17.
+
+## Planned, not yet started (in the table as todo)
+
+No code yet; here so the ledger is self-describing. Each links to its plan file.
+
+- **feature-14 Move to Secure** (`feature-14-move-to-secure-reclassify.md`) — reclassify a
+  stored clip to `.credential` in place (mask it, recompute the credential TTL from now,
+  keep its row position). Needs `ClipStore.setPrimaryType` + a `moveToSecure(rowID:)` intent;
+  the ciphertext/HMAC must stay byte-identical (only `primary_type`/`expires_at` change).
+  Confirmed NOT implemented at HEAD (no `setPrimaryType`, no `moveToSecure`, RowMenuModel has
+  no Move-to-Secure entry). It's the engine behind the hidden ui-07 menu item and the ui-17
+  shield.
+- **ui-13 Permissions settings** (`ui-13-permissions-settings.md`) — a consolidated
+  permissions section in Settings (status + System Settings deep-links). The Accessibility
+  block in the General tab exists, but there's no `SettingsSection.permissions` / dedicated
+  pane.
+- **ui-14 Capture-animation by category** (`ui-14-capture-animation-by-category.md`) —
+  per-`PrimaryType` icon-pulse toggles under the master animation switch. Only the master
+  `captureAnimationEnabled` (ui-12) exists; `CaptureHandler` is still `() -> Void` (no
+  category), no per-category set.
+- **ui-15 Defer first-launch permission prompts** (`ui-15-defer-launch-permission-prompts.md`)
+  — start dormant and notify instead of prompting (defer the SR detector, gate clipboard
+  reads on consent). The detector still starts at launch; no preflight, no
+  `clipboardAccessNeeded`/`screenRecordingNeeded` notices. `OnboardingView` exists but is
+  unwired.
+- **ui-16 Screenshot auto-capture toggle in the popover** (`ui-16-screenshot-capture-toggle.md`)
+  — surface the existing `screenshotAutoCaptureEnabled` setting as a switch in the menu-bar
+  popover. The popover still renders only Pause · Lock · Settings.
+- **ui-17 Inline Move to Secure** (`ui-17-inline-move-to-secure.md`) — a shield button in the
+  inline cluster + Secrets-filter-follow, sharing feature-14's `moveToSecure` intent and
+  un-hiding the ui-07 menu item. Blocked on feature-14. No shield in `HistoryRowView` today.
+
+### Notice (notification) rebuild — feature-15 / feature-16 / ui-18 / ui-19
+
+A four-plan rebuild of the ui-12 notice system into a generic, extensible engine (spec:
+`docs/prompts/prompts.md` "Notification rebuild"). ui-12 stays done; these refactor and
+extend its shipped code. Build order: F15 → F16 / U18 → U19 (U18 and F16 both need only
+F15; U19 needs F16). One at a time, on `dev`.
+
+- **feature-15 Generic notice engine** (`feature-15-notice-engine.md`) — moves the per-kind
+  action list out of `NoticeActionButtons`' switch into `UserNotice.actions` data
+  (`NoticeActionDescriptor`), keeping the `NoticeAction` enum as the dispatch contract. Adds
+  the dismiss / retrigger / resolve state model: `acknowledge` (click + ✕, removed from
+  compact surfaces but re-triggerable) distinct from `suppress` (advisory-only mute) and
+  `resolve` (condition cleared). Core stays UI-free; suppress guard + metadata-only invariant
+  unchanged.
+- **feature-16 Notice + app log store** (`feature-16-notice-log-store.md`) — a metadata-only
+  `LogStore` (new `notice_log` GRDB table in the existing DB) recording every notice + action
+  + selected app log/errors, with count+age retention and clear/export. Plaintext at rest
+  (no entry is sensitive; SQLCipher/feature-10 covers it later). `NoticeCenter` emits via an
+  injected `onLog` sink so Core stays decoupled.
+- **ui-18 Notice rendering across surfaces** (`ui-18-notice-rendering.md`) — renders
+  `notice.actions` generically in popover (full labels), menu rows and history rows
+  (truncated + tooltip); click opens the popover focused on the notice and removes it from the
+  compact surfaces immediately; ✕ acknowledges (re-triggerable) vs "Don't show again"
+  (suppress).
+- **ui-19 Settings ▸ Logs section** (`ui-19-settings-logs.md`) — a new `SettingsSection.logs`
+  (appended last to preserve the persisted selection) listing notices + actions + app
+  log/errors newest-first, with level/source filters, search, clear, and export. Metadata
+  only.
+
+**Resolved open questions** (from the rebuild spec; recommendations baked into the plans,
+overridable before the Mode C build):
+1. *Click vs close semantics* — both `acknowledge`: removed from compact surfaces, kept in
+   the popover inbox + Logs, re-activated when the trigger re-posts. Not a session-only wipe
+   and not a permanent suppress; the same per-occurrence dismissal the permission notices
+   already use across launches.
+2. *Logs retention / encryption* — metadata only; plaintext at rest in a `notice_log` table
+   in the existing DB (SQLCipher covers it later); cap by count (~500) + age (~90 days),
+   purged on the existing cadence; clear + export (metadata file) actions.
+3. *App-log source / levels* — introduce a thin in-app `AppLog` sink the existing call sites
+   also write to (do not read back `OSLogStore`); three levels Info / Warning / Error mapped
+   from the codebase's current `.info` / `.error` plus a new `.warning`.
 
 ## Live UI verification (2026-06-09)
 

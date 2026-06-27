@@ -1,6 +1,6 @@
 # UI 01 · View settings foundation
 
-**Track:** UI  **Order:** 1  **Status:** Planned  **Depends on:** none
+**Track:** UI  **Order:** 1  **Status:** Done* (2026-06-09; user live pass pending; see PROGRESS.md)  **Depends on:** none
 
 ## Goal
 

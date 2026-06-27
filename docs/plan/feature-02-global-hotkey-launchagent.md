@@ -1,6 +1,6 @@
 # Feature 02 · Global hotkey + LaunchAgent
 
-**Track:** Feature  **Order:** 2  **Status:** Planned  **Depends on:** none
+**Track:** Feature  **Order:** 2  **Status:** Done (2026-06-09, see PROGRESS.md)  **Depends on:** none
 
 ## Goal
 

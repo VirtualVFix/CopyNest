@@ -1,6 +1,6 @@
 # Feature 11 · Secure Enclave key wrap
 
-**Track:** Feature  **Order:** 11  **Status:** Planned  **Depends on:** none
+**Track:** Feature  **Order:** 11  **Status:** Done* (2026-06-14; ECIES wrap + software fallback; permanent SE key verified manually in the signed .app; see PROGRESS.md)  **Depends on:** none
 
 ## Goal
 

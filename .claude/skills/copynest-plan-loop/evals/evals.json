@@ -1,0 +1,47 @@
+{
+  "skill_name": "copynest-plan-loop",
+  "evals": [
+    {
+      "id": 0,
+      "name": "mode-a-design-variants",
+      "prompt": "I want a new compact 'recent secrets' shelf at the top of the CopyNest history panel that only shows pinned credentials. Show me a few design variants first before we build anything.",
+      "expected_output": "Triggers the skill in Mode A. Builds distinct variants in docs/ui/gallery.html reusing the existing visual language, then STOPS and waits for the user to approve a variant before promoting to ux-design.html, updating ui-design.md/design.md, and writing the UI + feature plans. Does not start implementing.",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "mode-b-feature-plan-only",
+      "prompt": "Add a plan for a feature that lets users export their (decrypted) history to an encrypted file. No UI exploration needed, just write the plan and wire up the docs.",
+      "expected_output": "Triggers the skill in Mode B. Reads the design/security docs, writes a light feature plan file under docs/plan/ in the existing format, slots it into docs/plan/README.md with deps, adds a todo row to PROGRESS.md, and updates design.md / feature-implementation.md. No gallery step. Flags the security surface (decrypted content leaving the device).",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "mode-c-implement-named-plans",
+      "prompt": "Let's implement feature-14 and ui-17 from docs/plan. Run them through the loop.",
+      "expected_output": "Triggers the skill in Mode C. Confirms dependency order (ui-17 depends on feature-14, so feature-14 first), asks whether to validate in the live UI since the user didn't say (Gate 2), then runs each plan through detail->implement->test->simplify->review->fix->summarize on Opus, updating PROGRESS.md and waiting for go-ahead before committing.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "mode-c-pick-which-plan",
+      "prompt": "Run the plan loop on CopyNest.",
+      "expected_output": "Triggers the skill in Mode C. Lists the unblocked plans (todo/next with deps satisfied) from PROGRESS.md and asks the user WHICH to implement rather than assuming all, then asks the live-UI-automation question, then loops.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "name": "negative-plain-review",
+      "prompt": "Review the diff on my current branch before I merge.",
+      "expected_output": "Should NOT trigger copynest-plan-loop. This is a review request -> copynest-review-changes. Near-miss because the plan loop contains a review step, but a standalone review is not an orchestration run.",
+      "files": []
+    },
+    {
+      "id": 5,
+      "name": "negative-one-off-test",
+      "prompt": "Write a unit test for the Luhn check in the classifier.",
+      "expected_output": "Should NOT trigger copynest-plan-loop. A single test request -> copynest-writing-tests. No plan, design, or loop involved.",
+      "files": []
+    }
+  ]
+}

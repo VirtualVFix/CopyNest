@@ -1056,3 +1056,24 @@ Notices carry metadata only, so they need no screen-capture exclusion. Re-granti
 access reuses the existing bookmark flow (`FolderAccess.presentPicker()`); no new
 permission, no network, nothing logged with content. Full build detail:
 `feature-implementation.md` §10 and `docs/plan/ui-12-user-notifications-detailed.md`.
+
+**Rebuild (PLANNED — feature-15 / feature-16 / ui-18 / ui-19).** ui-12 shipped the
+two-kind system above with the action buttons hardcoded per kind in the view. The
+rebuild (spec: `docs/prompts/prompts.md` "Notification rebuild") generalizes it:
+
+- **Actions as data.** Each kind declares its actions (`id`, title, role) on the
+  model; the view renders any kind from `notice.actions` with no per-kind switch.
+  Adding a kind = a title/message + an action list, no UI change.
+- **Same actions everywhere, truncated.** The action buttons render in the menu row
+  and the history banner too, not just the popover; when space is tight the labels
+  truncate (`Disable Screen...`) with the full label in a tooltip, never dropped or
+  wrapped.
+- **Click → popover, then leave the compact surfaces.** Clicking a notice in the
+  menu or history opens the popover focused on it and immediately removes it from
+  the menu and history (it lives in the popover inbox + the Logs from then on). The
+  ✕ does the same dismissal WITHOUT suppressing — the same notice returns when its
+  trigger fires again. "Don't show again" stays the advisory-only suppress path.
+- **Settings ▸ Logs.** A new Settings section lists every notice that fired, the
+  action taken, and selected app log messages/errors — metadata only, newest-first,
+  with level/source filters, search, clear, and export. Backed by a metadata-only
+  `LogStore` (feature-16).
