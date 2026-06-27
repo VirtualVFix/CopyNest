@@ -53,14 +53,19 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// selected row went away. Every close/flip/expiry path nils it.
     @Published public var detail: ItemDetail?
     @Published public var isMaskedForRecording: Bool = false
-    /// ui-12: the live notice to show as a banner above the list, fed by an AppDelegate
-    /// subscription to the NoticeCenter (like `isMaskedForRecording`). nil = no banner.
-    @Published public var notice: UserNotice?
+    /// ui-18: the Listed slice (Active ∪ Snoozed) shown as banners above the list, fed by an
+    /// AppDelegate subscription to the NoticeCenter (like `isMaskedForRecording`). One banner per
+    /// notice; empty = no banners. Replaces ui-12's single `notice`.
+    @Published public var listedNotices: [UserNotice] = []
     @Published public var showsAccessibilityHint: Bool = false
     @Published public var cloudStatusText: String = "Synced"
-    /// ui-12: forwards a banner action up to the AppDelegate's NoticeCenter handler (the same
-    /// handler the menu-bar popover card uses). Set after construction in buildPanelIfNeeded.
-    public var onNoticeAction: ((NoticeAction) -> Void)?
+    /// ui-18: forwards a SPECIFIC notice's banner action up to the AppDelegate's NoticeCenter
+    /// handler (the same handler the menu-bar popover + fallback menu use). The notice is carried so
+    /// Later/✕/suppress act per-banner. Set after construction in buildPanelIfNeeded.
+    public var onNoticeAction: ((NoticeAction, UserNotice) -> Void)?
+    /// ui-18: a click on a banner's body opens the menu-bar popover focused on that notice WITHOUT
+    /// changing its state. AppDelegate maps this to `noteOpened` + `openPopover(focusing:)`.
+    public var onNoticeOpen: ((UserNotice) -> Void)?
     /// The transforms the row menu offers (built-ins + enabled user scripts), handed in by the
     /// app from the TransformStore. Set once at init and read at menu-build time; not @Published
     /// because it never changes during a session (a future live-reload would add that).
@@ -112,6 +117,9 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// "within ~1 s" allowance. Internal so tests compute the expected date.
     static let expiryReloadSlack: TimeInterval = 0.1
     private let authGate: AuthGating?
+    /// feature-16 seam: the reveal logs a metadata-only "Revealed a credential" line (no content,
+    /// no row id). Injected, defaulted nil, like the capture/watcher paths.
+    private let appLog: AppLogging?
     /// App hook on a successful unlock: clear the re-auth flag, rebuild the index.
     private let onUnlock: () -> Void
     /// App hook when the idle timer fires against a hidden panel: lockNow(false).
@@ -200,8 +208,10 @@ public final class HistoryPanelViewModel: ObservableObject {
         urlOpener: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) },
         availableTransforms: [Transform] = [],
         onUnlock: @escaping () -> Void = {},
-        onIdleLock: @escaping () -> Void = {}
+        onIdleLock: @escaping () -> Void = {},
+        appLog: AppLogging? = nil
     ) {
+        self.appLog = appLog
         self.query = query
         self.settings = settings
         self.now = now
@@ -407,6 +417,9 @@ public final class HistoryPanelViewModel: ObservableObject {
                   !text.isEmpty
             else { return }
             self.revealedContent[id] = text
+            // Metadata-only security line (feature-16): the sanctioned reveal happened. No content,
+            // no row id, no length - the fact of the reveal is the whole record.
+            self.appLog?.info("security", "Revealed a credential")
         }
     }
 
@@ -826,8 +839,8 @@ public enum PanelDisplayMode: String, Equatable, Sendable {
 public enum RowDisplayText: Equatable {
     case masked(count: Int)
     case text(String)
-    /// An unmasked image clip: render the image, not text. Carries no bytes — the detail
-    /// pane reads them from `ItemDetail.body`, the row loads a thumbnail asynchronously —
+    /// An unmasked image clip: render the image, not text. Carries no bytes (the detail
+    /// pane reads them from `ItemDetail.body`, the row loads a thumbnail asynchronously),
     /// so the marker stays cheap to compare and the mask decision stays the one gate.
     case image
 }

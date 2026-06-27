@@ -72,7 +72,7 @@ For permissions and full build requirements per row, see
 | 12 | Paste transform (JavaScriptCore) | Transform ▾ / wand / ⌥⌘↩ | **SHIPPED** (feature-06; authoring UI deferred) | `CopyNestCore/Transform/`, `RowMenuModel` submenu |
 | 13 | Update notes (window / popover / banner) | After update; What's New menu | **PLANNED** | — |
 | 14 | About window (custom) + Acknowledgements | About CopyNest | **PARTIAL** | `AppDelegate.showAbout` (standard panel only) |
-| 15 | User notifications (advisory size-cap skip / permission folder access) | (automatic) + menu rows | **PLANNED** (ui-12) | popover + panel banner; — |
+| 15 | User notifications (advisory size-cap skip / permission folder access) | (automatic) + menu rows | **SHIPPED** (ui-12 + feature-15 engine + ui-18 rendering + ui-19 Settings ▸ Logs) | popover + panel banner + fallback menu; `Notifications/UserNoticeView.swift`, `MenuBar/MenuBarPopoverContent.swift`, `Panel/HistoryPanelView.swift`, `CopyNestCore/Notifications/`, `Settings/{LogsViewModel,LogsTab}.swift`; detail `components/notifications-arch.md`, `components/logging-arch.md` |
 | — | Screenshot relay (watched folders) | Settings → Capture | **SHIPPED** | `Capture/ScreenshotWatcher.swift`, `Security/FolderAccess.swift`, `Settings/WatchedFoldersList.swift` |
 | — | iOS companion | — | **PLANNED** | (no iOS code in repo) |
 
@@ -997,7 +997,9 @@ proves all three ship (the GPL-compliance guarantee).
 
 ## 16. User notifications (ux-design.html #15)
 
-**Status: PLANNED (ui-12).** In-app notices that tell the user when CopyNest skipped
+**Status: SHIPPED.** The notice surfaces are SHIPPED (ui-12 forms, feature-15 engine,
+ui-18 cross-surface rendering), the activity-log store is SHIPPED (feature-16), and the
+Settings ▸ Logs Timeline that reads it is SHIPPED (ui-19, the single `app_log` table). In-app notices that tell the user when CopyNest skipped
 something or needs a decision, without ever showing clipboard content. Two kinds, one
 visual language (the What's New card from §14). An **advisory** is informational and
 suppressible; a **permission** notice is action-required and never suppressible. The
@@ -1057,38 +1059,55 @@ access reuses the existing bookmark flow (`FolderAccess.presentPicker()`); no ne
 permission, no network, nothing logged with content. Full build detail:
 `feature-implementation.md` §10 and `docs/plan/ui-12-user-notifications-detailed.md`.
 
-**Rebuild (PLANNED — feature-15 / feature-16 / ui-18 / ui-19).** ui-12 shipped the
-two-kind system above with the action buttons hardcoded per kind in the view. The
-rebuild (spec: `docs/prompts/prompts.md` "Notification rebuild") generalizes it:
+**Rebuild (engine + rendering + log store + logs view all shipped: feature-15 engine,
+ui-18 rendering, feature-16 store, ui-19 Settings ▸ Logs).** ui-12 shipped the two-kind
+system above with the action buttons hardcoded per kind in the view. feature-15 rebuilt the
+Core engine and the model (the action-as-data model, the four-state lifecycle, the three
+slices, and the Active-only badge described below); ui-18 shipped the cross-surface
+rendering; feature-16 shipped the metadata-only store; ui-19 shipped the Settings ▸ Logs
+Timeline that reads it. Engine detail: [[notifications-arch]]; store + Logs-view detail:
+[[logging-arch]]. Spec: `docs/prompts/prompts.md` "Notification rebuild".
 
-- **Actions as data.** Each kind declares its actions (`id`, title, role) on the
-  model; the view renders any kind from `notice.actions` with no per-kind switch.
-  Adding a kind = a title/message + an action list, no UI change.
-- **Same actions everywhere, truncated.** The action buttons render in the menu row
-  and the history banner too, not just the popover; when space is tight the labels
-  truncate (`Disable Screen...`) with the full label in a tooltip, never dropped or
-  wrapped.
-- **Click opens, "Later" snoozes, ✕ closes.** Clicking a notice opens the popover
-  focused on it but does NOT dismiss it: it stays Active, the menu-bar icon badge
-  stays lit, and it stays in the menu and history. **"Later"** clears the icon badge
-  but keeps the notice in the menu and history (it stops nagging the icon without
-  hiding). **✕** removes it from the menu and history (it stays in the popover inbox
-  this session). Both are re-triggerable: the icon re-flags and the notice returns
-  when its trigger fires again. "Don't show again" stays the advisory-only suppress
-  path. The icon badge derives from the Active set only; the menu and history show
-  Active + Snoozed; the popover holds the inbox. Every gesture is logged (feature-16).
-- **Settings ▸ Logs (ui-19, chosen layout: Timeline).** A new Settings section: a
-  newest-first **Timeline** of the important app actions and notices, backed by a
-  metadata-only `LogStore` (feature-16). App rows are one line (timestamp, level
-  badge, category, message): captures and pastes (`Copied 4 bytes from VS Code ·
-  text`, `Detected new screenshot image.png in ~/Desktop`), expiries, security
-  events, behavior-changing settings, and startup with version. A notice row expands
-  inline and stays interactive: the same action buttons as the live notification,
-  with the action already taken disabled (and spelled out) and a lifecycle pill
-  (Active / Snoozed / Closed / Resolved). Filters by level (Info/Warning/Error, plus
-  Debug in DEBUG builds) and source (notice/app), search, Clear all, and Export…
-  (metadata only). Retention is build-keyed: DEBUG keeps more and logs every level
-  (~2,000 / 90 days); RELEASE keeps less and floors at Info (~500 / 30 days). It
-  holds no clipboard content (a capture line names only the source, type, size, and
-  filenames, never the payload), so it needs no screen-capture exclusion. Visual:
-  `ux-design.html` §16; all three layout options in `gallery.html` (`#logs`).
+- **Actions as data (feature-15 engine, ui-18 rendering, shipped).** Each kind declares its
+  actions (`id`, title, role) on the model (`UserNotice.actions`); adding a kind = a
+  title/message + an action list, no model switch in a view. ui-18 deleted the per-kind
+  switch in `NoticeActionButtons` for one `ForEach(notice.actions)` loop styled by a pure
+  `noticeActionStyle(for:)` role map, so a permission kind renders no "Don't show again"
+  button automatically (the data omits it).
+- **Same actions everywhere, truncated (ui-18, shipped).** The action buttons render in
+  the menu row and the history banner too, not just the popover; on a compact surface the
+  labels truncate (`Stop watching Screensh…`) with the full label in a `.help` tooltip,
+  never dropped or wrapped.
+- **Click opens, "Later" snoozes, ✕ closes (engine: feature-15; rendering: ui-18; both
+  shipped).** The lifecycle is in the engine: **"Later"** (`snooze`) clears the icon badge
+  but keeps the notice in the menu and history (it stops nagging the icon without hiding);
+  **✕** (`dismiss`) removes it from the menu and history but keeps it in the popover inbox
+  this session; both re-trigger to Active when their trigger fires again; "Don't show again"
+  stays the advisory-only `suppress`. The icon badge derives from the Active slice only; the
+  menu and history show Active + Snoozed; the popover holds the inbox. ui-18 wired the click
+  that opens the popover focused on a notice without dismissing it (the `.opened` transition,
+  fired by `NoticeCenter.noteOpened`), the per-notice dispatch (so two listed notices act on
+  their own folder/state), and the inbox UI. Every gesture fires the metadata-only `onLog`
+  event the log store (feature-16) will record.
+- **Settings ▸ Logs (ui-19, shipped; layout: Timeline).** A new Settings section,
+  last in the sidebar: a newest-first **Timeline** of the important app actions and
+  notices, backed by the metadata-only `LogStore` (feature-16, the single `app_log`
+  table). App rows are one line (timestamp, level badge, category, message): captures
+  and pastes (`Copied 4 bytes from VS Code · text`, `Detected new screenshot
+  image.png in ~/Desktop`), expiries, security events, behavior-changing settings,
+  and startup with version. A notice row groups one notice's transitions by
+  `LogEntry.noticeID` and stays interactive: the same action buttons as the live
+  notification, with the action already taken disabled (a check + a spelled-out
+  past-tense label + its time) and a four-state lifecycle pill (Active / Snoozed /
+  Closed / Resolved) read from the newest recorded transition. A still-live
+  Active/Snoozed notice's button still dispatches the LIVE notice; a reconstructed
+  historical notice never dispatches. Filters by level (Info/Warning/Error, plus
+  Debug in DEBUG builds) and source (notice/app), search, Clear all (confirm), and
+  Export… (NSSavePanel, metadata JSON). The level filter can't drop below the build
+  floor. A footer build chip (`DEBUG`/`RELEASE`) + retention line read
+  `LogRetentionPolicy.current`: DEBUG keeps more and logs every level (~2,000 / 90
+  days); RELEASE keeps less and floors at Info (~500 / 30 days). It holds no clipboard
+  content (a capture line names only the source, type, size, and filenames, never the
+  payload) and the export is metadata only, so it needs no screen-capture exclusion.
+  View detail: [[logging-arch]]. Visual: `ux-design.html` §16; all three layout
+  options in `gallery.html` (`#logs`).

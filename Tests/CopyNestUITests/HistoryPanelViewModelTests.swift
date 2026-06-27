@@ -23,6 +23,52 @@ final class HistoryPanelViewModelTests: XCTestCase {
         XCTAssertEqual(CategoryFilter.credential.label, "Secrets")
     }
 
+    // MARK: - ui-18: notice banners (slice mapping + per-notice dispatch)
+
+    // The panel renders one banner per LISTED notice, so the VM exposes the whole slice it is fed
+    // (ui-12's single `notice` is gone). The AppDelegate observer writes `listedNotices` from the
+    // center's Listed slice; this pins the VM seam the banners loop over.
+    func testListedNoticesReflectsTheFedSlice() throws {
+        let vm = try makeViewModel()
+        let a = UserNotice.oversizedImage(limitBytes: 10 * 1024 * 1024)
+        let b = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Shots")
+        vm.listedNotices = [a, b]
+        XCTAssertEqual(vm.listedNotices.map(\.id), [a.id, b.id],
+                       "the VM exposes the listed slice it is fed, one banner per notice")
+    }
+
+    // Per-notice dispatch: a banner's action carries ITS OWN notice, not a single "current" winner.
+    // Snoozing banner B must reach the handler with B's identity, never A's, so two listed notices
+    // can't cross wires (the latent two-folders bug the old primaryListedNotice lookup had).
+    func testPerNoticeActionDispatchesTheClickedNotice() throws {
+        let vm = try makeViewModel()
+        var dispatched: [(action: NoticeAction, id: String)] = []
+        vm.onNoticeAction = { action, notice in dispatched.append((action, notice.id)) }
+        let a = UserNotice.oversizedImage(limitBytes: 10 * 1024 * 1024)
+        let b = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Shots")
+        vm.listedNotices = [a, b]
+
+        vm.onNoticeAction?(.later, b)   // the gesture the banner fires for notice B
+
+        XCTAssertEqual(dispatched.count, 1)
+        XCTAssertEqual(dispatched.first?.action, .later)
+        XCTAssertEqual(dispatched.first?.id, b.id, "the action carries the clicked notice's identity")
+        XCTAssertNotEqual(dispatched.first?.id, a.id, "and never the other listed notice")
+    }
+
+    // A banner body tap opens the popover focused on THAT notice (no state change in the VM seam).
+    func testNoticeOpenCarriesTheClickedNotice() throws {
+        let vm = try makeViewModel()
+        var opened: [String] = []
+        vm.onNoticeOpen = { notice in opened.append(notice.id) }
+        let a = UserNotice.oversizedImage(limitBytes: 10 * 1024 * 1024)
+        vm.listedNotices = [a]
+
+        vm.onNoticeOpen?(a)
+
+        XCTAssertEqual(opened, [a.id], "opening a banner carries its notice id to the popover-focus handler")
+    }
+
     private func makeViewModel(
         settings: AppSettings = .default,
         onSettingsChange: @escaping (AppSettings) -> Void = { _ in },

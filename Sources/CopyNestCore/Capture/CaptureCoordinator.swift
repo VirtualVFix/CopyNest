@@ -91,6 +91,7 @@ public actor CaptureCoordinator {
     private let crypto: CryptoBoxing
     private let indexer: SearchIndexing?
     private let ocr: OCRExtracting?
+    private let appLog: AppLogging?
     private let onSkip: SkipHandler?
     private let onFailure: FailureHandler?
     private let onCapture: CaptureHandler?
@@ -107,6 +108,7 @@ public actor CaptureCoordinator {
         crypto: CryptoBoxing,
         indexer: SearchIndexing? = nil,
         ocr: OCRExtracting? = nil,
+        appLog: AppLogging? = nil,
         onSkip: SkipHandler? = nil,
         onFailure: FailureHandler? = nil,
         onCapture: CaptureHandler? = nil
@@ -117,6 +119,7 @@ public actor CaptureCoordinator {
         self.crypto = crypto
         self.indexer = indexer
         self.ocr = ocr
+        self.appLog = appLog
         self.onSkip = onSkip
         self.onFailure = onFailure
         self.onCapture = onCapture
@@ -136,26 +139,26 @@ public actor CaptureCoordinator {
         // reflect the choice and never write it (the OS owns it). `types()` is metadata only (no
         // byte read, no alert), so logging the skip with the UTI list still reads no content.
         if snapshot.pasteboardAccess == .deny {
-            noteSkip(.accessDenied, snapshot.types())
+            noteSkip(.accessDenied, snapshot.types(), app: sourceAppName)
             return
         }
 
         let types = snapshot.types()
 
         if let skip = markerSkipReason(in: types) {
-            noteSkip(skip, types)
+            noteSkip(skip, types, app: sourceAppName)
             return
         }
 
         if let bundleID = sourceBundleID, settings.deniedBundleIDs.contains(bundleID) {
-            noteSkip(.deniedSource, types)
+            noteSkip(.deniedSource, types, app: sourceAppName)
             return
         }
 
         let text = snapshot.string(forType: PasteboardUTI.utf8PlainText)
         let outcome = classifier.classify(text: text, types: types)
         if outcome.rule == .drop {
-            noteSkip(.classifierDrop, types)
+            noteSkip(.classifierDrop, types, app: sourceAppName)
             return
         }
 
@@ -168,7 +171,7 @@ public actor CaptureCoordinator {
         // logged, never surfaced as a notice. Skipped for the folder-watch path
         // (gateClipboardImages == false), which obeys screenshotAutoCaptureEnabled instead.
         if gateClipboardImages, !settings.captureClipboardImages, hasImageType {
-            noteSkip(.clipboardImageDisabled, types)
+            noteSkip(.clipboardImageDisabled, types, app: sourceAppName)
             return
         }
 
@@ -195,7 +198,7 @@ public actor CaptureCoordinator {
                     continue
                 }
             } else if payload.count > settings.maxInlineTextBytes {
-                noteSkip(.oversizedText, [type])
+                noteSkip(.oversizedText, [type], app: sourceAppName)
                 return
             }
 
@@ -209,7 +212,7 @@ public actor CaptureCoordinator {
             // An image was present but every representation was too big: the user-facing
             // oversize advisory (req-3), distinct from a true empty or an unreadable image.
             if !oversizedImageTypes.isEmpty {
-                noteSkip(.oversizedImage, oversizedImageTypes)
+                noteSkip(.oversizedImage, oversizedImageTypes, app: sourceAppName)
                 return
             }
             // An image type was advertised but produced no usable bytes (promised/lazy data we
@@ -218,7 +221,7 @@ public actor CaptureCoordinator {
                 noteFailure(.unreadableImage, types)
                 return
             }
-            noteSkip(.empty, types)
+            noteSkip(.empty, types, app: sourceAppName)
             return
         }
 
@@ -239,7 +242,7 @@ public actor CaptureCoordinator {
             // A re-copy of the same content is still a user copy: signal it so the icon pulses
             // and the open panel refreshes, even though no new row is added.
             onCapture?()
-            noteSkip(.duplicate, types)
+            noteSkip(.duplicate, types, app: sourceAppName)
             return
         }
 
@@ -297,6 +300,10 @@ public actor CaptureCoordinator {
             if let ocr, let imageData = Self.ocrCandidate(item: item, hasPlainText: hasPlainText, ocrEnabled: settings.ocrImageText) {
                 scheduleOCR(ocr: ocr, item: item, imageData: imageData)
             }
+            // Metadata-only activity line (feature-16): the SHAPE of the copy (source app, type,
+            // byte size, filename), built from `item` and `sourceAppName`, never from `text` or any
+            // payload. A credential's byte size is a length, not the token (the no-content invariant).
+            appLog?.info("capture", LogMessage.stored(item: item, sourceAppName: sourceAppName))
             // Row is inserted and the store is consistent (purge/evict done): signal the UI to
             // refresh the open panel and pulse the icon. Last so a refresh sees the final state.
             onCapture?()
@@ -312,11 +319,18 @@ public actor CaptureCoordinator {
         }
     }
 
-    /// Log a skip (reason + UTI types only, never content — CLAUDE.md §6 telemetry) and
+    /// Log a skip (reason + UTI types only, never content, per CLAUDE.md §6 telemetry) and
     /// forward to the optional external hook. Logging lives here, where the skip decision is
-    /// made, so callers don't each have to wire a logger.
-    private func noteSkip(_ reason: SkipReason, _ types: [String]) {
+    /// made, so callers don't each have to wire a logger. `app` is the source display name for the
+    /// metadata-only activity line (feature-16): the skip line names the app + reason, never content.
+    private func noteSkip(_ reason: SkipReason, _ types: [String], app: String?) {
         Self.log.info("skip \(reason.rawValue, privacy: .public): \(types.joined(separator: ","), privacy: .public)")
+        if let appLog {
+            let line = LogMessage.skip(reason: reason, sourceAppName: app,
+                                       maxImageBytes: settings.maxImageBytes,
+                                       maxInlineTextBytes: settings.maxInlineTextBytes)
+            appLog.log(line.level, category: "capture", line.message)
+        }
         onSkip?(reason, types)
     }
 

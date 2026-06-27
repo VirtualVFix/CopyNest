@@ -52,6 +52,10 @@ public final class PasteCoordinator {
     /// was remembered without a live workspace.
     private(set) var capturedActiveApp: NSRunningApplication?
 
+    /// The display name of the remembered paste target, for the metadata-only paste log line
+    /// (feature-16). nil before any target is remembered. Never the pasted content, just the app.
+    public var targetAppDisplayName: String? { capturedActiveApp?.localizedName }
+
     /// `pasteboard` and `frontmost` are injectable so tests can assert against a private
     /// pasteboard and a stubbed frontmost app instead of mutating the user's real clipboard
     /// or depending on the live workspace. `onPasteboardWrite` reports the changeCount our

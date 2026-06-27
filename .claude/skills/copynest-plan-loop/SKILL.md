@@ -94,6 +94,16 @@ Work on `dev` or a feature branch, never `main` (`CLAUDE.md` §8). Verify before
 claiming done: `swift build` and `swift test` must pass, and you must see the
 green output, not assume it. Keep `PROGRESS.md` current.
 
+**Finish one plan completely, commit included, before starting the next.** The
+per-plan flow ends at the commit (step 11), and the commit is what makes a plan
+"done". Do NOT mark a plan done, and do NOT begin the next plan, until the current
+one is committed. Never batch or defer commits across plans (that leaves the tree a
+single interleaved blob and makes per-plan commits impossible to reconstruct). The
+commit needs the user's go-ahead (project rule), so the disciplined cadence is:
+implement → review → fix → ask for the commit go-ahead → commit → then the next
+plan. If the user has not answered the commit ask, STOP and wait; do not roll ahead
+onto the next plan on an uncommitted tree.
+
 ---
 
 ## Mode A — Design (HTML only)
@@ -172,6 +182,15 @@ feature-14"), confirm the dependency order and proceed. Respect dependencies: a
 plan whose deps aren't done is not eligible — say so rather than silently building
 out of order.
 
+**Build ONLY the plans the user named. Never add plans on your own — not even a
+dependency prerequisite.** If a requested plan is blocked by an unbuilt dependency
+(e.g. ui-15 needs ui-13), STOP and put the choice to the user explicitly: build the
+dependency first, degrade the requested plan to not need it, or skip. Wait for their
+answer. Do NOT fold the prerequisite into the run, and do NOT treat a general "go
+ahead" / "yes" on a plan you proposed as approval to also build extra plans you
+listed alongside it. The scope is exactly the ids the user said, nothing adjacent.
+When in doubt about whether something is in scope, ask before building it, not after.
+
 ### Gate 2 — Live UI automation?
 
 The base prompt drops live UI automation. This skill does **not** decide for the
@@ -230,16 +249,24 @@ For each selected plan, in dependency order:
     `Done*` with the date and a one-line note (`*` = code done, user live UI pass
     pending). `PROGRESS.md` is the authority if they ever disagree. Log fixes/gotchas
     in `docs/fixes.md` / `docs/findings.md` if the change warrants it.
-11. **Commit.** Only after the user's go-ahead (the project rule is: don't commit
-    without explicit approval). Write a scoped commit message explaining the *why*;
+11. **Commit — mandatory, and the real end of the plan.** A plan is NOT done until
+    it is committed. Make ONE focused commit for THIS plan (its code + tests + its
+    docs/ledger changes), only after the user's go-ahead (the project rule is: don't
+    commit without explicit approval). Write a scoped message explaining the *why*;
     security-sensitive changes get their own focused commit (`CLAUDE.md` §8). Don't
-    open a PR unless asked.
+    open a PR unless asked. If you have no go-ahead yet, STOP here and ask for it;
+    do not advance to the next plan on an uncommitted tree. Committing each plan as
+    you finish it is also what keeps per-plan commits possible: defer them and the
+    files interleave into one blob that cannot be split back apart cleanly.
 
 ### Loop
 
-Repeat for each selected plan, honoring dependencies. If a plan turns out blocked
-by an unfinished dependency or external provisioning (e.g. a CloudKit container),
-skip it, note why in `PROGRESS.md`, and move to the next eligible one.
+Repeat for each selected plan, honoring dependencies. **The current plan must be
+committed (step 11) before the next plan starts** — never carry an uncommitted plan
+into the next one. If a plan turns out blocked by an unfinished dependency or
+external provisioning (e.g. a CloudKit container), skip it, note why in
+`PROGRESS.md`, and move to the next eligible one (do not silently build the missing
+dependency yourself; surface it per Gate 1).
 
 ---
 

@@ -28,6 +28,7 @@ public actor ScreenshotWatcher {
     private var settings: AppSettings
     private let onNotice: NoticeHandler?
     private let onResolveNotice: ResolveHandler?
+    private let appLog: AppLogging?
     private var folderStates: [UUID: FolderState] = [:]
     /// Folder ids with an outstanding access-lost notice, so the watcher can clear exactly those
     /// (and only those) when a folder recovers or leaves, even folders it isn't watching now.
@@ -35,20 +36,22 @@ public actor ScreenshotWatcher {
     private var monotonicChangeCount: Int = 1
     private var isStarted: Bool = false
 
-    public init(coordinator: CaptureCoordinator, settings: AppSettings, onNotice: NoticeHandler? = nil, onResolveNotice: ResolveHandler? = nil) {
+    public init(coordinator: CaptureCoordinator, settings: AppSettings, onNotice: NoticeHandler? = nil, onResolveNotice: ResolveHandler? = nil, appLog: AppLogging? = nil) {
         self.coordinator = coordinator
         self.settings = settings
         self.onNotice = onNotice
         self.onResolveNotice = onResolveNotice
+        self.appLog = appLog
     }
 
     /// Testability hook: bypass security-scoped bookmarks and watch a single URL directly.
     /// Production code path always uses `init(coordinator:settings:)` + `start()`.
-    internal init(coordinator: CaptureCoordinator, settings: AppSettings, directURL: URL, folder: WatchedFolder, onNotice: NoticeHandler? = nil, onResolveNotice: ResolveHandler? = nil) {
+    internal init(coordinator: CaptureCoordinator, settings: AppSettings, directURL: URL, folder: WatchedFolder, onNotice: NoticeHandler? = nil, onResolveNotice: ResolveHandler? = nil, appLog: AppLogging? = nil) {
         self.coordinator = coordinator
         self.settings = settings
         self.onNotice = onNotice
         self.onResolveNotice = onResolveNotice
+        self.appLog = appLog
         let baseline = Self.listImages(at: directURL)
         let state = FolderState(folder: folder, url: directURL, securityScoped: false, lastSeen: baseline, stream: nil)
         self.folderStates = [folder.id: state]
@@ -230,6 +233,10 @@ public actor ScreenshotWatcher {
             onNotice?(.oversizedImage(limitBytes: settings.maxImageBytes, sourceApp: folder.displayName))
             return
         }
+
+        // Metadata-only detection line (feature-16): the filename + folder display name, never the
+        // image bytes. The coordinator's "Captured image …" line follows once it stores the row.
+        appLog?.info("folder-access", "Detected new screenshot \(fileURL.lastPathComponent) in \(folder.displayName)")
 
         let uti = Self.uti(forExtension: fileURL.pathExtension.lowercased())
         let snapshot = InMemoryPasteboardSnapshot(

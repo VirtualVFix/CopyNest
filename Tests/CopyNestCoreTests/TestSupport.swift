@@ -107,6 +107,29 @@ final class FolderIDRecorder: @unchecked Sendable {
     }
 }
 
+/// Thread-safe recording spy for the `@Sendable` `AppLogging` seam (feature-16). Captures the
+/// metadata-only `LogEntry` each call produces so a test can assert the SHAPE of an app-action line
+/// and prove no clipboard content leaked. Stamps `source: .app` like the production `AppLog`.
+final class RecordingAppLog: AppLogging, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [LogEntry] = []
+
+    func log(_ level: LogLevel, category: String, _ message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.append(LogEntry(timestamp: Date(), level: level, category: category, source: .app, message: message))
+    }
+
+    var entries: [LogEntry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    var messages: [String] { entries.map(\.message) }
+    var last: LogEntry? { entries.last }
+}
+
 /// A byte buffer that begins with the PNG magic header, used wherever a capture/OCR test
 /// needs image bytes the pipeline accepts as a PNG without a real encoder. The tail is
 /// deterministic filler so identical `byteCount`s produce identical bytes (the dedupe

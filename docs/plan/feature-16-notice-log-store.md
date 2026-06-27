@@ -1,6 +1,6 @@
 # Feature 16 · Notice + app log store
 
-**Track:** Feature  **Order:** 16  **Status:** Planned  **Depends on:** F15 (the generic engine emits the notice + action events this records)
+**Track:** Feature  **Order:** 16  **Status:** Done (2026-06-27; LogStore + app_log v3 migration + AppLog instrumentation + onLog wiring, 641 tests green, reviewed SHIP; Logs view is ui-19)  **Depends on:** F15 (the generic engine emits the notice + action events this records)
 
 ## Goal
 

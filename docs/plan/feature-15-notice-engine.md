@@ -1,6 +1,6 @@
 # Feature 15 · Generic notice engine (actions as data)
 
-**Track:** Feature  **Order:** 15  **Status:** Planned  **Depends on:** none (rebuilds the ui-12 notice core)
+**Track:** Feature  **Order:** 15  **Status:** Done (2026-06-27; Core engine + model + badge-source, 590 tests green, reviewed SHIP; cross-surface rendering is ui-18)  **Depends on:** none (rebuilds the ui-12 notice core)
 
 ## Goal
 

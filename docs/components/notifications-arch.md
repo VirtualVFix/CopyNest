@@ -1,0 +1,354 @@
+# Notifications (notice engine)
+#copynest/notifications #arch
+
+**Section Label**:
+
+> [[design]]: architecture, security, storage, and platform targeting (the §6 notice bullet)
+> [[ui-design]]: UI spec (§16 covers the notice surfaces)
+> [[feature-15-notice-engine-detailed]]: the engine plan (actions-as-data, lifecycle, slices)
+> [[ui-18-notice-rendering-detailed]]: the cross-surface rendering plan this layer lands
+> [[README]]: components index
+
+The notice engine is the Core subsystem that decides what to tell the user when CopyNest
+skips a capture, hits a capture failure, or loses access to a watched folder. It holds the
+live notices, a per-notice presentation lifecycle, and the data that surfaces render, and
+it does all of this without importing AppKit, SwiftUI, the settings store, or the log
+store. Every notice carries metadata only (a byte cap, a source-app display name, a folder
+display name), never clipboard content, by construction: `UserNotice` has no content field.
+
+feature-15 rebuilt the ui-12 / extra-04 core into a generic engine: each `NoticeKind`
+declares its action buttons as data, and each live notice runs a four-state lifecycle
+(Active / Snoozed / Closed / Resolved) the surfaces slice. ui-18 then shipped the
+cross-surface rendering: every surface renders a notice the same way (one loop over
+`notice.actions`), each surface reads its own slice, and a click opens the popover focused
+on the notice without changing its state. This doc covers the engine and the model first,
+then the ui-18 rendering layer.
+
+## Links
+- [nspasteboard.org conventions](https://nspasteboard.org/)
+
+**Internal**:
+
+- Sources/CopyNestCore/Notifications/NoticeAction.swift
+- Sources/CopyNestCore/Notifications/UserNotice.swift
+- Sources/CopyNestCore/Notifications/NoticeLifecycle.swift
+- Sources/CopyNestCore/Notifications/NoticeDecision.swift
+- Sources/CopyNestCore/Notifications/NoticeCenter.swift
+- Sources/CopyNestUI/Notifications/UserNoticeView.swift
+- Sources/CopyNestUI/MenuBar/MenuBarController.swift
+- Sources/CopyNestUI/MenuBar/MenuBarPopoverContent.swift
+- Sources/CopyNestUI/Panel/HistoryPanelView.swift
+- Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift
+- Sources/CopyNestApp/AppDelegate.swift
+- Tests/CopyNestCoreTests/NoticeActionsTests.swift
+- Tests/CopyNestCoreTests/NoticeCenterTests.swift
+- Tests/CopyNestCoreTests/NoticeDecisionTests.swift
+- Tests/CopyNestUITests/NoticeActionStyleTests.swift
+- Tests/CopyNestUITests/MenuBarPopoverModelTests.swift
+- Tests/CopyNestUITests/HistoryPanelViewModelTests.swift
+
+## Architecture
+The capture pipeline and the screenshot watcher post notices into the center. The center
+keeps one ordered, id-deduped store of `NoticeEntry`; the pure `NoticeDecision` cuts that
+store into the slices each surface reads, and the badge reads the Active slice alone. Every
+post and transition also fires the metadata-only `onLog` event the log store (feature-16)
+will consume.
+
+```mermaid
+flowchart TD
+    subgraph Triggers["Trigger sources (CopyNestCore/Capture)"]
+        direction TB
+        T1[CaptureCoordinator onSkip / onFailure]
+        T2[ScreenshotWatcher onNotice / onResolveNotice]
+        T1 ~~~ T2
+    end
+
+    Triggers --> Center[NoticeCenter.post]
+    Center --> Entries[(entries: array of NoticeEntry)]
+    Entries --> Decision[NoticeDecision slices]
+
+    subgraph Slices["Slices (pure functions of entries + state)"]
+        direction TB
+        A[active -> menu-bar badge]
+        L[listed = active + snoozed -> menu row / panel banner]
+        I[inbox = all live -> popover]
+        A ~~~ L ~~~ I
+    end
+
+    Decision --> Slices
+    Slices --> Surfaces[Menu bar badge / menu row / panel banner / popover card]
+    Center --> Log[onLog: NoticeLogEvent -> feature-16]
+```
+
+## Types
+The whole engine is Foundation-only. `NoticeAction` moved from the UI into Core in
+feature-15 so `UserNotice.actions` can be computed in Core; the UI now references it through
+`import CopyNestCore`.
+
+| Type | File | Role |
+|------|------|------|
+| `NoticeSeverity` | `UserNotice.swift` | `.advisory` (mutable) or `.permission` (never mutable). |
+| `NoticeKind` | `UserNotice.swift` | The closed kind set, string-raw for back-compat: `oversizedImageSkipped`, `clipboardCaptureFailed`, `watchedFolderAccessLost`. `severity` and `isSuppressible` derive from it. |
+| `CaptureFailureReason` | `UserNotice.swift` | Content-free cause token (`storeWrite` / `unreadable`); keeps system error strings (which can embed SQL + args) out of a notice. |
+| `UserNotice` | `UserNotice.swift` | The metadata-only value: `kind`, `Detail`, coalescing `count`, computed `id` / `title` / `message` / `actions`. No content field. |
+| `NoticeAction` | `NoticeAction.swift` | The stable dispatch contract a surface emits; `Sendable, Hashable`. feature-15 added `.later`. |
+| `NoticeActionRole` | `NoticeAction.swift` | Style hint as data (`primary` / `standard` / `destructive` / `cancel`); the UI maps it to a button style. |
+| `NoticeActionDescriptor` | `NoticeAction.swift` | One button as data: dispatch `id` + metadata-only `title` + `role`. Never a closure. |
+| `NoticeLifecycleState` | `NoticeLifecycle.swift` | A live entry's state: `active` / `snoozed` / `closed`. Resolved is not here (it removes the entry). |
+| `NoticeEntry` | `NoticeLifecycle.swift` | A `UserNotice` + its state; `id` forwards to the notice id. The center stores an array of these. |
+| `NoticeTransition` | `NoticeLifecycle.swift` | What happened: `posted` / `reTriggered` / `opened` / `snoozed` / `closed` / `suppressed` / `resolved` / `action(NoticeAction)`. |
+| `NoticeLogEvent` | `NoticeLifecycle.swift` | The `onLog` payload: a metadata-only `UserNotice` + a transition. Never carries content. |
+| `NoticeDecision` | `NoticeDecision.swift` | The pure decider: `shouldPresent`, the slice functions, and the Active-only badge. |
+| `NoticeCenter` | `NoticeCenter.swift` | The `@MainActor ObservableObject` that owns `entries`, runs the transitions, and fires `onLog`. |
+
+## Actions as data
+`UserNotice.actions` returns the ordered affirmative buttons for a notice, computed from
+`kind` + `detail`. `.later` is appended to every notice (role `.cancel`). The ✕ close
+(`.dismiss`) is NOT in this list: it stays universal chrome the surface draws separately,
+the same way a window has one close control. Adding a new kind needs only an entry here, no
+view edit: ui-18's `NoticeActionButtons` loops over `notice.actions` (see Rendering across
+surfaces below), so the old per-kind switch is gone.
+
+| Kind / detail | actions (in order) | roles | ✕ chrome |
+|---|---|---|---|
+| `oversizedImageSkipped` (advisory) | Raise limit · Disable capture · Don't show again · Later | primary · standard · destructive · cancel | yes |
+| `clipboardCaptureFailed` `.unreadable` (permission) | Disable capture · Later | primary · cancel | yes |
+| `clipboardCaptureFailed` `.storeWrite` (permission) | Later | cancel | yes |
+| `watchedFolderAccessLost` (permission) | Grant Access… · Stop watching FOLDER · Turn off folder watching · Later | primary · standard · destructive · cancel | yes |
+
+The `storeWrite` failure intentionally has no affirmative action: a disk-full or crypto
+write error has no image-only remedy, so Later plus the ✕ are the only moves. The
+`stopWatchingFolder` title is the one that interpolates metadata (`"Stop watching
+\(folderDisplayName)"`), and the folder display name is the only thing it interpolates.
+
+## Lifecycle and the badge source
+A live notice's presentation state is runtime state the center owns, keyed by `notice.id`,
+not a field on `UserNotice` (so the notice stays a clean metadata-only value that is safe to
+copy, render, and log). The four transitions are distinct:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: post
+    Active --> Snoozed: snooze / Later
+    Active --> Closed: dismiss / close
+    Snoozed --> Active: post (re-trigger)
+    Closed --> Active: post (re-trigger)
+    Active --> [*]: resolve or suppress
+    Snoozed --> [*]: resolve or suppress
+    Closed --> [*]: resolve or suppress
+```
+
+The re-trigger re-arm is the key edge: a re-`post` of the same id always sets the entry back
+to `active` (the badge returns, a closed notice re-joins the listed slice) and logs
+`.reTriggered`. A repeat while already Active logs `.posted` and, for the advisory kind,
+bumps the coalescing `count`.
+
+| Transition | Method | State change | Writes `suppressedNotices`? | Removes entry? | onLog |
+|---|---|---|---|---|---|
+| post (new) | `post` | insert → active | no | no | `.posted` |
+| post (re-arm) | `post` | snoozed/closed → active | no | no | `.reTriggered` |
+| Later | `snooze` | → snoozed | no | no (stays listed) | `.snoozed` |
+| ✕ close | `dismiss` | → closed | no | no (stays in inbox) | `.closed` |
+| Don't show again | `suppress` | n/a | yes (advisory only) | yes (all of that kind) | `.suppressed` |
+| condition cleared | `resolve` / `resolvePermission` | n/a | no | yes (every slice) | `.resolved` |
+
+`NoticeDecision` cuts the entries into the slices the surfaces read, and the badge derives
+from the Active slice alone:
+
+- **active** (`badge`, `badgeNotice`): just posted or re-triggered. The only slice that
+  lights the menu-bar icon, so a snoozed or closed notice is silent on the icon until its
+  trigger re-fires.
+- **listed** (`listed`, `badgeNotice(forListed:)`): active ∪ snoozed. The menu row and the
+  panel banner.
+- **inbox** (`inbox`): every live entry (active ∪ snoozed ∪ closed-this-session), returned
+  as entries so ui-18 can style snoozed/closed differently.
+
+Badge precedence is permission-over-advisory, and the precedence-only helper
+(`badge(forActive:)`) is split out from the Active filtering so each is tested on its own.
+
+## The onLog seam (for feature-16)
+`NoticeCenter.onLog: ((NoticeLogEvent) -> Void)?` is an injected closure the app sets after
+construction. It fires once per post, transition, and dispatched action, in dispatch order,
+so feature-16 can reconstruct the exact sequence. The payload is a `NoticeLogEvent` holding
+a `UserNotice` (metadata only by construction) and a `NoticeTransition`; the transition
+carries the action token for `.action(...)`. Because the closure takes a Notifications-owned
+value type, `NoticeCenter` never imports the log store and the log store never imports the
+center. feature-15 ships it wired to a content-free `os.Logger` line in `AppDelegate` so the
+seam is exercised; feature-16 swaps in `logStore.append`.
+
+Two helpers keep the log trail complete without the app knowing the store:
+`noteAction(_:on:)` records a functional action the app handles itself (Grant Access…, Raise
+limit) as an `.action(...)` event with no entry change, and the cross-cutting
+`disableClipboardImageCapture()` / `disableFolderWatching()` flip their setting and emit an
+`.action(...)` event per cleared entry.
+
+## Wiring
+`AppDelegate` owns one `NoticeCenter`, built with closures over the settings store so Core
+stays store-free. The `$entries` observer fans out the slices on every change: it sets
+`panelVM.listedNotices = noticeCenter.listed` (an array, the panel banners) and calls
+`refreshMenuBarCount`, which feeds `MenuBarController.updateState` the three slices at once,
+`listedNotices: noticeCenter.listed` (fallback-menu rows), `inbox: noticeCenter.inbox`
+(popover Inbox), and `badgeSeverity: noticeCenter.badgeSeverity` (the Active-only icon
+badge). The interim `primaryListedNotice` single-notice accessor is no longer read by any
+surface; each surface reads its own slice (see Rendering across surfaces).
+
+The dispatch carries the specific notice, not a single "current" winner.
+`handleNoticeAction(_:on:)` takes both a `NoticeAction` and the `UserNotice` the button
+belongs to: `.later` → `snooze(notice)`, `.dismiss` → `dismiss(notice)`,
+`.suppressAdvisory` → `suppress(notice.kind)`, the functional actions (Raise limit, Grant
+Access…) read the notice's `detail`. The folder actions read the `folderID` off the exact
+notice, which fixed a latent two-folders-lost bug (the removed `currentFolderNotice()` had
+resolved to the last listed folder notice, so with two folders down both buttons hit one
+folder). `handleNoticeOpen(_:)` fires `noticeCenter.noteOpened(notice)` then
+`menuBar.openPopover(focusing: notice.id)`. Both handlers are shared: the menu-bar popover,
+the fallback menu, and the panel banner all wire `onNoticeAction` / `onNoticeOpen` to them.
+
+## Rendering across surfaces (ui-18)
+feature-15 landed the data and the slices; ui-18 is the rendering consumer that ships them
+to the live surfaces. The whole layer lives in `CopyNestUI` (the views) plus the slice
+wiring in `AppDelegate`; Core stays UI-free. The one Core addition is
+`NoticeCenter.noteOpened`, the only emitter of the `.opened` transition.
+
+### The data-driven button loop
+`NoticeActionButtons` (`UserNoticeView.swift`) is `ForEach(notice.actions) { descriptor in
+... }`, with no per-kind branch: the old switch is gone. Each button dispatches
+`(descriptor.id, notice)`, the dispatch token paired with the notice it belongs to. The ✕
+close is NOT in the loop: `NoticeDismissButton` is universal chrome each surface draws
+separately and emits `(.dismiss, notice)`, so "Later" (a snooze inside the action row) stays
+visibly and functionally distinct from "✕" (the close). Because a permission kind's
+`actions` never contains `.suppressAdvisory` (the data, from feature-15), the loop renders no
+"Don't show again" button for a permission notice with no UI `if`; the no-mute guarantee
+falls out of the data.
+
+### Role to style map
+`NoticeActionStyle` is a small UI enum and `noticeActionStyle(for:)` is the pure map from the
+data role to a visual treatment. It is the testable seam (it mirrors `maskedDisplay ->
+RowDisplayText`: a pure decision the view renders), so the table is unit-pinned in
+`NoticeActionStyleTests` and the view only applies the matching SwiftUI style.
+
+| `NoticeActionRole` | `NoticeActionStyle` | SwiftUI treatment | Example label |
+|---|---|---|---|
+| `.primary` | `.prominent` | `.buttonStyle(.borderedProminent)` | Raise limit, Grant Access… |
+| `.standard` | `.bordered` | `.buttonStyle(.bordered)` | Disable capture, Stop watching FOLDER |
+| `.destructive` | `.destructive` | `Button(role: .destructive)` + `.bordered` | Don't show again, Turn off folder watching |
+| `.cancel` | `.deemphasized` | `Button(role: .cancel)` + `.borderless` | Later |
+
+### Truncation and tooltip on compact surfaces
+`NoticeSurfaceDensity` (`.popover` / `.compact`, with `truncatesLabels`) is the pure
+truncation decision. `NoticeActionButtons` takes `compact: Bool`: a compact surface renders
+each label `.lineLimit(1)` + `.truncationMode(.tail)` (`Stop watching ScreenshotsArchive2024`
+becomes `Stop watching Screensh…`), and the full label is always the `.help` tooltip, set on
+every button so a truncated one still reveals itself on hover. A button is never wrapped or
+dropped, only truncated. The popover card passes `compact: false` (full labels, it is 300pt
+wide); the panel banner passes `compact: true`. The AppKit fallback menu renders one
+`ClosureMenuItem` per descriptor and sets `item.toolTip = descriptor.title`, so a too-long
+title auto-truncates with the full text on hover. A truncated label is still metadata (a
+folder display name, a byte cap), never clipboard content.
+
+### Slice to surface routing
+Each surface reads its own slice; nothing reads the interim `primaryListedNotice` anymore.
+
+| Slice | Definition | Surface(s) | Source accessor |
+|---|---|---|---|
+| Active | just posted or re-triggered | menu-bar icon badge | `badgeSeverity` |
+| Listed | Active ∪ Snoozed | fallback-menu rows + panel banners | `listed` |
+| Inbox | Active ∪ Snoozed ∪ Closed-this-session | popover cards | `inbox` (`[NoticeEntry]`) |
+
+So a snoozed notice keeps its banner and menu row but drops off the icon badge; a closed
+notice leaves the banner and menu yet stays in the popover Inbox this session; re-triggering
+re-lights everything.
+
+```mermaid
+flowchart TD
+    Entries[(entries: NoticeEntry)] --> Decision[NoticeDecision slices]
+    Decision --> Active[Active / badgeSeverity]
+    Decision --> Listed[Listed / listed]
+    Decision --> Inbox[Inbox / inbox]
+    Active --> Badge[Menu-bar icon badge]
+    Listed --> Menu[Fallback-menu rows]
+    Listed --> Banner[Panel banners]
+    Inbox --> Popover[Popover cards]
+```
+
+### Click to popover (the `.opened` transition)
+A tap on a notice's BODY (the title/message region, not its buttons or ✕) on a menu-row
+title or a panel banner fires `onOpen`, which `AppDelegate.handleNoticeOpen` routes to
+`noticeCenter.noteOpened(notice)` then `menuBar.openPopover(focusing: notice.id)`.
+`noteOpened` emits the `.opened` event (the feature-15 case that nothing fired until now) and
+touches no entry, so opening is never a dismissal: the notice stays Active, the badge stays
+lit, and it stays listed. The popover renders its Inbox in a `ScrollViewReader` and
+`scrollTo(focusedNoticeID)` on appear, so the clicked notice scrolls into view. Inbox entries
+pass `onOpen == nil` (they are already inside the popover), so their body tap is inert.
+
+### The popover Inbox and lifecycle styling
+`MenuBarPopoverContent` renders the Inbox slice (`[NoticeEntry]`) as one `UserNoticeView` per
+entry, with `state: entry.state`. `UserNoticeView` shows the full card for an Active entry,
+and for a snoozed/closed entry a small "Snoozed"/"Closed" pill plus `.opacity(0.6)` so it
+reads as past-tense. Each entry renders the full action loop and the ✕ regardless of state,
+so a closed notice can still be acted on from the Inbox.
+
+### Per-notice dispatch
+`onNoticeAction` is `(NoticeAction, UserNotice) -> Void` on `HistoryPanelViewModel`,
+`MenuBarController`, and `MenuBarPopoverContent`, and `handleNoticeAction(_:on:)` carries the
+notice. Two listed notices each act on their own folder and state (the latent two-folders bug
+the old single-winner lookup had). `NoticeAction` itself is unchanged: it stays the dispatch
+contract, the call just carries the notice alongside it.
+
+The companion log store (feature-16) and the Settings ▸ Logs Timeline (ui-19) are still
+planned; ui-18 only fires the `.opened` and `.action(...)` events the `onLog` seam already
+forwards.
+
+## Security invariants
+- **Only `suppress` writes `suppressedNotices`, only for `isSuppressible` kinds.** `snooze`,
+  `dismiss`, and `resolve` are per-occurrence dismissal, never a mute. A permission kind can
+  never be silenced into a broken feature. Release blocker; pinned by the suppress-guard and
+  snooze/dismiss/resolve tests.
+- **`UserNotice` carries metadata only, and `NoticeLogEvent` inherits it.** Neither has a
+  content field; titles, messages, and action titles are built from kind + detail metadata
+  (folder name, cap bytes, source-app name). The capture-failure reason is a fixed token, so
+  a system error string (which can embed SQL + bound arguments) never reaches a notice.
+  Release blocker.
+- **Core stays UI-free.** The action types and the lifecycle types are Foundation-only;
+  descriptors hold a dispatch id, a string, and a role, never a closure or an AppKit type.
+  `NoticeCenter` is Combine-only and never imports the log store or the settings store.
+- **The badge cannot be lit by a dismissed notice.** It reads the Active slice alone.
+- **A permission kind shows no mute affordance on any surface (ui-18).** The data-driven loop
+  renders `notice.actions`, and a permission kind's `actions` never contains
+  `.suppressAdvisory`, so no surface ever draws "Don't show again" for it. No UI `if` enforces
+  this; it falls out of the data, with the Core `suppress` guard as the second layer.
+- **Opening a notice never changes its state (ui-18).** `noteOpened` emits `.opened` and
+  touches no entry, so a click that opens the popover can never dismiss, snooze, or mute a
+  notice; the badge and the listed/inbox slices are unchanged by viewing.
+- **The notice surfaces show no clipboard content, so they need no screen-capture exclusion.**
+  A truncated label is still metadata; the popover that hosts the Inbox is already excluded
+  because it ALSO shows the last clip, and the Inbox adds no content to it.
+
+## Tests
+- `Tests/CopyNestCoreTests/NoticeActionsTests.swift`: the actions-as-data contract (per-kind
+  tables, the universal `.later`, the metadata-only titles, and the "a new kind surfaces its
+  actions with no view edit" proof run entirely on the Core model).
+- `Tests/CopyNestCoreTests/NoticeCenterTests.swift`: the entries model, the four transitions,
+  the re-trigger re-arm, the slices, the advisory coalesce-survives-rearm, the per-folder
+  dedupe, the `onLog` sequence, the suppress-guard release blocker, and (ui-18) `noteOpened`
+  firing exactly one `.opened` with no state/slice change (including on a snoozed entry).
+- `Tests/CopyNestCoreTests/NoticeDecisionTests.swift`: the Active-only badge, the slice
+  partition, the precedence helper, and the raw-value stability.
+- `Tests/CopyNestUITests/MenuBarIconStateTests.swift`: the badge reads the Active severity
+  input (the source being Active-only is proven at the center / decision level).
+- `Tests/CopyNestUITests/NoticeActionStyleTests.swift` (ui-18): the pure role→style table
+  (each `NoticeActionRole` maps to a style, none unstyled) and the `NoticeSurfaceDensity`
+  truncation decision (`.compact` truncates, `.popover` does not).
+- `Tests/CopyNestUITests/MenuBarPopoverModelTests.swift` (ui-18): the popover model carries
+  the Inbox slice (active/snoozed/closed entries present with their state) and the
+  `focusedNoticeID` from a click→popover.
+- `Tests/CopyNestUITests/HistoryPanelViewModelTests.swift` (ui-18): `listedNotices` reflects
+  the fed slice, and per-notice dispatch carries the clicked notice (snoozing B leaves A).
+
+---
+*Generated: 2026-06-27*
+*Based: Sources/CopyNestCore/Notifications/{NoticeAction,UserNotice,NoticeLifecycle,NoticeDecision,NoticeCenter}.swift, Sources/CopyNestUI/{Notifications/UserNoticeView,MenuBar/MenuBarController}.swift, Sources/CopyNestApp/AppDelegate.swift, docs/plan/feature-15-notice-engine-detailed.md*
+*Prompt: Document the feature-15 generic notice engine (actions as data, four-state lifecycle, slices + Active-only badge, onLog seam) as shipped; mark cross-surface rendering as ui-18 (planned).*
+
+*Updated: 2026-06-27*
+*Based: Sources/CopyNestUI/Notifications/UserNoticeView.swift, Sources/CopyNestUI/MenuBar/{MenuBarController,MenuBarPopoverContent}.swift, Sources/CopyNestUI/Panel/{HistoryPanelView,HistoryPanelViewModel}.swift, Sources/CopyNestCore/Notifications/NoticeCenter.swift (noteOpened), Sources/CopyNestApp/AppDelegate.swift, docs/plan/ui-18-notice-rendering-detailed.md, Tests/CopyNestUITests/{NoticeActionStyleTests,MenuBarPopoverModelTests,HistoryPanelViewModelTests}.swift*
+*Prompt: Flip ui-18 from planned to shipped and add the "Rendering across surfaces" section: the data-driven ForEach(notice.actions) loop, the role→style map table, compact truncation + tooltip, the slice→surface routing table + mermaid, click→popover via noteOpened/.opened, the popover Inbox lifecycle styling, and the per-notice (NoticeAction, UserNotice) dispatch.*

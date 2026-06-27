@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private var store: ClipStore?
     private var dbQueue: DatabaseQueue?
     private var crypto: CryptoBox?
+    /// feature-16: the metadata-only activity-log store + the AppLog shim the capture/watcher/VM/
+    /// security/settings paths write to. Built in bootstrap; the onLog seam and the AppLog both feed
+    /// `logStore`. Never carries clipboard content.
+    private var logStore: LogStore?
+    private var appLog: AppLog?
     private var historyQuery: HistoryQuery?
     private var searchIndex: SearchIndex?
     private var panel: PanelWindow?
@@ -54,6 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// and re-badges the menu bar, like recordingMaskObserver.
     private var noticeObserver: AnyCancellable?
     private var paused: Bool = false
+    /// Tracks the last recording state we logged, so the mask observer logs only real flips
+    /// (feature-16), not the @Published replay on panel build.
+    private var lastLoggedRecordingState: Bool = false
     /// Set once we've shown the Accessibility prompt this launch, so a string of failed
     /// auto-pastes doesn't pop the system dialog repeatedly.
     private var promptedAccessibilityThisSession: Bool = false
@@ -91,9 +99,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func update(settings: AppSettings) {
-        let previousLaunchAtLogin = self.settings.launchAtLogin
+        let previous = self.settings
+        let previousLaunchAtLogin = previous.launchAtLogin
         self.settings = settings
         settingsStore.save(settings)
+        // feature-16: the single persist choke point logs every changed field, metadata only. Launch
+        // hydration sets self.settings directly (not through here), so only real user edits log.
+        for message in settings.changeMessages(since: previous) {
+            appLog?.info("settings", message)
+        }
         // Reflect a Settings-window change in an open panel live (and re-affirm a
         // popover change harmlessly). Setting it directly, not via setSettings, so
         // this push doesn't loop back through onSettingsChange.
@@ -137,6 +151,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // One query instance, reused by the panel and the paste path (same dbQueue + crypto).
         self.historyQuery = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
 
+        // feature-16: the metadata-only activity log over the shared queue (the v3 app_log table).
+        // The policy is build-keyed (DEBUG ~2000/90d down to .debug; RELEASE ~500/30d floored at
+        // .info). The AppLog shim forwards each app-action line to the store off the caller's path.
+        let logStore = LogStore(dbQueue: store.dbQueue, policy: .current)
+        self.logStore = logStore
+        let appLog = AppLog { entry in Task { await logStore.append(entry) } }
+        self.appLog = appLog
+        // One "Database migrated (vN)" per migration that ran this launch (empty on a no-op launch).
+        store.appliedMigrationsThisLaunch.forEach { appLog.info("maintenance", "Database migrated (\($0))") }
+        // Which key store actually unwrapped the master key (metadata only, never the key).
+        appLog.info("security", keyStore is SecureEnclaveMasterKeyStore
+                    ? "Master key unwrapped (Secure Enclave)" : "Master key unwrapped (software)")
+
         // The in-memory FTS5 search index (feature-03). Built before the coordinator,
         // which writes new captures into it; populated in the background below.
         let searchIndex = SearchIndex()
@@ -155,14 +182,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             }
         )
         self.noticeCenter = noticeCenter
-        // Re-badge the menu bar and refresh the panel banner whenever the live notice changes
-        // (permission outranks advisory). combineLatest replays current values on subscribe.
-        noticeObserver = noticeCenter.$advisory.combineLatest(noticeCenter.$permissionNotices)
+        // feature-16: the center fires a metadata-only event on every post/transition/action; persist
+        // it to the activity log. The entry is STAMPED SYNCHRONOUSLY here (onLog runs on the main
+        // actor in post order) so near-simultaneous transitions keep their order even though each
+        // append rides its own Task. The event carries a UserNotice (metadata only by construction),
+        // never clipboard content.
+        noticeCenter.onLog = { event in
+            let entry = LogStore.makeEntry(for: event, now: Date())
+            Task { await logStore.append(entry) }
+        }
+        // Re-badge the menu bar (from the Active slice) and refresh the panel banner (from the
+        // Listed slice) whenever the entries change. $entries replays its current value on subscribe.
+        noticeObserver = noticeCenter.$entries
             .receive(on: RunLoop.main)
-            .sink { [weak self] advisory, permissionNotices in
+            .sink { [weak self] _ in
                 guard let self else { return }
-                self.panelVM?.notice = permissionNotices.last ?? advisory
-                self.refreshMenuBarCount()
+                self.panelVM?.listedNotices = self.noticeCenter?.listed ?? []   // Active ∪ Snoozed
+                self.refreshMenuBarCount()                                       // feeds badge + listed + inbox
             }
 
         let classifier = Classifier()
@@ -177,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             crypto: crypto,
             indexer: searchIndex,
             ocr: VisionOCRExtractor(),
+            appLog: appLog,
             onSkip: { [weak self] reason, _ in
                 guard reason == .oversizedImage else { return }
                 Task { @MainActor in self?.postOversizeNotice() }
@@ -225,7 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 Task { @MainActor in
                     self?.noticeCenter?.resolvePermission(id: UserNotice.watchedFolderAccessLostID(folderID: folderID))
                 }
-            }
+            },
+            appLog: appLog
         )
         self.screenshotWatcher = screenshotWatcher
         Task { await screenshotWatcher.start() }
@@ -250,6 +288,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // lastKnownCount set, so no spurious capturing pulse fires for the launch seed.
         refreshMenuBarCount()
 
+        // feature-16 lifecycle: one launch line per session (+ the build), and in DEBUG a line
+        // listing which escape hatches are live, so a debug session records exactly what was enabled.
+        // The two flags: the only #if DEBUG capture-protection opt-in (ScreenCapturePolicy) and the
+        // Apple pasteboard-privacy developer preview (CLAUDE.md §5).
+        let versionLine = AboutCopy.versionLine(
+            short: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+            build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        )
+        #if DEBUG
+        appLog.info("lifecycle", "Launched \(versionLine) · debug")
+        let captureOptIn = ScreenCapturePolicy.allowsCaptureOfProtectedWindows ? "ON" : "off"
+        let pasteboardPreview = UserDefaults.standard.bool(forKey: "EnablePasteboardPrivacyDeveloperPreview") ? "ON" : "off"
+        appLog.debug("lifecycle", "Debug flags: screen-capture opt-in \(captureOptIn), pasteboard-privacy preview \(pasteboardPreview)")
+        #else
+        appLog.info("lifecycle", "Launched \(versionLine)")
+        #endif
+
         // Decide whether to pop the What's New notes, badge, or silently advance the marker
         // (ui-10). Runs last in bootstrap, after the menu is up; re-feeds the menu bar itself.
         runUpdateNotesCheckAtLaunch()
@@ -270,7 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             guard let self else { return }
             switch action {
             case .openHistory: self.showOrToggleStrip()
-            case .lockNow: self.lockNow()
+            case .lockNow: self.lockNow(reason: .menu)
             case .togglePause: self.togglePause()
             case .openSettings: self.openSettings()
             case .about: self.showAbout()
@@ -288,15 +343,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self?.refreshMenuBarCount()
             self?.pasteCoordinator?.rememberActiveApp()
         }
-        // ui-12: the popover card's actions route through the same handler the panel banner uses.
-        self.menuBar?.onNoticeAction = { [weak self] action in self?.handleNoticeAction(action) }
+        // ui-18: the popover inbox + fallback-menu actions route through the same per-notice handler
+        // the panel banner uses; a menu title click opens the popover focused on that notice.
+        self.menuBar?.onNoticeAction = { [weak self] action, notice in self?.handleNoticeAction(action, on: notice) }
+        self.menuBar?.onNoticeOpen = { [weak self] notice in self?.handleNoticeOpen(notice) }
 
         // Global ⌥⌘V and the menu both run the same toggle (previously the hotkey was
         // unwired and the menu called openPanel directly).
         GlobalHotkey.registerShowHistory { [weak self] in self?.showOrToggleStrip() }
         // Global ⌃⌥⌘L panic: fires with the panel closed and CopyNest not frontmost.
         // The menu's Lock Now shares the same forceReauthOnNextOpen: true path.
-        GlobalHotkey.registerPanicLock { [weak self] in self?.lockNow() }
+        GlobalHotkey.registerPanicLock { [weak self] in self?.lockNow(reason: .panic) }
     }
 
     /// Refresh the menu-bar header count + popover model from the current store/VM state. The
@@ -320,7 +377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
                 cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced",
                 updateAvailable: self.hasUnseenUpdateNotes,
-                notice: self.noticeCenter.map { $0.permission ?? $0.advisory } ?? nil
+                listedNotices: self.noticeCenter?.listed ?? [],   // fallback-menu rows
+                inbox: self.noticeCenter?.inbox ?? [],            // popover Inbox
+                badgeSeverity: self.noticeCenter?.badgeSeverity   // icon badge (Active-only, unchanged)
             )
         }
     }
@@ -339,35 +398,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         noticeCenter?.post(.captureFailed(reason: reason))
     }
 
-    /// One handler for both the popover card and the panel banner, so the two surfaces stay
-    /// in lockstep. `dismiss` is "Later" for a permission notice and "acknowledge" for an
-    /// advisory (the shown card is permission-first, matching what the user is looking at).
-    private func handleNoticeAction(_ action: NoticeAction) {
+    /// One handler for every notice surface (popover inbox, fallback menu, panel banner), so they
+    /// stay in lockstep. ui-18 carries the SPECIFIC notice the button belongs to, so Later/✕/suppress
+    /// and the folder actions act on exactly that notice, not a single "current" winner. feature-15
+    /// split the old combined hide path: `.later` is snooze (badge clears, stays listed), `.dismiss`
+    /// is the ✕ close (leaves listed, stays in the inbox). suppress reads `notice.kind`, but only the
+    /// advisory kind ever offers that button, and the Core guard rejects a permission kind regardless.
+    private func handleNoticeAction(_ action: NoticeAction, on notice: UserNotice) {
         guard let noticeCenter else { return }
         switch action {
         case .raiseLimit:
+            noticeCenter.noteAction(.raiseLimit, on: notice)
             openSettings()   // the cap lives in Settings ▸ Capture
         case .disableCapture:
             noticeCenter.disableClipboardImageCapture()
         case .suppressAdvisory:
-            noticeCenter.suppress(.oversizedImageSkipped)
+            noticeCenter.suppress(notice.kind)   // advisory-only; the guard rejects a permission kind
+        case .later:
+            noticeCenter.snooze(notice)
         case .dismiss:
-            noticeCenter.dismissCurrent()
+            noticeCenter.dismiss(notice)
         case .grantFolderAccess:
-            Task { await grantWatchedFolderAccess() }
+            Task { await grantWatchedFolderAccess(notice) }
         case .stopWatchingFolder:
-            stopWatchingFolderFromNotice()
+            stopWatchingFolderFromNotice(notice)
         case .disableFolderWatching:
             noticeCenter.disableFolderWatching()
         }
     }
 
-    /// The current permission notice and its folder id, if it is a folder-access loss.
-    private func currentFolderNotice() -> (notice: UserNotice, folderID: UUID)? {
-        guard let permission = noticeCenter?.permission,
-              case .watchedFolderAccessLost(let folderID, _) = permission.detail
-        else { return nil }
-        return (permission, folderID)
+    /// A click on a notice (a banner body or a fallback-menu title) opens the popover focused on it
+    /// WITHOUT changing its state: the badge stays lit, it stays listed. `noteOpened` logs the open;
+    /// `openPopover(focusing:)` scrolls/highlights to it. Opening is never a dismissal.
+    private func handleNoticeOpen(_ notice: UserNotice) {
+        noticeCenter?.noteOpened(notice)
+        menuBar?.openPopover(focusing: notice.id)
+    }
+
+    /// The folder id a watched-folder-access notice carries, or nil for any other kind. The folder
+    /// actions read this off the SPECIFIC notice the button belongs to, so with two folders lost
+    /// each banner's Grant/Stop targets its own folder (the latent bug the old "last listed folder
+    /// notice" lookup had).
+    private func folderID(from notice: UserNotice) -> UUID? {
+        if case .watchedFolderAccessLost(let folderID, _) = notice.detail { return folderID }
+        return nil
     }
 
     /// "Grant Access…": re-run the directory picker, re-bookmark, and replace the folder's stale
@@ -378,9 +452,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// failure access genuinely didn't take: we keep the notice and show an error, so the button
     /// never reads as a silent no-op (the user's recurring complaint).
     @MainActor
-    private func grantWatchedFolderAccess() async {
-        guard let (notice, folderID) = currentFolderNotice() else {
-            Self.grantLog.info("grant: no current folder notice; nothing to grant")
+    private func grantWatchedFolderAccess(_ notice: UserNotice) async {
+        guard let folderID = folderID(from: notice) else {
+            Self.grantLog.info("grant: notice carries no folder id; nothing to grant")
             return
         }
         // The folder was removed from settings since the notice posted (e.g. via Settings): the
@@ -423,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let granted = FolderAccess.isAccessible(bookmark: bookmark)
         Self.grantLog.info("grant: folder \(folderID, privacy: .public) verified granted=\(granted, privacy: .public)")
         if granted {
+            noticeCenter?.noteAction(.grantFolderAccess, on: notice)
             noticeCenter?.resolve(notice)
         } else {
             presentFolderGrantFailed(folderName: url.lastPathComponent)
@@ -451,12 +526,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// resolve the notice for good. Unlike the grant path, resolving here is unconditional: a
     /// removed folder can't become readable on its own, so we clear it on this runloop tick for
     /// immediate feedback. The watcher's reconcile-drop sweep also resolves the same id moments
-    /// later — a harmless idempotent no-op, kept so removal via Settings is covered too.
-    private func stopWatchingFolderFromNotice() {
-        guard let (notice, folderID) = currentFolderNotice() else { return }
+    /// later (a harmless idempotent no-op), kept so removal via Settings is covered too.
+    private func stopWatchingFolderFromNotice(_ notice: UserNotice) {
+        guard let folderID = folderID(from: notice) else { return }
         var updated = settings
         updated.watchedFolders.removeAll { $0.id == folderID }
         update(settings: updated)
+        noticeCenter?.noteAction(.stopWatchingFolder, on: notice)
         noticeCenter?.resolve(notice)
     }
 
@@ -568,17 +644,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 self?.mustAuthenticateOnOpen = false
                 self?.rebuildSearchIndexIfNeeded()
                 self?.refreshMenuBarCount()   // clear the lock badge once unlocked
+                // The gate is deviceOwnerAuthentication (Touch ID or password); LAContext doesn't
+                // reliably report which, so the line stays honest at "Unlocked".
+                self?.appLog?.info("security", "Unlocked")
             },
-            onIdleLock: { [weak self] in self?.lockNow(forceReauthOnNextOpen: false) }
+            onIdleLock: { [weak self] in self?.lockNow(forceReauthOnNextOpen: false, reason: .idle) },
+            appLog: appLog
         )
         // showsAccessibilityHint / requestOpen() are per-open state; openPanel sets them
         // before every show. The builder only constructs, so a build-via-paste (the popover's
         // gated path) doesn't touch hint/mode on a panel it never shows.
         self.panelVM = vm
-        // ui-12: seed the banner with the current notice and route its actions through the same
-        // handler the menu-bar popover card uses. The noticeObserver keeps `notice` live after.
-        vm.notice = noticeCenter.map { $0.permission ?? $0.advisory } ?? nil
-        vm.onNoticeAction = { [weak self] action in self?.handleNoticeAction(action) }
+        // ui-18: seed the banners with the current Listed slice and route each banner's actions +
+        // body-tap through the same per-notice handlers the menu-bar surfaces use. The noticeObserver
+        // keeps `listedNotices` live after.
+        vm.listedNotices = noticeCenter?.listed ?? []
+        vm.onNoticeAction = { [weak self] action, notice in self?.handleNoticeAction(action, on: notice) }
+        vm.onNoticeOpen = { [weak self] notice in self?.handleNoticeOpen(notice) }
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))
         self.panel = window
         // Every hide path funnels through PanelWindow.hide() (including the resignKey
@@ -604,10 +686,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // Mask rows while a screen recording is live. No dropFirst: @Published replays the
         // current value on subscription, so a panel built mid-recording starts masked
         // instead of flashing plaintext for a frame.
+        // Seed the log-state to the current value before subscribing so the initial replay matches
+        // and we log only real flips (feature-16), not a spurious "cleared" on panel build.
+        lastLoggedRecordingState = recordingDetector?.isRecording ?? false
         recordingMaskObserver = recordingDetector?.$isRecording
             .removeDuplicates()
             .sink { [weak self] isRecording in
-                self?.panelVM?.isMaskedForRecording = isRecording
+                guard let self else { return }
+                self.panelVM?.isMaskedForRecording = isRecording
+                if self.lastLoggedRecordingState != isRecording {
+                    self.lastLoggedRecordingState = isRecording
+                    self.appLog?.info("security", isRecording ? "Recording mask engaged" : "Recording mask cleared")
+                }
             }
         return window
     }
@@ -653,6 +743,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             )
             guard let self else { return }
             self.panelVM?.notePasteResult(result)
+            // feature-16: the clipboard was written for every result except .notPermitted (where we
+            // failed and prompt). A credential line carries no byte size; built from the target app
+            // + shape only, never request.plainText.
+            if result != .notPermitted {
+                let targetApp = pasteCoordinator.targetAppDisplayName ?? "an app"
+                self.appLog?.info("paste", LogMessage.paste(request: toWrite, targetApp: targetApp))
+            }
             if result == .notPermitted {
                 self.promptForAccessibilityOnce()
             } else {
@@ -707,6 +804,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 return
             }
             await pasteCoordinator.copyToClipboard(request)
+            // feature-16: copy-without-paste (ui-07). Same concealed/no-size discipline as paste.
+            self?.appLog?.info("paste", LogMessage.copyToClipboard(request: request))
             self?.panel?.hide()
         }
     }
@@ -731,6 +830,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             do {
                 let purged = try await store.purgeExpired(now: Date())
                 await self?.searchIndex?.remove(ids: purged)
+                // feature-16: log the expiry count (metadata only) and trim the activity log on the
+                // same panel-open cadence the clip purge rides.
+                if !purged.isEmpty { self?.appLog?.info("maintenance", "Purged \(purged.count) expired clips (TTL)") }
+                await self?.logStore?.purge(now: Date())
             } catch {
                 // A failed purge leaves expired ciphertext on disk with no other trace
                 // (rows stay invisible via the query gate, so nothing looks wrong).
@@ -756,6 +859,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     @MainActor
     private func handleCaptureCommitted() async {
         if settings.captureAnimationEnabled { menuBar?.pulseCapture() }
+        // feature-16: trim the activity log on the capture cadence (the other neighbour of the
+        // ClipStore purge), so the ring-buffer rides the same high-frequency hook.
+        if let logStore { Task { await logStore.purge(now: Date()) } }
         guard !captureRefreshInFlight else { captureRefreshPending = true; return }
         captureRefreshInFlight = true
         defer { captureRefreshInFlight = false }
@@ -768,8 +874,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// Starts the pasteboard poll loop. `self` is captured weakly so the running
     /// loop never keeps the delegate alive. Shared by `bootstrap()` and the
-    /// resume path of `togglePause()` so both stay in sync — same weak capture and
-    /// the same per-tick panel refresh.
+    /// resume path of `togglePause()` so both stay in sync (same weak capture and
+    /// the same per-tick panel refresh).
     private func startPolling(_ poller: PasteboardPoller, coordinator: CaptureCoordinator) {
         Task {
             await poller.start { snapshot in
@@ -791,18 +897,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// unlocking takes me"). Also covers a panic fired before the VM ever existed.
     private var mustAuthenticateOnOpen = false
 
+    /// Why a lock fired, so feature-16 can log the trigger. `lockNow` does NOT clear history (it
+    /// hides + wipes the in-memory index + forces re-auth); a true history-clear line is forward-
+    /// declared for when Clear History wires `ClipStore.deleteAll`.
+    private enum LockReason { case panic, menu, idle }
+
     /// Panic (⌃⌥⌘L), the menu's Lock Now (both forceReauthOnNextOpen: true), and the
     /// idle timer (false: wipe always, re-auth only if requireTouchIDOnOpen). Order:
     /// flag, snap-hide (onHide clears revealed + schedules), VM wipe, index wipe.
     /// ocrTask is deliberately not cancelled: a late index add no-ops against the
     /// wiped index, and the encrypted attach is wanted (see the plan's decision 7).
-    private func lockNow(forceReauthOnNextOpen: Bool = true) {
+    private func lockNow(forceReauthOnNextOpen: Bool = true, reason: LockReason = .menu) {
         if forceReauthOnNextOpen { mustAuthenticateOnOpen = true }
         panel?.hide()
         panelVM?.setLocked(true)
         // §6.4 in-memory hygiene: the search index dies with the lock. The post-unlock
         // rebuild now runs only behind the auth gate (openPanel / onUnlock).
         Task { await searchIndex?.wipe() }
+        switch reason {
+        case .panic: appLog?.warning("security", "Locked (panic ⌃⌥⌘L)")
+        case .menu: appLog?.info("security", "Locked (Lock Now)")
+        case .idle: appLog?.info("security", "Locked (idle \(settings.idleLockSeconds / 60)m)")
+        }
         // Re-feed so the menu-bar icon gains the lock badge promptly (the model reads isLocked).
         refreshMenuBarCount()
     }
@@ -819,6 +935,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         refreshMenuBarCount()
     }
 
+    /// ui-19: build the Settings ▸ Logs view model over the app's real LogStore + the live notice
+    /// center. Returns nil before bootstrap (the store isn't up); Settings only opens after bootstrap,
+    /// so it is non-nil in practice. `live` and `onNoticeAction` reuse the exact pieces the panel and
+    /// menu-bar notice surfaces already use, so a still-live notice stays actionable from the Logs.
+    func makeLogsViewModel() -> LogsViewModel? {
+        guard let logStore else { return nil }
+        return LogsViewModel(
+            store: logStore,
+            live: { [weak self] in self?.noticeCenter?.inbox ?? [] },
+            onNoticeAction: { [weak self] action, notice in self?.handleNoticeAction(action, on: notice) },
+            policy: .current
+        )
+    }
+
     private var settingsWindow: NSWindow?
 
     /// Restore `.accessory` only when this is the LAST policy-window leaving the screen.
@@ -830,7 +960,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// still visible.
     ///
     /// Subtlety: willCloseNotification fires while `closing` is STILL isVisible (it hides AFTER
-    /// the notification), so we must exclude it from the check — otherwise the just-closed window
+    /// the notification), so we must exclude it from the check; otherwise the just-closed window
     /// always looks visible and the app would never drop to `.accessory` even when the last
     /// window closes. Each handler passes its own window; we test only the OTHER three.
     private func restoreAccessoryUnlessOtherPolicyWindowVisible(closing: NSWindow?) {

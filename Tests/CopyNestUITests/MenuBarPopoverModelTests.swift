@@ -134,6 +134,39 @@ final class MenuBarPopoverModelTests: XCTestCase {
         XCTAssertEqual(model.cloudStatusText, "Synced", "the iCloud line renders the stub status")
     }
 
+    // MARK: - ui-18: the popover Inbox slice
+
+    // 13. The popover renders the Inbox slice (Active ∪ Snoozed ∪ Closed-this-session), so the model
+    // carries every entry WITH its state: UserNoticeView styles active/snoozed/closed distinctly
+    // (full vs dimmed + pill). This replaces ui-12's single `notice` card.
+    func testPopoverModelCarriesInboxSlice() {
+        let active = NoticeEntry(notice: .oversizedImage(limitBytes: 10 * 1024 * 1024), state: .active)
+        let snoozed = NoticeEntry(notice: .captureFailed(reason: .unreadable), state: .snoozed)
+        let closed = NoticeEntry(
+            notice: .watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A"), state: .closed)
+        let model = MenuBarPopoverModel(lastClip: nil, inbox: [active, snoozed, closed])
+
+        XCTAssertEqual(model.inbox.map(\.state), [.active, .snoozed, .closed],
+                       "the popover carries each inbox entry's state so snoozed/closed render distinctly")
+        XCTAssertEqual(model.inbox.map(\.id), [active.id, snoozed.id, closed.id])
+    }
+
+    // 14. A click->popover sets the focused id, carried into the model so the inbox can scroll to and
+    // highlight that entry on appear (opening changes no lifecycle state, which is Core-tested).
+    func testPopoverModelCarriesFocusedID() {
+        let entry = NoticeEntry(notice: .oversizedImage(limitBytes: 10 * 1024 * 1024), state: .active)
+        let model = MenuBarPopoverModel(lastClip: nil, inbox: [entry], focusedNoticeID: entry.id)
+        XCTAssertEqual(model.focusedNoticeID, entry.id,
+                       "the focus id is carried so the inbox scrolls/highlights the clicked notice")
+    }
+
+    // The empty Inbox carries no entries, so the popover hides the notice block entirely.
+    func testEmptyInboxHidesNoticeBlock() {
+        let model = MenuBarPopoverModel(lastClip: nil)
+        XCTAssertTrue(model.inbox.isEmpty, "no notices -> the popover renders no inbox block")
+        XCTAssertNil(model.focusedNoticeID)
+    }
+
     // MARK: - One-tap Paste routing (the shipped gated funnel)
 
     /// The gate spy from HistoryPanelLockTests: a scripted result + the recorded reasons,

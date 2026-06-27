@@ -12,18 +12,24 @@ public final class ClipStore: ClipStoring {
     public let dbQueue: DatabaseQueue
     private let crypto: CryptoBox
 
+    /// The migration identifiers that newly applied during this launch's migration, in order.
+    /// AppDelegate logs one "Database migrated (vN)" per entry (feature-16); empty on a no-op launch.
+    /// A `let` because ClipStore is `Sendable`: it is set once in init and never mutated after.
+    public let appliedMigrationsThisLaunch: [String]
+
     public init(databasePath: String, crypto: CryptoBox) throws {
         var config = Configuration()
         config.prepareDatabase { db in
             // SQLCipher PRAGMA `key` is set here when linked against SQLCipher.
             // try db.execute(sql: "PRAGMA key = '<base64 master key>'")
         }
-        self.dbQueue = try DatabaseQueue(path: databasePath, configuration: config)
+        let queue = try DatabaseQueue(path: databasePath, configuration: config)
+        self.dbQueue = queue
         self.crypto = crypto
-        try migrate()
+        self.appliedMigrationsThisLaunch = try Self.runMigrations(on: queue)
     }
 
-    private func migrate() throws {
+    private static func runMigrations(on dbQueue: DatabaseQueue) throws -> [String] {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
             try db.create(table: "items") { t in
@@ -65,7 +71,35 @@ public final class ClipStore: ClipStoring {
                 t.add(column: "file_name", .text)
             }
         }
+        // v3: the metadata-only activity log (feature-16). Same DB as items/payloads, so SQLCipher
+        // (feature-10) encrypts it for free when it lands; until then plaintext at rest is fine
+        // because every column is metadata (kind/action/level/category + a content-free message),
+        // the same posture as source_app_name and the os.log lines.
+        migrator.registerMigration("v3") { db in
+            try db.create(table: "app_log") { t in
+                t.column("id", .text).primaryKey()
+                t.column("timestamp", .double).notNull()
+                t.column("level", .text).notNull()
+                t.column("category", .text).notNull()
+                t.column("source", .text).notNull()
+                t.column("kind", .text)        // nullable: notice rows only
+                t.column("action", .text)      // nullable: notice .action transitions only
+                // Threads a notice's transitions in the Logs view; metadata, never content.
+                t.column("notice_id", .text)   // nullable: notice rows only
+                t.column("message", .text).notNull()
+            }
+            // Newest-first reads and the age purge both order/filter by timestamp.
+            try db.create(index: "app_log_timestamp_idx", on: "app_log", columns: ["timestamp"])
+        }
+        // Capture which identifiers actually ran this launch so AppDelegate can emit a one-line
+        // "Database migrated (vN)". DatabaseMigrator does not surface "what I just ran", so diff the
+        // applied set across migrate(). `appliedIdentifiers` order is not registration order, so we
+        // filter our own ordered list to log newly-applied migrations in registration order.
+        let registered = ["v1", "v2", "v3"]
+        let before = try dbQueue.read { try Set(migrator.appliedIdentifiers($0)) }
         try migrator.migrate(dbQueue)
+        let after = try dbQueue.read { try Set(migrator.appliedIdentifiers($0)) }
+        return registered.filter { after.contains($0) && !before.contains($0) }
     }
 
     public func insert(_ item: ClipItem) async throws {

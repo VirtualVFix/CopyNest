@@ -12,6 +12,16 @@ final class NoticeCenterTests: XCTestCase {
     /// the same shape as the AppDelegate's SettingsStore wiring.
     private final class SettingsBox { var settings: AppSettings = .default }
 
+    /// Captures the metadata-only events the onLog seam fires, in dispatch order. feature-16 swaps
+    /// in the real log store; here a spy proves one event per transition and that the payload is
+    /// metadata only.
+    @MainActor
+    private final class LogSpy {
+        private(set) var events: [NoticeLogEvent] = []
+        var transitions: [NoticeTransition] { events.map(\.transition) }
+        func record(_ event: NoticeLogEvent) { events.append(event) }
+    }
+
     private func makeCenter() -> (NoticeCenter, SettingsBox) {
         let box = SettingsBox()
         let center = NoticeCenter(
@@ -21,77 +31,413 @@ final class NoticeCenterTests: XCTestCase {
         return (center, box)
     }
 
-    func testSuppressedAdvisoryIsNotPublished() {
-        let (center, box) = makeCenter()
-        box.settings.suppressedNotices = [NoticeKind.oversizedImageSkipped.rawValue]
-        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
-        XCTAssertNil(center.advisory, "a muted advisory is dropped")
-        XCTAssertNil(center.badgeSeverity)
+    private func isListed(_ center: NoticeCenter, _ notice: UserNotice) -> Bool {
+        center.listed.contains { $0.id == notice.id }
+    }
+    private func isInInbox(_ center: NoticeCenter, _ notice: UserNotice) -> Bool {
+        center.inbox.contains { $0.id == notice.id }
+    }
+    private func state(_ center: NoticeCenter, _ notice: UserNotice) -> NoticeLifecycleState? {
+        center.entries.first { $0.id == notice.id }?.state
     }
 
-    func testTwoOversizedSkipsCoalesceWithCount() {
-        let (center, _) = makeCenter()
-        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
-        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
-        XCTAssertEqual(center.advisory?.count, 2, "repeats collapse into one notice that counts")
-        XCTAssertEqual(center.advisory?.title, "2 items not captured")
-        XCTAssertEqual(center.badgeSeverity, .advisory)
-    }
+    // MARK: - Security (release blockers)
 
-    func testPermissionDedupesPerFolder() {
-        let (center, _) = makeCenter()
-        let folderA = UUID()
-        center.post(.watchedFolderAccessLost(folderID: folderA, folderDisplayName: "Shots"))
-        center.post(.watchedFolderAccessLost(folderID: folderA, folderDisplayName: "Shots"))
-        // Same folder twice -> one notice: resolving it clears the permission slot entirely.
-        center.resolvePermission(id: "watchedFolderAccessLost:\(folderA.uuidString)")
-        XCTAssertNil(center.permission, "same-folder repeats are one notice")
-
-        let folderB = UUID()
-        center.post(.watchedFolderAccessLost(folderID: folderA, folderDisplayName: "A"))
-        center.post(.watchedFolderAccessLost(folderID: folderB, folderDisplayName: "B"))
-        center.resolvePermission(id: "watchedFolderAccessLost:\(folderA.uuidString)")
-        XCTAssertNotNil(center.permission, "different folders are distinct notices; one remains")
-    }
-
+    // Test 1: only a suppressible (advisory) kind may enter suppressedNotices. A permission kind
+    // can NEVER be muted; silencing it would quietly disable a feature the user turned on.
     func testSuppressWritesOnlyForSuppressibleKinds() {
         let (center, box) = makeCenter()
         center.suppress(.oversizedImageSkipped)
         XCTAssertEqual(box.settings.suppressedNotices, [NoticeKind.oversizedImageSkipped.rawValue])
 
-        // The invariant: permission/action-needed kinds can never be muted.
         center.suppress(.watchedFolderAccessLost)
         center.suppress(.clipboardCaptureFailed)
         XCTAssertEqual(box.settings.suppressedNotices, [NoticeKind.oversizedImageSkipped.rawValue],
                        "a permission kind must never enter suppressedNotices")
     }
 
-    func testSuppressClearsTheLiveAdvisory() {
+    // Test 2: snooze and dismiss are per-occurrence dismissal, not a mute. Neither may ever write
+    // suppressedNotices, for an advisory or a permission notice.
+    func testSnoozeAndDismissNeverWriteSuppressedNotices() {
         let (center, box) = makeCenter()
+        let advisory = UserNotice.oversizedImage(limitBytes: 10 * 1024 * 1024)
+        let permission = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A")
+        center.post(advisory)
+        center.post(permission)
+
+        center.snooze(advisory)
+        center.snooze(permission)
+        center.dismiss(advisory)
+        center.dismiss(permission)
+
+        XCTAssertTrue(box.settings.suppressedNotices.isEmpty,
+                      "snooze/dismiss must never mute a kind")
+    }
+
+    // Test 3: resolving a notice clears it but is never a mute.
+    func testResolveNeverWritesSuppressedNotices() {
+        let (center, box) = makeCenter()
+        let permission = UserNotice.captureFailed(reason: .storeWrite)
+        center.post(permission)
+        center.resolve(permission)
+        XCTAssertTrue(box.settings.suppressedNotices.isEmpty, "resolve must never mute a kind")
+    }
+
+    // Test 4: the onLog event carries metadata only. UserNotice has no content field by
+    // construction; the event inherits that. The strings exposed are the metadata title/message.
+    func testNoticeLogEventCarriesMetadataOnly() {
+        let (center, _) = makeCenter()
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+
+        let folder = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Shots")
+        center.post(folder)
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024, sourceApp: "Shottr"))
+
+        XCTAssertEqual(spy.events.count, 2)
+        // The only strings on the event are the kind's metadata title/message; there is no content
+        // field to leak (a compile-time guarantee: UserNotice has none).
+        XCTAssertEqual(spy.events[0].notice.title, "Folder access needed")
+        XCTAssertTrue(spy.events[1].notice.message.contains("Shottr"),
+                      "metadata (the source display name) may appear; clipboard content never can")
+    }
+
+    // MARK: - Lifecycle + slices
+
+    // Test 11: "Later" clears the icon badge but keeps the notice listed (menu + history) and in
+    // the inbox.
+    func testSnoozeClearsBadgeButStaysListed() {
+        let (center, _) = makeCenter()
+        let notice = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A")
+        center.post(notice)
+        XCTAssertEqual(center.badgeSeverity, .permission)
+        XCTAssertTrue(isListed(center, notice))
+
+        center.snooze(notice)
+        XCTAssertNil(center.badgeSeverity, "Later drops the icon badge")
+        XCTAssertTrue(isListed(center, notice), "but the notice stays listed")
+        XCTAssertTrue(isInInbox(center, notice))
+        XCTAssertEqual(state(center, notice), .snoozed)
+    }
+
+    // Test 12: the ✕ close removes the notice from the listed slice (and the badge) but keeps it in
+    // the popover inbox this session.
+    func testDismissRemovesFromListedButStaysInInbox() {
+        let (center, _) = makeCenter()
+        let notice = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A")
+        center.post(notice)
+
+        center.dismiss(notice)
+        XCTAssertFalse(isListed(center, notice), "✕ removes from the menu + history")
+        XCTAssertNil(center.badgeSeverity)
+        XCTAssertTrue(isInInbox(center, notice), "but it stays in the inbox this session")
+        XCTAssertEqual(state(center, notice), .closed)
+    }
+
+    // Test 13: a re-post of the same id re-arms a snoozed entry back to active (badge returns).
+    func testRePostReArmsSnoozedToActive() {
+        let (center, _) = makeCenter()
+        let folderID = UUID()
+        let notice = UserNotice.watchedFolderAccessLost(folderID: folderID, folderDisplayName: "A")
+        center.post(notice)
+        center.snooze(notice)
+        XCTAssertNil(center.badgeSeverity)
+
+        center.post(.watchedFolderAccessLost(folderID: folderID, folderDisplayName: "A"))
+        XCTAssertEqual(center.badgeSeverity, .permission, "a re-trigger restores the badge")
+        XCTAssertEqual(state(center, notice), .active)
+        XCTAssertTrue(isListed(center, notice))
+    }
+
+    // Test 14: a re-post re-arms a closed entry back to active (it re-joins the listed slice).
+    func testRePostReArmsClosedToActive() {
+        let (center, _) = makeCenter()
+        let folderID = UUID()
+        let notice = UserNotice.watchedFolderAccessLost(folderID: folderID, folderDisplayName: "A")
+        center.post(notice)
+        center.dismiss(notice)
+        XCTAssertFalse(isListed(center, notice))
+
+        center.post(.watchedFolderAccessLost(folderID: folderID, folderDisplayName: "A"))
+        XCTAssertTrue(isListed(center, notice), "a closed notice re-joins listed on re-trigger")
+        XCTAssertEqual(center.badgeSeverity, .permission)
+        XCTAssertEqual(state(center, notice), .active)
+    }
+
+    // Test 15: resolving removes the entry from EVERY slice (it survives only in the log).
+    func testResolveRemovesFromEverySlice() {
+        let (center, _) = makeCenter()
+        let notice = UserNotice.captureFailed(reason: .unreadable)
+        center.post(notice)
+        center.resolve(notice)
+        XCTAssertFalse(isListed(center, notice))
+        XCTAssertFalse(isInInbox(center, notice))
+        XCTAssertNil(center.badgeSeverity)
+        XCTAssertTrue(center.entries.isEmpty)
+    }
+
+    // Test 16: the advisory coalesce count survives a snooze + re-arm.
+    func testAdvisoryCoalesceCountSurvivesReArm() {
+        let (center, _) = makeCenter()
+        let notice = UserNotice.oversizedImage(limitBytes: 10 * 1024 * 1024)
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+        XCTAssertEqual(center.entries.first?.notice.count, 2)
+
+        center.snooze(notice)
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+        XCTAssertEqual(center.entries.first?.notice.count, 3, "count keeps coalescing across a re-arm")
+        XCTAssertEqual(state(center, notice), .active)
+    }
+
+    // Test 17: per-folder dedupe under the entries model. Two folders -> two entries; the same
+    // folder twice -> one; resolving one leaves the other.
+    func testPerFolderDedupeUnderEntries() {
+        let (center, _) = makeCenter()
+        let folderA = UUID()
+        center.post(.watchedFolderAccessLost(folderID: folderA, folderDisplayName: "Shots"))
+        center.post(.watchedFolderAccessLost(folderID: folderA, folderDisplayName: "Shots"))
+        XCTAssertEqual(center.entries.count, 1, "same-folder repeats are one entry")
+
+        let folderB = UUID()
+        center.post(.watchedFolderAccessLost(folderID: folderB, folderDisplayName: "B"))
+        XCTAssertEqual(center.entries.count, 2, "different folders are distinct entries")
+        center.resolvePermission(id: UserNotice.watchedFolderAccessLostID(folderID: folderA))
+        XCTAssertEqual(center.entries.count, 1, "resolving one leaves the other")
+        XCTAssertEqual(center.entries.first?.id, UserNotice.watchedFolderAccessLostID(folderID: folderB))
+    }
+
+    // Test 18 (ui-18): noteOpened fires exactly one .opened and changes NOTHING. A click that
+    // opens the popover must not dismiss, snooze, or resolve the notice: the badge stays lit, the
+    // entry stays Active, and it stays listed + in the inbox. Opening is a log event, not a
+    // lifecycle move.
+    func testNoteOpenedEmitsOpenedWithoutStateChange() {
+        let (center, _) = makeCenter()
+        let spy = LogSpy()
+        let notice = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A")
+        center.post(notice)
+        center.onLog = { spy.record($0) }   // attach AFTER post so we measure only the open
+
+        let before = center.entries
+        center.noteOpened(notice)
+
+        XCTAssertEqual(spy.transitions, [.opened], "noteOpened emits exactly one .opened event")
+        XCTAssertEqual(center.entries, before, "opening changes no entry/state")
+        XCTAssertEqual(state(center, notice), .active, "the notice stays Active after opening")
+        XCTAssertEqual(center.badgeSeverity, .permission, "the badge stays lit (opening != dismiss)")
+        XCTAssertTrue(isListed(center, notice), "the notice stays listed")
+        XCTAssertTrue(isInInbox(center, notice))
+    }
+
+    // Test 19 (ui-18): opening a SNOOZED notice keeps it snoozed and the badge dark. Opening never
+    // re-arms (only a re-post does), so viewing a snoozed notice from the inbox doesn't re-light it.
+    func testNoteOpenedOnSnoozedKeepsSnoozed() {
+        let (center, _) = makeCenter()
+        let notice = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A")
+        center.post(notice)
+        center.snooze(notice)
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+
+        center.noteOpened(notice)
+
+        XCTAssertEqual(spy.transitions, [.opened], "one .opened, nothing else")
+        XCTAssertEqual(state(center, notice), .snoozed, "opening does not re-arm a snoozed notice")
+        XCTAssertNil(center.badgeSeverity, "a snoozed notice's badge stays dark when opened")
+    }
+
+    // MARK: - The onLog seam
+
+    // Test 22: one event per transition, in dispatch order.
+    func testOnLogEmitsOnePerTransitionInOrder() {
+        let (center, _) = makeCenter()
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+        let folderID = UUID()
+        func notice() -> UserNotice {
+            .watchedFolderAccessLost(folderID: folderID, folderDisplayName: "A")
+        }
+        center.post(notice())        // .posted
+        center.snooze(notice())      // .snoozed
+        center.post(notice())        // .reTriggered (was snoozed)
+        center.dismiss(notice())     // .closed
+        center.post(notice())        // .reTriggered (was closed)
+        center.resolve(notice())     // .resolved
+
+        XCTAssertEqual(spy.transitions,
+                       [.posted, .snoozed, .reTriggered, .closed, .reTriggered, .resolved])
+    }
+
+    // Test 23: suppress emits one .suppressed per removed entry, removes it, and writes the mute.
+    func testSuppressEmitsSuppressedOncePerRemovedEntry() {
+        let (center, box) = makeCenter()
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
         center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
         center.suppress(.oversizedImageSkipped)
-        XCTAssertNil(center.advisory)
+
+        XCTAssertEqual(spy.transitions, [.posted, .suppressed])
+        XCTAssertTrue(center.entries.isEmpty, "the suppressed entry is removed")
         XCTAssertTrue(box.settings.suppressedNotices.contains(NoticeKind.oversizedImageSkipped.rawValue))
     }
 
-    func testAcknowledgeHidesAdvisoryWithoutMuting() {
+    // Test 24: a rejected suppress (permission kind) emits nothing and leaves the set unchanged.
+    func testRejectedSuppressEmitsNothing() {
         let (center, box) = makeCenter()
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+        center.suppress(.watchedFolderAccessLost)
+        XCTAssertTrue(spy.events.isEmpty, "a rejected suppress logs nothing")
+        XCTAssertTrue(box.settings.suppressedNotices.isEmpty, "and writes nothing")
+    }
+
+    // Test 25: a cross-cutting action emits an .action event per removed entry and flips the
+    // setting.
+    func testCrossCuttingActionsEmitActionEvents() {
+        let (center, box) = makeCenter()
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
         center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
-        center.acknowledgeAdvisory()
-        XCTAssertNil(center.advisory)
-        XCTAssertTrue(box.settings.suppressedNotices.isEmpty, "Got it hides but does not mute")
+        center.post(.captureFailed(reason: .storeWrite))
+        center.disableClipboardImageCapture()
+
+        let actionEvents = spy.transitions.filter { $0 == .action(.disableCapture) }
+        XCTAssertEqual(actionEvents.count, 2, "one .action per removed entry")
+        XCTAssertTrue(center.entries.isEmpty)
+        XCTAssertFalse(box.settings.captureClipboardImages)
+    }
+
+    // Test 25b: the folder-watch sibling of test 25. disableFolderWatching emits one
+    // .action(.disableFolderWatching) per removed folder notice and flips the setting off.
+    func testDisableFolderWatchingEmitsActionEvents() {
+        let (center, box) = makeCenter()
+        box.settings.screenshotAutoCaptureEnabled = true
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+        center.post(.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A"))
+        center.post(.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "B"))
+        center.disableFolderWatching()
+
+        let actionEvents = spy.transitions.filter { $0 == .action(.disableFolderWatching) }
+        XCTAssertEqual(actionEvents.count, 2, "one .action per removed folder notice")
+        XCTAssertTrue(center.entries.isEmpty)
+        XCTAssertFalse(box.settings.screenshotAutoCaptureEnabled)
+    }
+
+    // Test 27: noteAction is the log-only path the app uses for grantFolderAccess/stopWatchingFolder/
+    // raiseLimit. It emits exactly one .action and leaves the entry's state and membership untouched.
+    func testNoteActionEmitsActionWithoutChangingEntry() {
+        let (center, _) = makeCenter()
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+        let notice = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A")
+        center.post(notice)
+
+        center.noteAction(.grantFolderAccess, on: notice)
+
+        XCTAssertEqual(spy.transitions, [.posted, .action(.grantFolderAccess)],
+                       "noteAction logs exactly one .action and nothing else")
+        XCTAssertEqual(state(center, notice), .active, "the entry's state is untouched")
+        XCTAssertTrue(isListed(center, notice), "and the entry stays in the live store")
+        XCTAssertEqual(center.entries.count, 1)
+    }
+
+    // Test 28: snooze/dismiss/resolve of an id that was never posted is a no-op: no crash, the live
+    // store is unchanged, and nothing is logged.
+    func testTransitionOfUnknownIdIsNoOp() {
+        let (center, _) = makeCenter()
+        let existing = UserNotice.captureFailed(reason: .storeWrite)
+        center.post(existing)
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+
+        let ghost = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Ghost")
+        center.snooze(ghost)
+        center.dismiss(ghost)
+        center.resolve(ghost)
+
+        XCTAssertEqual(center.entries.count, 1, "no entry created or removed for an unknown id")
+        XCTAssertEqual(state(center, existing), .active, "the existing entry is untouched")
+        XCTAssertTrue(spy.events.isEmpty, "a transition on an unknown id logs nothing")
+    }
+
+    // Test 29: posting the same id twice while it is still Active logs .posted both times.
+    // .reTriggered is reserved for re-arming a snoozed/closed entry, not a still-active repeat.
+    func testRepeatPostWhileActiveLogsPostedNotReTriggered() {
+        let (center, _) = makeCenter()
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
         center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
-        XCTAssertNotNil(center.advisory, "an un-muted advisory returns on the next trigger")
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+
+        XCTAssertEqual(spy.transitions, [.posted, .posted],
+                       ".reTriggered is only for re-arming a snoozed/closed entry")
+        XCTAssertEqual(center.entries.count, 1)
+        XCTAssertEqual(center.entries.first?.notice.count, 2, "the advisory still coalesces its count")
+    }
+
+    // Test 30: primaryListedNotice / badgeNotice(forListed:) applies permission-first precedence over
+    // the LISTED slice, which includes snoozed entries (unlike the active-only badge).
+    func testPrimaryListedNoticePrecedenceOverMixedListedSlice() {
+        let (center, _) = makeCenter()
+        let advisory = UserNotice.oversizedImage(limitBytes: 10 * 1024 * 1024)
+        let permission = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A")
+        center.post(advisory)
+        center.post(permission)
+        center.snooze(advisory)   // a snoozed advisory still sits in the Listed slice
+
+        XCTAssertTrue(isListed(center, advisory), "the snoozed advisory is part of the Listed slice")
+        XCTAssertEqual(center.primaryListedNotice?.id, permission.id,
+                       "permission-first precedence wins over a mixed Listed slice")
+
+        // Snooze the permission too: the active-only badge goes dark, but the Listed precedence
+        // winner still reads the snoozed entries and returns the permission notice.
+        center.snooze(permission)
+        XCTAssertNil(center.badgeSeverity, "no active notice -> no badge")
+        XCTAssertEqual(center.primaryListedNotice?.id, permission.id,
+                       "primaryListedNotice reads the Listed slice, which includes snoozed entries")
+        XCTAssertEqual(NoticeDecision.badgeNotice(forListed: center.entries)?.id, permission.id)
+    }
+
+    // Test 26: a post of an already-muted advisory creates no entry and fires nothing.
+    func testSuppressedAdvisoryPostEmitsNothing() {
+        let (center, box) = makeCenter()
+        box.settings.suppressedNotices = [NoticeKind.oversizedImageSkipped.rawValue]
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+        XCTAssertTrue(center.entries.isEmpty, "a muted advisory never becomes an entry")
+        XCTAssertNil(center.badgeSeverity)
+        XCTAssertTrue(spy.events.isEmpty, "nothing fired, so nothing is logged")
+    }
+
+    // MARK: - Migrated ui-12 cases
+
+    func testTwoOversizedSkipsCoalesceWithCount() {
+        let (center, _) = makeCenter()
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+        XCTAssertEqual(center.entries.first?.notice.count, 2, "repeats collapse into one notice that counts")
+        XCTAssertEqual(center.entries.first?.notice.title, "2 items not captured")
+        XCTAssertEqual(center.badgeSeverity, .advisory)
     }
 
     func testResolveClearsPermission() {
         let (center, _) = makeCenter()
         let notice = UserNotice.captureFailed(reason: .storeWrite)
         center.post(notice)
-        XCTAssertEqual(center.permission?.kind, .clipboardCaptureFailed)
+        XCTAssertEqual(center.badgeSeverity, .permission)
         center.resolve(notice)
-        XCTAssertNil(center.permission)
+        XCTAssertTrue(center.entries.isEmpty)
         XCTAssertNil(center.badgeSeverity)
+    }
+
+    func testSuppressRemovesLiveAdvisoryAndMutes() {
+        let (center, box) = makeCenter()
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+        center.suppress(.oversizedImageSkipped)
+        XCTAssertTrue(center.entries.isEmpty)
+        XCTAssertTrue(box.settings.suppressedNotices.contains(NoticeKind.oversizedImageSkipped.rawValue))
     }
 
     func testDisableClipboardImageCaptureFlipsSettingAndClearsNotices() {
@@ -100,13 +446,9 @@ final class NoticeCenterTests: XCTestCase {
         center.post(.captureFailed(reason: .storeWrite))
         center.disableClipboardImageCapture()
         XCTAssertFalse(box.settings.captureClipboardImages, "capture is turned off")
-        XCTAssertNil(center.advisory, "the oversize advisory is cleared")
-        XCTAssertNil(center.permission, "the capture-failure notice is cleared")
+        XCTAssertTrue(center.entries.isEmpty, "the oversize + capture-failure notices are cleared")
     }
 
-    // The folder-access notice's "Turn off folder watching" disables the whole screenshot
-    // folder-watch feature and clears every folder notice it raised, so the user can make the
-    // prompt stop for good (not just remove one folder).
     func testDisableFolderWatchingFlipsSettingAndClearsFolderNotices() {
         let (center, box) = makeCenter()
         box.settings.screenshotAutoCaptureEnabled = true
@@ -114,7 +456,7 @@ final class NoticeCenterTests: XCTestCase {
         center.post(.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "B"))
         center.disableFolderWatching()
         XCTAssertFalse(box.settings.screenshotAutoCaptureEnabled, "folder watching is turned off")
-        XCTAssertNil(center.permission, "every folder-access notice is cleared")
+        XCTAssertTrue(center.entries.isEmpty, "every folder-access notice is cleared")
         XCTAssertNil(center.badgeSeverity)
     }
 }

@@ -222,6 +222,92 @@ public struct AppSettings: Codable, Hashable, Sendable {
     )
 }
 
+public extension AppSettings {
+    /// One metadata-only "Setting changed: …" line per field that differs from `old`. Pure, so the
+    /// feature-16 settings observer can emit it from the single `update(settings:)` choke point and
+    /// the "every field is covered" guard is a unit test. Settings hold no clipboard content, so
+    /// every line is metadata (field name + new value, deny-list/synced counts, folder names).
+    ///
+    /// `suppressedNotices` is deliberately NOT reported here: the suppress action is already recorded
+    /// through the notice trail, so emitting it again would double the entry.
+    func changeMessages(since old: AppSettings) -> [String] {
+        var messages: [String] = []
+        func note(_ message: String) { messages.append("Setting changed: \(message)") }
+        func bool(_ name: String, _ oldValue: Bool, _ newValue: Bool) {
+            if oldValue != newValue { note("\(name) \(newValue ? "on" : "off")") }
+        }
+
+        if old.maxItems != maxItems { note("History limit \(old.maxItems) to \(maxItems)") }
+        if old.maxImageBytes != maxImageBytes {
+            note("Image cap \(LogMessage.formatBytes(old.maxImageBytes)) to \(LogMessage.formatBytes(maxImageBytes))")
+        }
+        if old.maxInlineTextBytes != maxInlineTextBytes {
+            note("Text cap \(LogMessage.formatBytes(old.maxInlineTextBytes)) to \(LogMessage.formatBytes(maxInlineTextBytes))")
+        }
+        bool("Auto-paste", old.autoPasteEnabled, autoPasteEnabled)
+        bool("Touch ID on open", old.requireTouchIDOnOpen, requireTouchIDOnOpen)
+        bool("Touch ID for credentials", old.requireTouchIDForCredentials, requireTouchIDForCredentials)
+        bool("Mask while recording", old.maskWhileRecording, maskWhileRecording)
+        if old.idleLockSeconds != idleLockSeconds { note("Idle lock \(old.idleLockSeconds)s to \(idleLockSeconds)s") }
+
+        for type in PrimaryType.allCases where old.categoryTTLs[type] != categoryTTLs[type] {
+            note("\(type.rawValue) TTL \(Self.ttlDescription(old.categoryTTLs[type])) to \(Self.ttlDescription(categoryTTLs[type]))")
+        }
+
+        if old.deniedBundleIDs != deniedBundleIDs {
+            let added = deniedBundleIDs.subtracting(old.deniedBundleIDs).count
+            let removed = old.deniedBundleIDs.subtracting(deniedBundleIDs).count
+            note("Deny list +\(added) -\(removed)")
+        }
+        bool("Sync", old.syncEnabled, syncEnabled)
+        if old.syncedCategories != syncedCategories {
+            let added = syncedCategories.subtracting(old.syncedCategories).count
+            let removed = old.syncedCategories.subtracting(syncedCategories).count
+            note("Synced categories +\(added) -\(removed)")
+        }
+        if old.pollingIdleHz != pollingIdleHz { note("Idle polling \(old.pollingIdleHz) to \(pollingIdleHz) Hz") }
+        if old.pollingBoostHz != pollingBoostHz { note("Boost polling \(old.pollingBoostHz) to \(pollingBoostHz) Hz") }
+        if old.pollingBoostSeconds != pollingBoostSeconds { note("Boost window \(old.pollingBoostSeconds)s to \(pollingBoostSeconds)s") }
+        bool("Screenshot folder watch", old.screenshotAutoCaptureEnabled, screenshotAutoCaptureEnabled)
+
+        if old.watchedFolders != watchedFolders {
+            let oldIDs = Set(old.watchedFolders.map(\.id))
+            let newIDs = Set(watchedFolders.map(\.id))
+            for folder in watchedFolders where !oldIDs.contains(folder.id) {
+                note("Watched folder added \(folder.displayName)")
+            }
+            for folder in old.watchedFolders where !newIDs.contains(folder.id) {
+                note("Watched folder removed \(folder.displayName)")
+            }
+        }
+        bool("Clipboard image capture", old.captureClipboardImages, captureClipboardImages)
+        bool("Launch at login", old.launchAtLogin, launchAtLogin)
+        bool("Preview pane", old.previewPaneEnabled, previewPaneEnabled)
+        if old.rowDensity != rowDensity { note("Row density \(old.rowDensity.rawValue) to \(rowDensity.rawValue)") }
+        if old.typeIndicator != typeIndicator { note("Type indicator \(old.typeIndicator.rawValue) to \(typeIndicator.rawValue)") }
+        bool("Inline actions", old.inlineActions, inlineActions)
+        bool("Quick strip mode", old.quickStripMode, quickStripMode)
+        bool("Paste on select", old.pasteOnSelect, pasteOnSelect)
+        bool("Capture animation", old.captureAnimationEnabled, captureAnimationEnabled)
+        bool("OCR image text", old.ocrImageText, ocrImageText)
+        bool("Show update notes on launch", old.showUpdateNotesOnLaunch, showUpdateNotesOnLaunch)
+
+        return messages
+    }
+
+    /// Human, content-free rendering of a category TTL for the settings-change line.
+    private static func ttlDescription(_ option: TTLOption?) -> String {
+        guard let option else { return "default" }
+        switch option {
+        case .seconds(let s): return "\(s)s"
+        case .minutes(let m): return "\(m)m"
+        case .hours(let h): return "\(h)h"
+        case .days(let d): return "\(d)d"
+        case .forever: return "forever"
+        }
+    }
+}
+
 /// Row height/spacing in the history panel. ui-01 wires this to row padding; the
 /// full per-density layouts live in ui-04.
 public enum RowDensity: String, Codable, Hashable, Sendable, CaseIterable {

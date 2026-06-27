@@ -54,6 +54,21 @@ security-scoped bookmark flow. No network, no clipboard content, nothing logged.
   `Capture/PasteboardAccess.swift`, `Security/FolderAccess.swift`,
   `LoginItem/LoginItemController.swift`, `Models/Settings.swift`
 
+## Logging (feature-16)
+
+- The app-managed toggles in this pane (launch at login, image capture, folder
+  watch, …) are settings writes, so feature-16's single `changeMessages` observer
+  at `AppDelegate.update(settings:)` already logs each one. No wiring needed here.
+- Two new app-action lines do need wiring, both metadata only via the `AppLog`
+  shim (`.info`): one when the user opens a System Settings deep-link (e.g.
+  `Opened System Settings: Screen Recording`) and one when a TCC grant or revoke
+  is DETECTED on a status refresh (e.g. `Accessibility permission granted` /
+  `revoked`, `Clipboard access set to always allow`).
+- These pair with the ui-15 permission notices: those log their own post/resolve
+  transitions automatically through `noticeCenter.onLog`, while this pane logs the
+  user's deep-link / grant actions. Metadata only, a permission name and its new
+  status, never clipboard content.
+
 ## Done when
 
 - A **Permissions** section appears in the Settings sidebar and lists every capability
@@ -64,5 +79,7 @@ security-scoped bookmark flow. No network, no clipboard content, nothing logged.
   pane; Accessibility can trigger the one-time request prompt.
 - Revoking in System Settings is reflected (status refreshes when the section appears or
   the window re-activates); the app never claims it granted something it didn't.
+- Opening a System Settings deep-link and a detected grant/revoke each emit one
+  metadata-only `AppLog` line (permission name + status, never content).
 - No new entitlement, no new TCC permission, nothing logged with content;
   `swift build` and `swift test` green.

@@ -1,6 +1,6 @@
 # UI 18 · Notice rendering across surfaces
 
-**Track:** UI  **Order:** 18  **Status:** Planned  **Depends on:** F15 (the action-as-data engine + active/snoozed/closed/resolved lifecycle), U8 (menu-bar badge + popover seam)
+**Track:** UI  **Order:** 18  **Status:** Done* (2026-06-27; data-driven buttons + per-notice dispatch + slice routing, 607 tests green, reviewed SHIP; live UI pass pending)  **Depends on:** F15 (the action-as-data engine + active/snoozed/closed/resolved lifecycle), U8 (menu-bar badge + popover seam)
 
 ## Goal
 

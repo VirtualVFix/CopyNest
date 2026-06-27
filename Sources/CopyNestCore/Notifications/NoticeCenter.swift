@@ -8,24 +8,22 @@ import Combine
 
 /// The live notice state the menu bar, popover, and panel banner observe. UI-free: it is an
 /// `ObservableObject` (Combine only, no AppKit/SwiftUI), and all branching delegates to the pure
-/// `NoticeDecision`. It reads `suppressedNotices` and `captureClipboardImages` through closures
-/// so Core never imports the settings store.
+/// `NoticeDecision`. It reads `suppressedNotices` and `captureClipboardImages` through closures so
+/// Core never imports the settings store, and emits log events through the `onLog` seam so it
+/// never imports feature-16's log store.
 ///
-/// Invariant: a permission kind can never be muted. `suppress(_:)` guards on `isSuppressible`
-/// before writing `suppressedNotices`; violating it is a release blocker (silencing a permission
-/// notice would quietly disable a feature the user turned on).
+/// Invariant (release blocker): a permission kind can never be muted. `suppress(_:)` guards on
+/// `isSuppressible` before writing `suppressedNotices`; `snooze`, `dismiss`, and `resolve` never
+/// write it. Silencing a permission notice would quietly disable a feature the user turned on.
 @MainActor
 public final class NoticeCenter: ObservableObject {
-    /// The single coalesced advisory (oversize), or nil. Auto-clears on read/dismiss.
-    @Published public private(set) var advisory: UserNotice?
+    /// The single live store: every active/snoozed/closed notice, ordered by first post, deduped
+    /// by `notice.id`. Surfaces derive their slices from this through `NoticeDecision`.
+    @Published public private(set) var entries: [NoticeEntry] = []
 
-    /// All live permission/action-needed notices, deduped by id (one per folder, one
-    /// capture-failure). Published so observers see every add/remove.
-    @Published public private(set) var permissionNotices: [UserNotice] = []
-
-    /// The permission notice to surface (most recent), or nil. Derived, so it can never drift
-    /// from `permissionNotices`.
-    public var permission: UserNotice? { permissionNotices.last }
+    /// feature-16 seam: fires on post and on every transition/action, metadata only. nil = nothing
+    /// recorded. `NoticeCenter` never imports the log store; the closure takes a value type.
+    public var onLog: ((NoticeLogEvent) -> Void)?
 
     private let settings: () -> AppSettings
     private let mutate: (@escaping (inout AppSettings) -> Void) -> Void
@@ -38,111 +36,136 @@ public final class NoticeCenter: ObservableObject {
         self.mutate = mutate
     }
 
-    /// The badge severity for the menu bar (permission outranks advisory; nil if none).
-    public var badgeSeverity: NoticeSeverity? {
-        NoticeDecision.badge(for: liveNotices)
-    }
+    // MARK: Slice accessors (delegate to NoticeDecision)
 
-    private var liveNotices: [UserNotice] {
-        (advisory.map { [$0] } ?? []) + permissionNotices
-    }
+    /// Badge severity for the menu bar: Active entries only, permission outranks advisory, nil if
+    /// no Active notice. THE badge-source change: a snoozed/closed notice is excluded.
+    public var badgeSeverity: NoticeSeverity? { NoticeDecision.badge(for: entries) }
+
+    /// The Active notice that drives the badge (permission-first), or nil.
+    public var badgeNotice: UserNotice? { NoticeDecision.badgeNotice(for: entries) }
+
+    /// Active ∪ Snoozed: the menu row + history banner slice.
+    public var listed: [UserNotice] { NoticeDecision.listed(entries) }
+
+    /// Active ∪ Snoozed ∪ Closed-this-session: the popover inbox slice (entries, so ui-18 can
+    /// style snoozed/closed differently).
+    public var inbox: [NoticeEntry] { NoticeDecision.inbox(entries) }
+
+    /// The interim single "current notice" the banner/card shows until ui-18 renders the whole
+    /// inbox: the precedence winner over the Listed slice. ui-18 supersedes this.
+    public var primaryListedNotice: UserNotice? { NoticeDecision.badgeNotice(forListed: entries) }
 
     // MARK: Posting
 
     public func post(_ notice: UserNotice) {
-        switch notice.severity {
-        case .advisory:
-            postAdvisory(notice)
-        case .permission:
-            postPermission(notice)
-        }
-    }
-
-    private func postAdvisory(_ notice: UserNotice) {
+        // Advisory suppression first: a muted advisory never becomes an entry and is not logged
+        // (nothing fired). Permission kinds are never suppressible, so this is a no-op for them.
         guard NoticeDecision.shouldPresent(kind: notice.kind, suppressed: settings().suppressedNotices) else {
-            return  // muted by the user
-        }
-        // Coalesce repeats of the same kind into one notice that counts ("N items not captured").
-        if let existing = advisory, existing.kind == notice.kind {
-            advisory = UserNotice(kind: existing.kind, detail: existing.detail, count: existing.count + 1)
-        } else {
-            advisory = notice
-        }
-    }
-
-    private func postPermission(_ notice: UserNotice) {
-        // Dedupe by id: one per folder, one capture-failure. A repeat replaces (keeps) the entry.
-        permissionNotices.removeAll { $0.id == notice.id }
-        permissionNotices.append(notice)
-    }
-
-    // MARK: Advisory dismissal / suppression
-
-    /// Hide the current advisory without muting the kind (the "Got it" / auto-clear-on-view path).
-    /// It returns on the next trigger unless the kind is also suppressed.
-    public func acknowledgeAdvisory() {
-        advisory = nil
-    }
-
-    /// Mute a suppressible kind ("Don't show this again"). Guarded: a permission kind can never
-    /// enter `suppressedNotices`.
-    public func suppress(_ kind: NoticeKind) {
-        guard kind.isSuppressible else { return }
-        mutate { $0.suppressedNotices.insert(kind.rawValue) }
-        if advisory?.kind == kind { advisory = nil }
-    }
-
-    // MARK: Permission dismissal / resolution
-
-    /// "Later": hide the current presentation. The trigger (e.g. the watcher's startup access
-    /// check) re-posts it next launch. Removing it here clears the badge until then.
-    public func dismiss(_ notice: UserNotice) {
-        if notice.severity == .advisory {
-            if advisory?.id == notice.id { advisory = nil }
             return
         }
-        permissionNotices.removeAll { $0.id == notice.id }
-    }
-
-    /// Dismiss whatever the UI is showing: permission-first (Later), else acknowledge the
-    /// advisory. Keeps the "which notice is on screen" rule out of the surfaces' action handlers.
-    public func dismissCurrent() {
-        if let permission {
-            dismiss(permission)
+        if let idx = entries.firstIndex(where: { $0.id == notice.id }) {
+            let wasInactive = entries[idx].state != .active
+            // Advisory coalesces its count across the repeat (and across a re-arm); a permission
+            // notice replaces in place (keeping the latest metadata).
+            let merged: UserNotice
+            if notice.kind == .oversizedImageSkipped {
+                merged = UserNotice(kind: notice.kind, detail: notice.detail,
+                                    count: entries[idx].notice.count + notice.count)
+            } else {
+                merged = notice
+            }
+            entries[idx].notice = merged
+            entries[idx].state = .active                 // re-arm: snoozed/closed -> active
+            emit(merged, wasInactive ? .reTriggered : .posted)
         } else {
-            acknowledgeAdvisory()
+            entries.append(NoticeEntry(notice: notice, state: .active))
+            emit(notice, .posted)
         }
     }
 
-    /// "Grant" / "Stop watching" succeeded, or access was restored: clear the notice for good.
-    /// A thin convenience over `resolvePermission(id:)` for callers that hold the live notice.
-    public func resolve(_ notice: UserNotice) {
-        resolvePermission(id: notice.id)
+    // MARK: Transitions
+
+    /// "Later": stop the icon nagging, keep the notice in the menu and history. Sets the state to
+    /// snoozed. Does NOT remove the entry, and does NOT write `suppressedNotices`.
+    public func snooze(_ notice: UserNotice) {
+        transition(notice.id, to: .snoozed, log: .snoozed)
     }
 
-    /// Clear a permission notice by id (e.g. the watcher reports a folder is readable again). The
-    /// single implementation; `resolve(_:)` forwards here.
+    /// The ✕ close: remove from the menu and history, keep in the popover inbox this session. Sets
+    /// the state to closed. Does NOT remove the entry, and does NOT write `suppressedNotices`.
+    public func dismiss(_ notice: UserNotice) {
+        transition(notice.id, to: .closed, log: .closed)
+    }
+
+    /// "Don't show again": the advisory-only permanent mute. THE ONLY transition that writes
+    /// `suppressedNotices`, and only for an `isSuppressible` kind (the release-blocker guard).
+    /// Removes every live entry of that kind (a muted kind must not linger).
+    public func suppress(_ kind: NoticeKind) {
+        guard kind.isSuppressible else { return }   // permission kind -> no write, no log
+        mutate { $0.suppressedNotices.insert(kind.rawValue) }
+        removeAndLog(where: { $0.kind == kind }, as: .suppressed)
+    }
+
+    /// The condition cleared (folder readable again, grant succeeded, capture disabled): remove the
+    /// entry from EVERY slice. It survives only in the log. Never writes `suppressedNotices`.
+    public func resolve(_ notice: UserNotice) { resolvePermission(id: notice.id) }
+
+    /// Clear a notice by id (e.g. the watcher reports a folder is readable again). The single
+    /// implementation; `resolve(_:)` forwards here.
     public func resolvePermission(id: String) {
-        permissionNotices.removeAll { $0.id == id }
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
+        entries.removeAll { $0.id == id }
+        emit(entry.notice, .resolved)
+    }
+
+    private func transition(_ id: String, to state: NoticeLifecycleState, log: NoticeTransition) {
+        guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[idx].state = state
+        emit(entries[idx].notice, log)
+    }
+
+    private func emit(_ notice: UserNotice, _ transition: NoticeTransition) {
+        onLog?(NoticeLogEvent(notice: notice, transition: transition))
     }
 
     // MARK: Cross-cutting actions
 
-    /// The req-3/req-4 "make it stop" path: turn off clipboard image capture and clear the
-    /// notices that prompted it. After this the capture-disabled gate drops images before the
-    /// size check, so no further oversize/failure notice fires.
+    /// The req-3/req-4 "make it stop" path: turn off clipboard image capture and clear the notices
+    /// that prompted it. After this the capture-disabled gate drops images before the size check,
+    /// so no further oversize/failure notice fires.
     public func disableClipboardImageCapture() {
         mutate { $0.captureClipboardImages = false }
-        if advisory?.kind == .oversizedImageSkipped { advisory = nil }
-        permissionNotices.removeAll { $0.kind == .clipboardCaptureFailed }
+        removeAndLog(where: { $0.kind == .oversizedImageSkipped || $0.kind == .clipboardCaptureFailed },
+                     as: .action(.disableCapture))
     }
 
     /// The folder-access notice's "Turn off folder watching": disable the whole screenshot
     /// folder-watch feature and clear every folder-access notice it raised. The watcher stops on
-    /// the settings change, so no further access-lost notice fires; this is the "make the prompt
-    /// stop for good" path, distinct from "Stop watching" (which drops just one folder).
+    /// the settings change, so no further access-lost notice fires.
     public func disableFolderWatching() {
         mutate { $0.screenshotAutoCaptureEnabled = false }
-        permissionNotices.removeAll { $0.kind == .watchedFolderAccessLost }
+        removeAndLog(where: { $0.kind == .watchedFolderAccessLost }, as: .action(.disableFolderWatching))
+    }
+
+    /// A surface opened the popover focused on this notice (ui-18's click->popover gesture). Logs
+    /// the open (`.opened`) and otherwise does NOTHING: no state change, no removal, so the notice
+    /// stays Active, the badge stays lit, and it stays listed. Opening is not a dismissal, so a
+    /// click can never silence a notice. This is the only emitter of the `.opened` transition.
+    public func noteOpened(_ notice: UserNotice) {
+        emit(notice, .opened)
+    }
+
+    /// Record a functional action dispatched from a surface (e.g. "Grant Access…", "Raise limit")
+    /// that the app handles itself, so the log gets one entry per dispatched action without the
+    /// app knowing the store. State-only: no entry change here.
+    public func noteAction(_ action: NoticeAction, on notice: UserNotice) {
+        emit(notice, .action(action))
+    }
+
+    private func removeAndLog(where predicate: (UserNotice) -> Bool, as transition: NoticeTransition) {
+        let removed = entries.filter { predicate($0.notice) }
+        entries.removeAll { predicate($0.notice) }
+        removed.forEach { emit($0.notice, transition) }
     }
 }

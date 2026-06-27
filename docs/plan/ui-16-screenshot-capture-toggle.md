@@ -34,6 +34,17 @@ No permission. Reuses `AppSettings.screenshotAutoCaptureEnabled` and `Screenshot
 - code: `MenuBar/MenuBarPopoverContent.swift`, `MenuBar/MenuBarController.swift`
   (model + `setSettings`), `Capture/ScreenshotWatcher.swift`
 
+## Logging (feature-16)
+
+- This toggle writes the already-shipped `screenshotAutoCaptureEnabled` through the
+  same `setSettings` path, which funnels through `AppDelegate.update(settings:)`, so
+  feature-16's single `changeMessages` observer already logs it as one
+  metadata-only `Setting changed: …` line. No new logging wiring.
+- It reuses an existing `AppSettings` field rather than adding one, so
+  `changeMessages(since:)` and the field-count tripwire need no change.
+- Metadata only: the line names the setting and its new on/off value, never any
+  clip content.
+
 ## Done when
 
 - The popover shows a screenshot switch beneath the quick row, reflecting the live setting.

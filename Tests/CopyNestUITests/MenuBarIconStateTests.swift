@@ -112,7 +112,7 @@ final class MenuBarIconStateTests: XCTestCase {
         }
     }
 
-    // 9b. The capturing transient must look clearly different from idle — the ui-12 fix for a
+    // 9b. The capturing transient must look clearly different from idle, the ui-12 fix for a
     // 150 ms corner dot nobody noticed. It swaps to the filled clipboard (still a clipboard
     // glyph) and keeps the green badge, so a copy is visible.
     func testCapturingIsVisiblyDistinctFromIdle() {
@@ -172,6 +172,24 @@ final class MenuBarIconStateTests: XCTestCase {
             MenuBarIconState.resolve(paused: false, locked: false, capturing: false,
                                      syncBusy: false, updateAvailable: true, notice: .advisory),
             .noticeAdvisory, "but an advisory outranks the update sparkle")
+    }
+
+    // Test 27 (feature-15): the icon reads whatever notice SEVERITY it is handed; that the source
+    // is now the Active slice only is proven at the center/decision level (tests 11/12/18). Here we
+    // just pin that resolve maps an Active severity to the right badge state and nil to none.
+    func testIconStateReadsActiveSeverity() {
+        XCTAssertEqual(
+            MenuBarIconState.resolve(paused: false, locked: false, capturing: false,
+                                     syncBusy: false, updateAvailable: false, notice: .advisory),
+            .noticeAdvisory)
+        XCTAssertEqual(
+            MenuBarIconState.resolve(paused: false, locked: false, capturing: false,
+                                     syncBusy: false, updateAvailable: false, notice: .permission),
+            .noticePermission)
+        XCTAssertEqual(
+            MenuBarIconState.resolve(paused: false, locked: false, capturing: false,
+                                     syncBusy: false, updateAvailable: false, notice: nil),
+            .idle, "no active notice -> no notice badge")
     }
 
     // No notice -> the notice never changes the prior resolution (back-compat default).

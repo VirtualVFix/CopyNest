@@ -1299,7 +1299,7 @@ ntf_surfaces = '''<div style="display:flex;gap:26px;flex-wrap:wrap;justify-conte
 ntf_adv_pop = '''<div class="menu ntf-card" style="width:330px;padding:0">
   <div class="ntf-hero"><span class="ntf-ic warn"><svg><use href="#i-warn"/></svg></span><div><h3>Screenshot not saved</h3><div class="ntf-sub">Over the 10 MB capture limit</div></div></div>
   <div class="ntf-body"><div class="ntf-line">A <b>14.2 MB</b> image from <b>Shottr</b> was skipped to keep history light. Anything under the limit is captured as usual — raise it in <b>Settings ▸ Capture</b>.</div></div>
-  <div class="ntf-foot"><label class="ntf-check"><div class="check"></div> Don&rsquo;t show this again</label><span class="grow"></span><button class="btn prom sm">Got it</button></div>
+  <div class="ntf-foot"><label class="ntf-check"><div class="check"></div> Don&rsquo;t show this again</label><span class="grow"></span><button class="btn plain sm">Later</button><button class="btn prom sm">Got it</button></div>
 </div>'''
 
 ntf_adv_banner = '''<div class="panel" style="width:380px">
@@ -1423,7 +1423,7 @@ B.append('<section class="surface" id="s16">'
          + logs_timeline
          + cfg('<b>Interactive, but honest about state.</b> A logged notice keeps the same action buttons as the live notification; an action you already used is disabled with a check and the chosen action is spelled out, and actions that no longer apply are dimmed. A lifecycle pill reads Active / Snoozed / Closed / Resolved. Every row is metadata only (kind, action, level, category, folder/app name, byte cap), never clipboard content, and Export writes the same metadata-only snapshot.')
          + spec([
-             '<b>Store (feature-16):</b> a <code>LogStore</code> over a new <code>notice_log</code> GRDB table (additive migration), plaintext at rest because every entry is metadata only. Append-only writes, newest-first reads, ring-buffer retention capped by count + age.',
+             '<b>Store (feature-16):</b> a <code>LogStore</code> over a new <code>app_log</code> GRDB table (additive migration), plaintext at rest because every entry is metadata only. Append-only writes, newest-first reads, ring-buffer retention capped by count + age.',
              '<b>Build-variable retention + level floor:</b> debug keeps ~2,000 entries / 90 days at all levels; release keeps ~500 / 30 days and floors the level at <code>.info</code>. The footer chip (<code>DEBUG</code>/<code>RELEASE</code>) and retention line reflect the active policy; the level filter can&rsquo;t drop below the floor.',
              '<b>Notice recording:</b> <code>NoticeCenter</code> emits a <code>LogEntry</code> on post and on each transition (snooze / dismiss / suppress / resolve / a dispatched action) through an injected <code>onLog</code> sink, so Core stays decoupled. The lifecycle pill (Active / Snoozed / Closed / Resolved) is derived from those transitions; disabling a used action reuses the feature-15 action-as-data model.',
              '<b>App actions:</b> a thin <code>AppLog</code> shim records captures/pastes (metadata only: source, type, byte size, filenames, never the payload), skips, expiries, security events, and <b>every settings change</b>. Startup logs the app name + version on each launch; in DEBUG it is suffixed <code>&middot; debug</code> and followed by a line listing the active debug flags. No <code>OSLogStore</code> read-back.',

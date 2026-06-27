@@ -36,6 +36,14 @@ ui-03 inline cluster and the shipped `activeFilter` → `refilter()` pipeline.
 - code: `Panel/HistoryRowView.swift` (shield button), `Panel/HistoryPanelViewModel.swift`
   (`moveToSecure`, `activeFilter`), `Panel/RowMenuModel.swift` (un-hide the menu item)
 
+## Logging (feature-16)
+
+- The inline shield and the ⌘. row-menu item both call `moveToSecure(rowID:)`, so
+  the activity-log entry is feature-14's single `security` `AppLog` line
+  (`Reclassified a clip to Secret`). This plan wires no logging of its own.
+- The filter-follow (switching to the Secrets pill) is a view change, not a
+  settings write, so it logs nothing, and nothing content-bearing leaves the row UI.
+
 ## Done when
 
 - The inline shield reclassifies the row to Secrets in place and masks it.

@@ -70,6 +70,42 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
 
     public var severity: NoticeSeverity { kind.severity }
 
+    /// The ordered affirmative buttons for this notice, as data, computed from kind + detail.
+    /// `.later` (snooze) is appended to EVERY notice. The ✕ close (`.dismiss`) is NOT here: it is
+    /// universal chrome the surface renders separately. Titles are metadata only (the folder
+    /// display name, never content). This is the data that replaces NoticeActionButtons' per-kind
+    /// switch; adding a NoticeKind needs only an entry here, no view edit (ui-18 just loops over it).
+    public var actions: [NoticeActionDescriptor] {
+        var list: [NoticeActionDescriptor]
+        switch detail {
+        case .oversizedImage:
+            list = [
+                .init(id: .raiseLimit, title: "Raise limit", role: .primary),
+                .init(id: .disableCapture, title: "Disable capture", role: .standard),
+                .init(id: .suppressAdvisory, title: "Don't show again", role: .destructive),
+            ]
+        case .captureFailed(let reason, _):
+            switch reason {
+            case .unreadable:
+                // "Disable capture" is the only remedy for an unreadable image -> primary.
+                list = [.init(id: .disableCapture, title: "Disable capture", role: .primary)]
+            case .storeWrite:
+                // A store-write failure (disk full / crypto) has no image-only remedy: Later + the
+                // ✕ chrome are the only moves.
+                list = []
+            }
+        case .watchedFolderAccessLost(_, let folderDisplayName):
+            list = [
+                .init(id: .grantFolderAccess, title: "Grant Access…", role: .primary),
+                // The folder display name is interpolated from detail metadata, never content.
+                .init(id: .stopWatchingFolder, title: "Stop watching \(folderDisplayName)", role: .standard),
+                .init(id: .disableFolderWatching, title: "Turn off folder watching", role: .destructive),
+            ]
+        }
+        list.append(.init(id: .later, title: "Later", role: .cancel))
+        return list
+    }
+
     /// Stable dedupe identity: one advisory per kind, one permission per folder, one capture
     /// failure overall. `NoticeCenter` keys live notices on this.
     public var id: String {

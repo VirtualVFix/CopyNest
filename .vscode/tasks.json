@@ -54,7 +54,7 @@
     },
     {
       "type": "shell",
-      "label": "make: run-capture (panel screenshots)",
+      "label": "make: run-capture",
       "detail": "make run-capture -- run with --debug-allow-screen-capture (DEBUG only)",
       "command": "make",
       "args": ["run-capture"],

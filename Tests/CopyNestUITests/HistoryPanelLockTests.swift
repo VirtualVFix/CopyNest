@@ -75,6 +75,27 @@ final class HistoryPanelLockTests: XCTestCase {
         }
     }
 
+    /// Thread-safe recording spy for the `AppLogging` seam (feature-16), so a reveal test can assert
+    /// the SHAPE of the security line and prove no clipboard content leaked. A local twin of the Core
+    /// test target's RecordingAppLog (test doubles don't cross test-target boundaries). `@unchecked
+    /// Sendable`; the VM's reveal task awaits it off the MainActor.
+    final class RecordingAppLog: AppLogging, @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [LogEntry] = []
+
+        func log(_ level: LogLevel, category: String, _ message: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            storage.append(LogEntry(timestamp: Date(), level: level, category: category, source: .app, message: message))
+        }
+
+        var entries: [LogEntry] {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+    }
+
     // MARK: - Scheduler spy (idle auto-lock arming), mirrors HistoryPanelExpiryReloadTests
 
     @MainActor
@@ -119,7 +140,8 @@ final class HistoryPanelLockTests: XCTestCase {
         settings: AppSettings = .default,
         onUnlock: @escaping () -> Void = {},
         onIdleLock: @escaping () -> Void = {},
-        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in }
+        onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
+        appLog: AppLogging? = nil
     ) throws -> (
         vm: HistoryPanelViewModel, store: ClipStore, query: HistoryQuery,
         crypto: CryptoBox, clock: MutableClock, spy: ExpirySchedulerSpy
@@ -137,7 +159,8 @@ final class HistoryPanelLockTests: XCTestCase {
             authGate: gate,
             onPaste: { id, asPlain, _ in onPaste(id, asPlain) },
             onUnlock: onUnlock,
-            onIdleLock: onIdleLock
+            onIdleLock: onIdleLock,
+            appLog: appLog
         )
         return (vm, store, query, crypto, clock, spy)
     }
@@ -404,6 +427,31 @@ final class HistoryPanelLockTests: XCTestCase {
 
         XCTAssertEqual(vm.revealedContent[id], token, "a passing gate reveals the exact secret text")
         XCTAssertEqual(gate.reasons, ["reveal a stored credential"], "one prompt, the reveal reason")
+    }
+
+    // 10b. The reveal is a security event and must be logged (feature-16), metadata only. Inject a
+    // recording AppLog, drive the reveal-success path, and assert exactly one "Revealed a credential"
+    // security line carrying NO content: not the decrypted token, not its length, not the row id.
+    func testRevealCredentialLogsSecurityEventWithoutContent() async throws {
+        let gate = FakeAuthGate(result: true)
+        let appLog = RecordingAppLog()
+        let token = "ghp_logmustnotleak0000000000000000000000"
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate, appLog: appLog)
+        let id = try await insertCredentialItem(token, into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+        XCTAssertEqual(vm.revealedContent[id], token, "precondition: the reveal succeeded")
+
+        let security = appLog.entries.filter { $0.category == "security" }
+        XCTAssertEqual(security.map(\.message), ["Revealed a credential"],
+                       "exactly one metadata-only security line records the sanctioned reveal")
+        XCTAssertEqual(security.first?.level, .info)
+        for entry in appLog.entries {
+            XCTAssertFalse(entry.message.contains(token), "no decrypted content may reach the log line")
+            XCTAssertFalse(entry.message.contains(id.uuidString), "no row id in the reveal record")
+        }
     }
 
     // 11. A failing gate reveals nothing: auth precedes the read, so a fail means no decrypt.

@@ -27,6 +27,12 @@ Keyboard extension needs "Allow Full Access" (disclosed).
 - `docs/design.md` §8.3 (iOS companion), §10 (build order step 9)
 - code: new iOS target; shares `Sources/CopyNestCore/`
 
+## Logging (feature-16)
+
+- The iOS app would carry its own equivalent activity log built on the shared
+  `CopyNestCore` logging types; the shared rule holds: metadata only, never
+  clipboard content or synced plaintext.
+
 ## Done when
 
 - The phone shows Mac history and pastes a selected item into another app.

@@ -146,7 +146,8 @@ What exists today, grouped by area, with the file that owns it.
 | Update notes (window form) | Shipped (ui-10) | `CopyNestCore/Updates/{ReleaseNotes,UpdateNotesDecision}.swift`, `Storage/UpdateNotesStore.swift`, `CopyNestUI/Updates/WhatsNewView.swift`; popover (B) / banner (C) deferred |
 | About window (custom) | Shipped (ui-11) | `AppDelegate.showAbout` builds `CopyNestUI/About/{AboutView,AboutCopy,AboutLinks}.swift`; Check-for-Updates omitted (no updater) |
 | Acknowledgements sheet | Shipped (ui-11) | `CopyNestUI/About/AcknowledgementsView.swift`, `CopyNestCore/About/Acknowledgements.swift`; GPL v3 + GRDB/KeyboardShortcuts MIT texts bundled (`.process`), read via `LicenseTextLoader` |
-| User notifications | Planned (ui-12) | new `CopyNestCore/Notifications/{UserNotice,NoticeCenter,NoticeDecision}.swift`, `CopyNestUI/Notifications/UserNoticeView.swift` + panel banner; advisory size-cap skip (suppressible) + permission folder-access (never suppressible); popover + panel banner |
+| User notifications | Shipped (ui-12) + engine rebuilt (feature-15) + rendering shipped (ui-18) | `CopyNestCore/Notifications/{NoticeAction,UserNotice,NoticeLifecycle,NoticeDecision,NoticeCenter}.swift`, `CopyNestUI/Notifications/UserNoticeView.swift` + panel banner; advisory size-cap skip (suppressible) + permission folder-access/capture-failure (never suppressible); feature-15 = actions-as-data + Active/Snoozed/Closed/Resolved lifecycle + Active-only badge + `onLog` seam; ui-18 = `ForEach(notice.actions)` loop + `noticeActionStyle(for:)` role map + compact truncation + per-slice surfaces + per-notice `(NoticeAction, UserNotice)` dispatch + `noteOpened`/`.opened` click-to-popover; log store = feature-16 (shipped), logs view = ui-19 (shipped). Detail: `docs/components/notifications-arch.md`, `docs/components/logging-arch.md` |
+| Activity log (store + Logs view) | Shipped (feature-16 store + ui-19 Settings ▸ Logs view) | `CopyNestCore/Logging/{LogLevel,LogEntry,LogRetentionPolicy,AppLog,LogMessage,LogStore,LogReading}.swift`, the `v3` `app_log` migration in `Storage/ClipStore.swift`, `AppSettings.changeMessages(since:)` in `Models/Settings.swift`, `NoticeAction.logToken`; instrumentation in `Capture/{CaptureCoordinator,ScreenshotWatcher}.swift`, `Panel/HistoryPanelViewModel.swift`, and the `AppDelegate` wiring (LogStore construction, the `onLog` swap, the app-action + lifecycle/security/settings/purge/migration lines, `makeLogsViewModel`). The ui-19 view: `Settings/{LogsViewModel,LogsTab}.swift`, the `.logs` case in `Settings/SettingsView.swift`, and the `actionState`/`NoticeActionState` overlay in `Notifications/UserNoticeView.swift`. Metadata-only by construction (capture line = source app + type + size + filenames, never the payload; export is metadata only, no decrypt, no screen-capture exclusion); build-keyed retention + level-floor-at-write; `recent`/`clear`/`export` back the Timeline. Detail: `docs/components/logging-arch.md` |
 
 ### G. Sync & cross-device
 
@@ -532,7 +533,7 @@ both MIT), and shows each full license text scrollably/selectably. The metadata 
 guarantee. No permission. Location: `CopyNestCore/About/Acknowledgements.swift`,
 `CopyNestUI/About/AcknowledgementsView.swift`.
 
-**User notifications** (#15): Planned (ui-12). Two in-app notice kinds that report skips
+**User notifications** (#15): Shipped (ui-12), engine rebuilt (feature-15). Two in-app notice kinds that report skips
 and missing permissions without ever showing clipboard content. **Advisory** (the 10 MB
 image skip): `CaptureCoordinator` already returns `.oversizedImage` through its nil-today
 `onSkip` hook when an image exceeds `maxImageBytes` (10 MB), and `ScreenshotWatcher` has a
@@ -558,23 +559,48 @@ notice, nothing logged with content.** Locations:
 `MenuBar/MenuBarIconState.swift`; re-grant via `Security/FolderAccess.swift` +
 `Settings/WatchedFoldersList.swift`.
 
-**Notice rebuild** (planned, feature-15 / feature-16 / ui-18 / ui-19): ui-12 shipped with
-the action buttons hardcoded per kind in `NoticeActionButtons`. The rebuild (spec:
-`docs/prompts/prompts.md` "Notification rebuild") makes the engine generic — each kind
-declares its actions as data (`NoticeActionDescriptor` on `UserNotice`, no per-kind UI
-switch); actions render across popover/menu/history with label truncation; a notice click
-opens the popover and removes it from the compact surfaces, re-triggerable via a new
-`acknowledge` state kept distinct from `suppress`; and a metadata-only `LogStore`
-(`CopyNestCore/Logging/`) plus a Settings ▸ Logs section (the chosen **Timeline**
-layout, `ux-design.html` §16) records the important app actions (captures/pastes,
-expiries, security events, behavior-changing settings, startup with version) and
-every notice + action taken. In the Logs view a logged notice stays interactive: the
-action already used is disabled and the chosen one shown, and a lifecycle pill reads
-Active / Snoozed / Closed / Resolved. Retention + the recorded level floor are build-keyed
-(DEBUG ~2,000/90d, all levels; RELEASE ~500/30d, floored at Info). Same invariants:
-metadata only (a capture line carries source / type / size / filenames, never the
-payload), no permission kind in `suppressedNotices`, Core UI-free with injectable
-handlers/sinks. See the plan files and `docs/plan/PROGRESS.md`.
+**Notice rebuild** (engine shipped in feature-15, rendering shipped in ui-18, log store
+shipped in feature-16, logs view shipped in ui-19): ui-12 shipped with the action buttons hardcoded
+per kind in `NoticeActionButtons`. **feature-15 rebuilt the Core engine and the model** (spec:
+`docs/prompts/prompts.md` "Notification rebuild"; detail
+`docs/components/notifications-arch.md`): `NoticeAction` moved from the UI into
+`CopyNestCore/Notifications/NoticeAction.swift` (gained `.later`, now `Hashable`), and each
+kind declares its actions as data (`UserNotice.actions: [NoticeActionDescriptor]`, no per-kind
+UI switch). `NoticeCenter` collapsed its `advisory` slot + `permissionNotices` array into one
+ordered, id-deduped `[NoticeEntry]` store with a four-state lifecycle: `snooze` ("Later")
+clears the icon badge but keeps the notice listed, `dismiss` (✕) drops it from the listed
+slice but keeps it in the popover inbox, both re-trigger to Active on the next `post`,
+`resolve` removes it from every slice, and `suppress` stays the advisory-only mute (still the
+only writer of `suppressedNotices`). `NoticeDecision` exposes three slices (active / listed /
+inbox); the menu-bar badge now derives from the **Active slice only**
+(`MenuBarController.updateState` takes a distinct `badgeSeverity`), so a snoozed/closed notice
+no longer lights the icon. An injected `onLog: ((NoticeLogEvent) -> Void)?` on the center
+fires a metadata-only event per post/transition/action (feature-16 wired it to the `LogStore`,
+replacing feature-15's content-free `os.Logger` stub). **ui-18 shipped the rendering:** the per-kind
+switch in `NoticeActionButtons` is gone, replaced by one `ForEach(notice.actions)` loop styled
+by the pure `noticeActionStyle(for:)` role map (so a permission kind renders no suppress button
+from the data alone); compact surfaces truncate labels with a `.help` tooltip; each surface
+reads its slice (badge = Active, menu rows + panel banners = Listed, popover = the Inbox of
+`NoticeEntry`s styled by lifecycle state); the dispatch widened to `(NoticeAction, UserNotice)`
+so two listed notices act on their own folder/state (fixing a latent two-folders bug); and a
+body click opens the popover focused on the notice via the new `NoticeCenter.noteOpened`
+(the previously-unfired `.opened` transition), with NO state change. **feature-16 shipped the
+store:** the metadata-only `LogStore` the `onLog` seam feeds, over the new `v3` `app_log` table,
+plus the `AppLog` shim for app actions, build-keyed retention with the level floor enforced at
+write, and the app-action / lifecycle / security / settings-diff / purge / migration lines
+(detail: `docs/components/logging-arch.md`). **ui-19 shipped the Logs view:** the Settings ▸ Logs
+**Timeline** (`ux-design.html` §16), a headless `LogsViewModel` over an injected `LogReading`
+seam (`extension LogStore: LogReading`) plus a live `NoticeCenter` snapshot, rendered by a dumb
+`LogsTab`. App rows are one line; notice rows group one notice's transitions by
+`LogEntry.noticeID` and stay interactive, reusing ui-18's `notice.actions` loop with a per-action
+`NoticeActionState` overlay (used = disabled + past-tense label + time; live Active/Snoozed =
+enabled and dispatches the LIVE notice; otherwise dimmed) and a four-state pill (Active / Snoozed
+/ Closed / Resolved) read from the newest transition. Client-side level/source/search filter (the
+level filter can't drop below the build floor), Clear all (confirm) + Export… (NSSavePanel), and
+a footer build chip + retention line from `LogRetentionPolicy.current`. Same invariants: metadata
+only (a capture line carries source / type / size / filenames, never the payload; no decrypt; the
+export is metadata only; no screen-capture exclusion), no permission kind in `suppressedNotices`,
+Core UI-free with injectable handlers/sinks. See the plan files and `docs/plan/PROGRESS.md`.
 
 ---
 

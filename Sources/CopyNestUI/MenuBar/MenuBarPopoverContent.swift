@@ -19,20 +19,37 @@ struct MenuBarPopoverModel: Equatable {
     var itemCount: Int = 0
     var cloudStatusText: String = "Synced"  // stub today (feature-12 not built)
     var updateAvailable: Bool = false       // ui-10: there are notes the user hasn't seen
-    var notice: UserNotice? = nil           // ui-12: the live notice card to show, if any
+    // ui-18: the popover renders the Inbox slice (Active ∪ Snoozed ∪ Closed-this-session), the
+    // session home a clicked/snoozed/closed notice persists in. `focusedNoticeID` is the
+    // click->popover scroll/highlight target. Replaces ui-12's single `notice`.
+    var inbox: [NoticeEntry] = []
+    var focusedNoticeID: String? = nil
 }
 
 struct MenuBarPopoverContent: View {
     let model: MenuBarPopoverModel
     let onAction: (MenuBarController.Action) -> Void
-    var onNoticeAction: (NoticeAction) -> Void = { _ in }
+    var onNoticeAction: (NoticeAction, UserNotice) -> Void = { _, _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // ui-12: the notice card sits at the top so a red/amber badge is explained the
-            // moment the user opens the popover. Metadata only, no clipboard content.
-            if let notice = model.notice {
-                UserNoticeView(notice: notice, onAction: onNoticeAction)
+            // ui-18: the notice Inbox sits at the top so a red/amber badge is explained the moment
+            // the user opens the popover. One card per inbox entry (snoozed/closed styled
+            // distinctly by UserNoticeView), scrolled to the focused notice on a click->popover.
+            // Metadata only, no clipboard content. Entries are already inside the popover, so their
+            // body tap is inert (onOpen defaults to nil).
+            if !model.inbox.isEmpty {
+                ScrollViewReader { proxy in
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(model.inbox) { entry in
+                            UserNoticeView(notice: entry.notice, state: entry.state, onAction: onNoticeAction)
+                                .id(entry.id)
+                        }
+                    }
+                    .onAppear {
+                        if let id = model.focusedNoticeID { proxy.scrollTo(id, anchor: .center) }
+                    }
+                }
                 Divider()
             }
             if let row = model.lastClip {

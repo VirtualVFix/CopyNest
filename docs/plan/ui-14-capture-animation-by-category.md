@@ -52,6 +52,18 @@ never its content, and nothing new is logged (consistent with CLAUDE.md §6 tele
   `App/AppDelegate.swift` (`handleCaptureCommitted`),
   `Settings/SettingsView.swift` (`GeneralTab`, `CategoryTTLRow`, `ttlBinding(for:)`)
 
+## Logging (feature-16)
+
+- This is a settings change, so feature-16's single `changeMessages` observer at
+  `AppDelegate.update(settings:)` logs the toggle automatically. No new logging
+  wiring.
+- It DOES add a new `AppSettings` field (`captureAnimationCategories`), so add
+  that field to `AppSettings.changeMessages(since:)` (one metadata-only `Setting
+  changed: …` line per edit) and update the field-count tripwire test, or the
+  "every field is covered" guard fails.
+- Metadata only: the line names the setting and its new value (the animated
+  category set), never any clip content.
+
 ## Done when
 
 - A per-category list appears under the animation toggle; unchecking a category stops the

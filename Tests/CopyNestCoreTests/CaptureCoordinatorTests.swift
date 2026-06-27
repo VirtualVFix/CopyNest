@@ -909,6 +909,102 @@ final class CaptureCoordinatorTests: XCTestCase {
         let item = await store.lastInsertedItem
         XCTAssertNil(item?.fileName, "a text clip carries no file name")
     }
+
+    // MARK: - feature-16: metadata-only app-action logging
+
+    // Test 1 (RELEASE BLOCKER): capturing a SECRET logs only its shape (source app + credential +
+    // byte size), never the payload. The token must appear in NO logged message.
+    func testCapturingASecretLogsShapeNeverPayload() async {
+        let token = "ghp_" + String(repeating: "A", count: 40)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let appLog = RecordingAppLog()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            appLog: appLog
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: "Terminal")
+
+        let stored = appLog.entries.first { $0.category == "capture" && $0.message.hasPrefix("Copied") }
+        XCTAssertNotNil(stored, "a committed capture emits a stored shape line")
+        XCTAssertTrue(stored?.message.contains("credential") == true, "the line names the shape (credential)")
+        XCTAssertTrue(stored?.message.contains("\(token.utf8.count) bytes") == true, "the line carries the byte size")
+        for message in appLog.messages {
+            XCTAssertFalse(message.contains(token), "no logged line may carry the secret payload")
+        }
+    }
+
+    // Test 22: a plain-text capture -> one .info "Copied N bytes from APP · text"; a file capture
+    // -> the file form carrying the filename.
+    func testCaptureLineNamesShapeForPlainText() async {
+        let text = "hello world"
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(text.utf8)])
+        let appLog = RecordingAppLog()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            appLog: appLog
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: "VS Code")
+        let stored = appLog.entries.first { $0.message.hasPrefix("Copied") }
+        XCTAssertEqual(stored?.level, .info)
+        XCTAssertEqual(stored?.message, "Copied \(text.utf8.count) bytes from VS Code · text")
+
+        let fileURL = "file:///Users/x/report.pdf"
+        let fileSnapshot = FakePasteboard(changeCount: 2,
+                                          types: [PasteboardUTI.fileURL],
+                                          data: [PasteboardUTI.fileURL: Data(fileURL.utf8)])
+        let fileLog = RecordingAppLog()
+        let fileCoordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            appLog: fileLog
+        )
+        await fileCoordinator.handle(snapshot: fileSnapshot, sourceBundleID: nil,
+                                     sourceAppName: "Finder", suggestedName: "report.pdf")
+        let fileStored = fileLog.entries.first { $0.message.hasPrefix("Copied") }
+        XCTAssertEqual(fileStored?.message, "Copied file from Finder · report.pdf")
+    }
+
+    // Test 23: routine skips (duplicate, empty) are .debug (dropped under the RELEASE floor); a
+    // deny-list / concealed skip is .info (a notable security observation).
+    func testRoutineSkipsAreDebugTierSecurityskipsAreInfo() async {
+        // Concealed marker -> .info
+        let concealed = FakePasteboard(changeCount: 1,
+                                       types: [PasteboardMarker.concealed.rawValue, PasteboardUTI.utf8PlainText],
+                                       data: [PasteboardUTI.utf8PlainText: Data("secret".utf8)])
+        let concealedLog = RecordingAppLog()
+        let c1 = CaptureCoordinator(settings: .default, store: FakeStore(), classifier: Classifier(),
+                                    crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()), appLog: concealedLog)
+        await c1.handle(snapshot: concealed, sourceBundleID: nil, sourceAppName: "1Password")
+        XCTAssertEqual(concealedLog.last?.level, .info)
+        XCTAssertEqual(concealedLog.last?.message, "Skipped copy from 1Password · concealed marker")
+
+        // Duplicate -> .debug
+        let store = FakeStore()
+        let dupLog = RecordingAppLog()
+        let dup = FakePasteboard(changeCount: 1,
+                                 types: [PasteboardUTI.utf8PlainText],
+                                 data: [PasteboardUTI.utf8PlainText: Data("dupe".utf8)])
+        let c2 = CaptureCoordinator(settings: .default, store: store, classifier: Classifier(),
+                                    crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()), appLog: dupLog)
+        await c2.handle(snapshot: dup, sourceBundleID: nil, sourceAppName: "Notes")
+        await c2.handle(snapshot: dup, sourceBundleID: nil, sourceAppName: "Notes")
+        let ignored = dupLog.entries.first { $0.message.hasPrefix("Ignored") }
+        XCTAssertEqual(ignored?.level, .debug, "a duplicate skip is the .debug tier")
+        XCTAssertEqual(ignored?.message, "Ignored copy from Notes · duplicate")
+    }
 }
 
 private struct FakeStoreError: Error {}

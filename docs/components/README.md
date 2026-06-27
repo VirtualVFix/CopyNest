@@ -1,0 +1,26 @@
+# CopyNest component docs
+#copynest/index #overview
+
+Per-component architecture docs for CopyNest, one doc per `Sources/` component. Each covers
+the component's purpose, its key types, the data flow, the security invariants it upholds,
+its public seams, and the plans and tests that own it. The two big docs stay the overview:
+[[design]] for architecture / security / storage / platform, and [[ui-design]] for the UI
+spec. These component docs are the detail.
+
+## Components
+
+> [[notifications-arch]]: the notice engine (actions as data, the Active/Snoozed/Closed/Resolved lifecycle, the slices + Active-only badge, the onLog seam) and the ui-18 cross-surface rendering (the data-driven button loop, slice→surface routing, click→popover)
+> [[logging-arch]]: the metadata-only activity log store (feature-16) and the Settings ▸ Logs Timeline view (ui-19): the `app_log` table + v3 migration, build-keyed retention + level-floor-at-write, the AppLog shim + onLog ingress, the no-content invariant, and the `LogsViewModel`/`LogsTab` read surface (noticeID grouping, the four-state pill, the ui-18 action loop + `actionState` overlay)
+
+---
+*Generated: 2026-06-27*
+*Based: docs/components/notifications-arch.md, the copynest-docs skill component taxonomy*
+*Prompt: Create the components index alongside the feature-15 notice-engine component doc.*
+
+*Updated: 2026-06-27*
+*Based: docs/components/logging-arch.md (feature-16 activity log store)*
+*Prompt: Add the logging-arch component doc to the index.*
+
+*Updated: 2026-06-27*
+*Based: docs/components/logging-arch.md (ui-19 Settings ▸ Logs view shipped)*
+*Prompt: Note the ui-19 Logs view now covered in logging-arch.*

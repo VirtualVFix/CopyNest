@@ -15,7 +15,7 @@ import KeyboardShortcuts
 /// @AppStorage; raw values are stable identifiers (renaming a case would reset a
 /// persisted selection to .general, which is safe - see the test).
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, view, capture, security, sync, keyboard
+    case general, view, capture, security, sync, keyboard, logs   // .logs is appended LAST (ui-19)
 
     var id: String { rawValue }
 
@@ -27,6 +27,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .security: return "Security"
         case .sync:     return "Sync"
         case .keyboard: return "Keyboard"
+        case .logs:     return "Logs"
         }
     }
 
@@ -38,6 +39,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .security: return "lock"
         case .sync:     return "icloud"
         case .keyboard: return "keyboard"
+        case .logs:     return "list.bullet.rectangle"
         }
     }
 }
@@ -52,8 +54,15 @@ public struct SettingsView: View {
     // works in a scene-less host, and still persists the choice across launches.
     @AppStorage("settings.selectedSection") private var selectedSection: SettingsSection = .general
 
-    public init(settings: Binding<AppSettings>) {
+    /// ui-19: builds the Logs view model over the app's real LogStore + live notice center. Returns
+    /// nil before bootstrap (the store isn't up yet); Settings can only open after bootstrap, so in
+    /// practice it is non-nil. Defaulted so other call sites stay unchanged.
+    private let makeLogsViewModel: @MainActor () -> LogsViewModel?
+
+    public init(settings: Binding<AppSettings>,
+                makeLogsViewModel: @escaping @MainActor () -> LogsViewModel? = { nil }) {
         self._settings = settings
+        self.makeLogsViewModel = makeLogsViewModel
     }
 
     public var body: some View {
@@ -72,7 +81,7 @@ public struct SettingsView: View {
                minHeight: 460, idealHeight: 480, maxHeight: 700)
     }
 
-    @ViewBuilder
+    @MainActor @ViewBuilder
     private func detail(for section: SettingsSection) -> some View {
         switch section {
         case .general:  GeneralTab(settings: $settings)
@@ -81,6 +90,12 @@ public struct SettingsView: View {
         case .security: SecurityTab(settings: $settings)
         case .sync:     SyncTab(settings: $settings)
         case .keyboard: KeyboardTab()
+        case .logs:
+            if let viewModel = makeLogsViewModel() {
+                LogsTab(viewModel: viewModel)
+            } else {
+                ContentUnavailableView("Logs unavailable", systemImage: "list.bullet.rectangle")
+            }
         }
     }
 }

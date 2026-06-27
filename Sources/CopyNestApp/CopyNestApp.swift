@@ -27,7 +27,7 @@ struct SettingsRoot: View {
         SettingsView(settings: Binding(
             get: { delegate.settings },
             set: { delegate.update(settings: $0) }
-        ))
+        ), makeLogsViewModel: { delegate.makeLogsViewModel() })
         // Capture SwiftUI's Settings-scene action so the AppKit status-bar menu can
         // reopen Settings without the private `showSettingsWindow:` selector (which
         // logs "Please use SettingsLink…" on macOS 14+). See AppDelegate.openSettings().
