@@ -68,6 +68,25 @@ final class CaptureRecorder: @unchecked Sendable {
     }
 }
 
+/// Thread-safe counter for the `@Sendable` `CaptureCoordinator.onClipboardAccessResolved` callback
+/// (ui-15: the .ask-blocked -> usable flip). Same box pattern as `CaptureRecorder`.
+final class ResolveRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func record() {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+    }
+
+    var resolves: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+}
+
 /// Thread-safe recorder for the `@Sendable` `ScreenshotWatcher.onNotice` callback.
 final class NoticeRecorder: @unchecked Sendable {
     private let lock = NSLock()

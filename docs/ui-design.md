@@ -445,10 +445,19 @@ them from accidentally leaking history.
 
 ## 7. Onboarding flow
 
-**Status: SHIPPED** (`Onboarding/OnboardingView.swift`). All four screens below
-exist as `OnboardingStep` cases, in the hard-coded order, with the step
-progress dots. The pasteboard prompt is mandatory; the Accessibility prompt is
-recommended but skippable.
+**Status: REMOVED (superseded by ui-15).** The four-screen launch walkthrough
+(`Onboarding/OnboardingView.swift`, `OnboardingViewModel`, `OnboardingStep`) was
+deleted in ui-15. It was dead UI (never wired onto the launch path) and its model
+was exactly the launch-time, permission-demanding flow ui-15 exists to replace.
+
+CopyNest now starts **dormant**: `applicationDidFinishLaunching` brings up the menu
+bar with no system permission dialog. When a not-yet-granted capability is actually
+exercised, an in-app notice (the ui-12 engine) explains what is needed and deep-links
+to the Permissions pane (ui-13) or straight to System Settings. The clipboard notice's
+"Grant access…" performs one user-initiated read so the OS prompt appears when the user
+expects it; the user grants on their own terms and the notice clears when the grant
+lands. Detail: [[permission-deferral-arch]]. The screens below are kept only as a record
+of the retired flow.
 
 ### 7.1 Screen 1: Welcome
 

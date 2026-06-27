@@ -284,6 +284,8 @@ public final class LogsViewModel: ObservableObject {
         case .clipboardCaptureFailed: return .captureFailed(reason: .unreadable)
         case .watchedFolderAccessLost:
             return .watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "this folder")
+        case .clipboardAccessNeeded:  return .clipboardAccessNeeded()
+        case .screenRecordingNeeded:  return .screenRecordingNeeded()
         }
     }
 

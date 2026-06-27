@@ -567,13 +567,15 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertNil(skipped.last, ".allow is not a skip")
     }
 
-    // 3. .ask proceeds: the app attempts the read and the OS mediates the prompt. CopyNest
-    // does not try to suppress it, so the clip is captured exactly as a non-deny value.
-    func testAccessAskProceeds() async {
-        let snapshot = FakePasteboard(changeCount: 1,
-                                      types: [PasteboardUTI.utf8PlainText],
-                                      data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
-                                      pasteboardAccess: .ask)
+    // C1 (SECURITY; REPLACES the old testAccessAskProceeds): under .ask the per-app pasteboard
+    // choice is still undecided (15.4+), so reading content would trip the OS prompt. ui-15 DEFERS:
+    // read nothing, skip as .accessUndecided, store nothing. The ContentReadRecordingPasteboard
+    // proves not one byte of content was read before the defer.
+    func testAskDefersWithoutContentRead() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText],
+            pasteboardAccess: .ask
+        )
         let store = FakeStore()
         let skipped = SkipRecorder()
         let coordinator = CaptureCoordinator(
@@ -584,9 +586,11 @@ final class CaptureCoordinatorTests: XCTestCase {
             onSkip: { reason, _ in skipped.record(reason) }
         )
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(skipped.last, .accessUndecided)
         let inserted = await store.insertedCount
-        XCTAssertEqual(inserted, 1, ".ask proceeds; the OS owns the prompt, not the short-circuit")
-        XCTAssertNil(skipped.last, ".ask is not a skip")
+        XCTAssertEqual(inserted, 0, "the .ask defer stores nothing")
+        XCTAssertEqual(snapshot.contentReads, [],
+                       "accessBehavior == .ask must defer before any pasteboard content read")
     }
 
     // 4. .unknown (the protocol-extension default / pre-15.4) proceeds, identical to the
@@ -639,6 +643,141 @@ final class CaptureCoordinatorTests: XCTestCase {
         let inserted = await store.insertedCount
         XCTAssertEqual(inserted, 0)
         XCTAssertEqual(snapshot.contentReads, [], "the .deny path reads no content even with a marker present")
+    }
+
+    // MARK: - ui-15: defer under .ask, resolve on grant
+
+    // C3 (SECURITY): the resolve seam. One coordinator instance: the first tick is .ask (defer,
+    // resolve count stays 0); the next tick is .allow (the user granted), which reads + stores AND
+    // fires onClipboardAccessResolved exactly once.
+    func testAskThenAllowResolvesOnce() async {
+        let store = FakeStore()
+        let resolved = ResolveRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onClipboardAccessResolved: { resolved.record() }
+        )
+        let ask = ContentReadRecordingPasteboard(types: [PasteboardUTI.utf8PlainText], pasteboardAccess: .ask)
+        await coordinator.handle(snapshot: ask, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(resolved.resolves, 0, "a defer is not a resolve")
+
+        let allow = FakePasteboard(changeCount: 2,
+                                   types: [PasteboardUTI.utf8PlainText],
+                                   data: [PasteboardUTI.utf8PlainText: Data("now allowed".utf8)],
+                                   pasteboardAccess: .allow)
+        await coordinator.handle(snapshot: allow, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "once granted, the next copy is captured")
+        XCTAssertEqual(resolved.resolves, 1, "the .ask -> .allow flip resolves exactly once")
+    }
+
+    // C4: the defer is edge-triggered. Two .ask ticks fire onSkip(.accessUndecided) exactly once,
+    // so a burst of undecided copies posts a single notice.
+    func testAskIsEdgeTriggered() async {
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        let ask = ContentReadRecordingPasteboard(types: [PasteboardUTI.utf8PlainText], pasteboardAccess: .ask)
+        await coordinator.handle(snapshot: ask, sourceBundleID: nil, sourceAppName: nil)
+        await coordinator.handle(snapshot: ask, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(skipped.reasons.filter { $0 == .accessUndecided }.count, 1,
+                       "a burst of .ask ticks posts one .accessUndecided")
+    }
+
+    // C5: below 15.4 (.unknown) is byte-for-byte unchanged: it reads + stores and never resolves
+    // (nothing was ever blocked). Extends the shipped testAccessUnknownProceeds with the resolve spy.
+    func testUnknownProceedsAndNeverResolves() async {
+        let store = FakeStore()
+        let resolved = ResolveRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onClipboardAccessResolved: { resolved.record() }
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+                                      pasteboardAccess: .unknown)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, ".unknown proceeds, identical to the pre-ui-15 path")
+        XCTAssertEqual(resolved.resolves, 0, ".unknown never blocked, so it never resolves")
+    }
+
+    // C6 (SECURITY): feature-07's .deny hard stop is intact under ui-15. .deny stops at the TOP of
+    // handle, before any content read, and stores nothing. (Companion to the shipped deny tests.)
+    func testDenyStillHardStopsBeforeAnyRead() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText],
+            pasteboardAccess: .deny
+        )
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(skipped.last, .accessDenied)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0, ".deny stores nothing")
+        XCTAssertEqual(snapshot.contentReads, [], ".deny stays the hardest stop, before any read")
+    }
+
+    // C7 (SECURITY-adjacent): gate ordering. A concealed marker under .ask must skip as
+    // .concealedMarker (the type-only marker check runs BEFORE the .ask defer), not .accessUndecided,
+    // and still reads zero content. A concealed copy never raises a spurious permission nag.
+    func testConcealedUnderAskSkipsForMarkerNotPermission() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardMarker.concealed.rawValue, PasteboardUTI.utf8PlainText],
+            pasteboardAccess: .ask
+        )
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(skipped.last, .concealedMarker,
+                       "a marker skip wins over the .ask defer (type-only checks run first)")
+        XCTAssertEqual(snapshot.contentReads, [], "a concealed copy under .ask reads no content")
+    }
+
+    // C8: an .ask -> .deny flip clears the pending block and resolves once (the user chose deny, so
+    // the undecided ask is over). The skip on that flip is .accessDenied.
+    func testDenyFlipResolvesPendingClipboardBlock() async {
+        let resolved = ResolveRecorder()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) },
+            onClipboardAccessResolved: { resolved.record() }
+        )
+        let ask = ContentReadRecordingPasteboard(types: [PasteboardUTI.utf8PlainText], pasteboardAccess: .ask)
+        await coordinator.handle(snapshot: ask, sourceBundleID: nil, sourceAppName: nil)
+        let deny = ContentReadRecordingPasteboard(types: [PasteboardUTI.utf8PlainText], pasteboardAccess: .deny)
+        await coordinator.handle(snapshot: deny, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(resolved.resolves, 1, "an .ask -> .deny flip clears the pending block once")
+        XCTAssertEqual(skipped.last, .accessDenied)
     }
 
     // MARK: - Clipboard image/screenshot capture (the req-1..4 fix)

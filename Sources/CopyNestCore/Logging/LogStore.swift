@@ -176,6 +176,7 @@ public final class LogStore: Sendable {
             switch event.notice.kind {
             case .clipboardCaptureFailed: return .error
             case .watchedFolderAccessLost: return .warning
+            case .clipboardAccessNeeded, .screenRecordingNeeded: return .warning
             case .oversizedImageSkipped: return .info
             }
         default:
@@ -214,6 +215,11 @@ public final class LogStore: Sendable {
             return "Image skipped: over \(LogMessage.formatBytes(limitBytes)) cap\(from)"
         case .captureFailed(let reason, _):
             return "Capture failed: \(reason.rawValue)"
+        case .permissionNeeded(let capability):
+            switch capability {
+            case .clipboard:       return "Clipboard access needed"
+            case .screenRecording: return "Screen recording access needed"
+            }
         }
     }
 
@@ -237,6 +243,12 @@ public final class LogStore: Sendable {
             return "Snoozed notice: \(notice.kind.rawValue)"
         case .dismiss:
             return "Closed notice: \(notice.kind.rawValue)"
+        case .reviewPermissions:
+            return "Opened the Permissions settings"
+        case .grantClipboardAccess:
+            return "Requested clipboard access"
+        case .openScreenRecordingSettings:
+            return "Opened Screen Recording settings"
         }
     }
 }

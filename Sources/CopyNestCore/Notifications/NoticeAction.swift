@@ -19,6 +19,9 @@ public enum NoticeAction: Sendable, Hashable {
     case grantFolderAccess     // re-grant a watched folder
     case stopWatchingFolder    // remove this one watched folder
     case disableFolderWatching // turn off the whole screenshot folder-watch feature
+    case reviewPermissions          // open Settings ▸ Permissions (ui-13 deep-link)
+    case grantClipboardAccess       // one user-initiated read so the 15.4+ pasteboard prompt appears
+    case openScreenRecordingSettings // open the Screen Recording System Settings pane directly
 }
 
 public extension NoticeAction {
@@ -36,6 +39,9 @@ public extension NoticeAction {
         case .grantFolderAccess: return "grantFolderAccess"
         case .stopWatchingFolder: return "stopWatchingFolder"
         case .disableFolderWatching: return "disableFolderWatching"
+        case .reviewPermissions: return "reviewPermissions"
+        case .grantClipboardAccess: return "grantClipboardAccess"
+        case .openScreenRecordingSettings: return "openScreenRecordingSettings"
         }
     }
 
@@ -49,6 +55,9 @@ public extension NoticeAction {
         case "grantFolderAccess": self = .grantFolderAccess
         case "stopWatchingFolder": self = .stopWatchingFolder
         case "disableFolderWatching": self = .disableFolderWatching
+        case "reviewPermissions": self = .reviewPermissions
+        case "grantClipboardAccess": self = .grantClipboardAccess
+        case "openScreenRecordingSettings": self = .openScreenRecordingSettings
         default: return nil
         }
     }

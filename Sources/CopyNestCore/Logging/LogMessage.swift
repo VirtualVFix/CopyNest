@@ -86,6 +86,8 @@ public extension LogMessage {
             return (.info, "Skipped copy from \(app) · source on deny list")
         case .accessDenied:
             return (.info, "Skipped copy from \(app) · pasteboard access denied")
+        case .accessUndecided:
+            return (.info, "Skipped copy from \(app) · clipboard access undecided")
         case .clipboardImageDisabled:
             return (.info, "Skipped image from \(app) · clipboard image capture off")
         case .oversizedImage:

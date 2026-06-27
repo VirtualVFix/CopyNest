@@ -15,6 +15,7 @@ final class NoticeActionLogTokenTests: XCTestCase {
     private let allCases: [NoticeAction] = [
         .raiseLimit, .disableCapture, .suppressAdvisory, .later,
         .dismiss, .grantFolderAccess, .stopWatchingFolder, .disableFolderWatching,
+        .reviewPermissions, .grantClipboardAccess, .openScreenRecordingSettings,
     ]
 
     func testActionTokenRoundTripsForEveryCase() {

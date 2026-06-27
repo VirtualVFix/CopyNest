@@ -185,6 +185,7 @@ public final class PermissionsViewModel: ObservableObject {
     public static let accessibilityURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
     public static let privacyRootURL   = "x-apple.systempreferences:com.apple.preference.security?Privacy"
     public static let clipboardURL = privacyRootURL
+    public static let screenRecordingURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
 
     // MARK: - Pure builders (unit-tested with no window or live OS)
 

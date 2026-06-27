@@ -94,6 +94,10 @@ final class NoticeActionStyleTests: XCTestCase {
             return .captureFailed(reason: .unreadable)
         case .watchedFolderAccessLost:
             return .watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Shots")
+        case .clipboardAccessNeeded:
+            return .clipboardAccessNeeded()
+        case .screenRecordingNeeded:
+            return .screenRecordingNeeded()
         }
     }
 }

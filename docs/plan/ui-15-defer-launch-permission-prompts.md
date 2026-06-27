@@ -1,6 +1,6 @@
 # UI 15 · Defer first-launch permission prompts
 
-**Track:** UI  **Order:** 15  **Status:** Planned (2026-06-23)  **Depends on:** U12 (NoticeCenter + permission notices), U13 (Permissions settings pane + `settings.selectedSection` deep-link), and the permission seams (`PasteboardAccess`, `ScreenRecordingDetector`, `AccessibilityPermission`, `FolderAccess`)
+**Track:** UI  **Order:** 15  **Status:** Done* (2026-06-28; no TCC dialog at launch — detector preflights + starts on panel open, clipboard read gated on `.alwaysAllow`, two never-suppressible permission notices deep-linking to the ui-13 pane, OnboardingView removed; 710 tests green, reviewed; user live UI pass pending)  **Depends on:** U12 (NoticeCenter + permission notices), U13 (Permissions settings pane + `settings.selectedSection` deep-link), and the permission seams (`PasteboardAccess`, `ScreenRecordingDetector`, `AccessibilityPermission`, `FolderAccess`)
 
 ## Goal
 

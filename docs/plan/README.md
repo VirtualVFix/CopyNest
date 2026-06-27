@@ -50,7 +50,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 12 | [User notifications](ui-12-user-notifications.md) | Planned (advisory size-cap skip + permission folder-access; popover + panel banner) | U8 |
 | 13 | [Permissions settings](ui-13-permissions-settings.md) | Done* (2026-06-27; consolidated pane, 4 groups, live status + System Settings deep-links, headless PermissionsViewModel; live pass pending) | U1, U9, U12 |
 | 14 | [Capture-animation by category](ui-14-capture-animation-by-category.md) | Planned (per-`PrimaryType` icon-pulse toggles under the master animation switch) | U1, U8 |
-| 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Planned (start dormant, notify instead of prompting; defer SR detector + gate clipboard reads on consent) | U12, U13 |
+| 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Done* (2026-06-28; no TCC dialog at launch — SR detector preflights + starts on panel open, clipboard reads gated on consent; OnboardingView removed; live pass pending) | U12, U13 |
 | 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Planned | U8 |
 | 17 | [Inline Move to Secure + filter follow](ui-17-inline-move-to-secure.md) | Planned | U3, U7, F14 |
 | 18 | [Notice rendering across surfaces](ui-18-notice-rendering.md) | Done* (2026-06-27; data-driven buttons, per-notice dispatch, slice→surface routing, click→popover; live pass pending) | F15, U8 |

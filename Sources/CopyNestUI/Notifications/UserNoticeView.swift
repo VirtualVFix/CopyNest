@@ -17,6 +17,8 @@ extension UserNotice {
         case .oversizedImageSkipped: return "exclamationmark.triangle.fill"
         case .clipboardCaptureFailed: return "xmark.octagon.fill"
         case .watchedFolderAccessLost: return "folder.badge.questionmark"
+        case .clipboardAccessNeeded: return "hand.raised.fill"
+        case .screenRecordingNeeded: return "record.circle.fill"
         }
     }
 
@@ -74,6 +76,9 @@ public func noticeActionPastTenseLabel(for action: NoticeAction) -> String {
     case .suppressAdvisory:      return "Muted"
     case .later:                 return "Snoozed"
     case .dismiss:               return "Closed"
+    case .reviewPermissions:     return "Opened permissions"
+    case .grantClipboardAccess:  return "Requested access"
+    case .openScreenRecordingSettings: return "Opened settings"
     }
 }
 

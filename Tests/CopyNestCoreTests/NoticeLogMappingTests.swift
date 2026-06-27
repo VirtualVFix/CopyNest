@@ -81,6 +81,37 @@ final class NoticeLogMappingTests: ClipStoreTestCase {
         XCTAssertEqual(row?.message, "Capture failed: storeWrite")
     }
 
+    // L3 (ui-15): each new permission notice posts a fixed metadata string at .warning.
+    func testPostedMessageAndLevelForNewKinds() async {
+        let log = makeLog()
+        await log.append(NoticeLogEvent(notice: .clipboardAccessNeeded(), transition: .posted))
+        await log.append(NoticeLogEvent(notice: .screenRecordingNeeded(), transition: .posted))
+        let recent = await log.recent()
+
+        let clipboard = recent.first { $0.kind == .clipboardAccessNeeded }
+        XCTAssertEqual(clipboard?.level, .warning)
+        XCTAssertEqual(clipboard?.message, "Clipboard access needed")
+
+        let recording = recent.first { $0.kind == .screenRecordingNeeded }
+        XCTAssertEqual(recording?.level, .warning)
+        XCTAssertEqual(recording?.message, "Screen recording access needed")
+    }
+
+    // L4 (ui-15): the three new actions map to fixed, metadata-only action lines.
+    func testActionMessagesForNewActions() async {
+        let log = makeLog()
+        let clipboard = UserNotice.clipboardAccessNeeded()
+        let recording = UserNotice.screenRecordingNeeded()
+        await log.append(NoticeLogEvent(notice: clipboard, transition: .action(.reviewPermissions)))
+        await log.append(NoticeLogEvent(notice: clipboard, transition: .action(.grantClipboardAccess)))
+        await log.append(NoticeLogEvent(notice: recording, transition: .action(.openScreenRecordingSettings)))
+        let recent = await log.recent()
+
+        XCTAssertEqual(recent.first { $0.action == .reviewPermissions }?.message, "Opened the Permissions settings")
+        XCTAssertEqual(recent.first { $0.action == .grantClipboardAccess }?.message, "Requested clipboard access")
+        XCTAssertEqual(recent.first { $0.action == .openScreenRecordingSettings }?.message, "Opened Screen Recording settings")
+    }
+
     // MARK: notice id threading (ui-19 reads LogEntry.noticeID)
 
     // The notice's stable id rides the log row and round-trips through the store.

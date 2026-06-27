@@ -102,6 +102,48 @@ final class NoticeCenterTests: XCTestCase {
                       "metadata (the source display name) may appear; clipboard content never can")
     }
 
+    // K1 (SECURITY, release blocker): the suppress guard rejects the two ui-15 permission kinds. A
+    // muted clipboard/recording notice would silently disable a capability the user relies on, so
+    // suppress must write nothing.
+    func testSuppressRejectsNewPermissionKinds() {
+        let (center, box) = makeCenter()
+        center.suppress(.clipboardAccessNeeded)
+        center.suppress(.screenRecordingNeeded)
+        XCTAssertTrue(box.settings.suppressedNotices.isEmpty,
+                      "a ui-15 permission kind must never enter suppressedNotices")
+    }
+
+    // K2: posting then resolving the clipboard permission notice clears it from every slice and
+    // emits exactly one .resolved event.
+    func testPostThenResolveClipboardAccessNeededClears() {
+        let (center, _) = makeCenter()
+        let spy = LogSpy()
+        let notice = UserNotice.clipboardAccessNeeded()
+        center.post(notice)
+        XCTAssertEqual(center.badgeSeverity, .permission)
+        center.onLog = { spy.record($0) }   // attach after post so we measure only the resolve
+
+        center.resolvePermission(id: NoticeKind.clipboardAccessNeeded.rawValue)
+        XCTAssertFalse(isListed(center, notice))
+        XCTAssertFalse(isInInbox(center, notice))
+        XCTAssertEqual(spy.transitions, [.resolved], "one .resolved event on grant")
+    }
+
+    // K3: the screen-recording sibling of K2.
+    func testPostThenResolveScreenRecordingNeededClears() {
+        let (center, _) = makeCenter()
+        let spy = LogSpy()
+        let notice = UserNotice.screenRecordingNeeded()
+        center.post(notice)
+        XCTAssertEqual(center.badgeSeverity, .permission)
+        center.onLog = { spy.record($0) }
+
+        center.resolvePermission(id: NoticeKind.screenRecordingNeeded.rawValue)
+        XCTAssertFalse(isListed(center, notice))
+        XCTAssertFalse(isInInbox(center, notice))
+        XCTAssertEqual(spy.transitions, [.resolved])
+    }
+
     // MARK: - Lifecycle + slices
 
     // Test 11: "Later" clears the icon badge but keeps the notice listed (menu + history) and in

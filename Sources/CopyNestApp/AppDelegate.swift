@@ -123,6 +123,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func bootstrap() throws {
+        // ui-15 invariant: applicationDidFinishLaunching must bring up the menu bar, poller (detect-
+        // only: changeCount + types() never prompt), and stores with NO TCC-triggering call. The
+        // clipboard read is deferred (the coordinator skips .ask as .accessUndecided), and the
+        // recording-mask detector is NOT started here (it preflights + starts on first panel open).
+        // Do not add a launch-time content read or a recordingDetector.start() back into this path.
+        //
         // Load persisted settings before building anything that reads them, so the
         // poller, coordinator, and watcher start from the user's saved values rather
         // than the in-memory defaults. The login-item flag is re-hydrated from OS
@@ -215,8 +221,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             ocr: VisionOCRExtractor(),
             appLog: appLog,
             onSkip: { [weak self] reason, _ in
-                guard reason == .oversizedImage else { return }
-                Task { @MainActor in self?.postOversizeNotice() }
+                switch reason {
+                case .oversizedImage:  Task { @MainActor in self?.postOversizeNotice() }
+                case .accessUndecided: Task { @MainActor in self?.noticeCenter?.post(.clipboardAccessNeeded()) }
+                default: break
+                }
             },
             onFailure: { [weak self] failure, _ in
                 Task { @MainActor in self?.postCaptureFailureNotice(failure) }
@@ -225,6 +234,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             // open panel + header count and pulses the icon. Replaces the old count-grew guess.
             onCapture: { [weak self] in
                 Task { @MainActor in await self?.handleCaptureCommitted() }
+            },
+            // ui-15: the .ask-blocked -> usable flip (the user granted, or denied). Resolve the
+            // pending clipboardAccessNeeded notice and log the grant, once, metadata only.
+            onClipboardAccessResolved: { [weak self] in
+                Task { @MainActor in
+                    self?.resolvePermissionNotice(.clipboardAccessNeeded, log: "Clipboard access granted, capture started")
+                }
             }
         )
         self.coordinator = coordinator
@@ -246,8 +262,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         )
 
         let recordingDetector = ScreenRecordingDetector()
-        recordingDetector.start()
         self.recordingDetector = recordingDetector
+        // ui-15: do NOT start the detector here. Starting it reads CGWindowList, which can trip the
+        // Screen Recording prompt at launch. The mask only matters while the panel is visible, so the
+        // detector starts on first panel open (attemptStartRecordingDetector), gated by a no-prompt
+        // preflight. The window stays hidden from capture via sharingType = .none regardless
+        // (design.md §6.5 layer 1), so deferring the detector never exposes panel content.
+        if settings.maskWhileRecording && !recordingDetector.isScreenRecordingGranted() {
+            appLog.info("permissions", "Started dormant: screen recording not granted")
+        }
+        if #available(macOS 15.4, *), SystemPasteboardSnapshot().pasteboardAccess == .ask {
+            appLog.info("permissions", "Started dormant: clipboard access undecided")
+        }
 
         let screenshotWatcher = ScreenshotWatcher(
             coordinator: coordinator,
@@ -424,6 +450,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             stopWatchingFolderFromNotice(notice)
         case .disableFolderWatching:
             noticeCenter.disableFolderWatching()
+        case .reviewPermissions:
+            noticeCenter.noteAction(.reviewPermissions, on: notice)
+            openSettings(to: .permissions)            // ui-13 deep-link seam
+        case .grantClipboardAccess:
+            noticeCenter.noteAction(.grantClipboardAccess, on: notice)
+            requestClipboardAccessOnce()
+        case .openScreenRecordingSettings:
+            noticeCenter.noteAction(.openScreenRecordingSettings, on: notice)
+            // The app can't trigger the Screen Recording grant in process, so the honest path is the
+            // System Settings deep-link straight to the actionable pane (the ui-13 constant).
+            if let url = URL(string: PermissionsViewModel.screenRecordingURL) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    /// The user clicked "Grant access…": perform ONE user-initiated pasteboard read so the macOS
+    /// pasteboard-privacy prompt appears at a moment the user expects it (they asked for it). This is
+    /// the ONLY place CopyNest reads pasteboard CONTENT before accessBehavior is .alwaysAllow, and it
+    /// is strictly in response to the user's click (the consent gesture). We read and discard; we
+    /// store nothing. After the user picks "Always Allow", the next copy's capture tick sees .allow,
+    /// reads + stores normally, and the coordinator's resolve seam clears the notice.
+    private func requestClipboardAccessOnce() {
+        if #available(macOS 15.4, *) {
+            _ = NSPasteboard.general.string(forType: .string)
         }
     }
 
@@ -612,8 +663,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         vm.requestOpen()
         sizeWindowToMode()
         panel.show()
+        attemptStartRecordingDetector()           // ui-15: start the mask detector on show, gated by preflight
         vm.onAppear()
         if opensLocked { vm.requestUnlock() }     // auto-prompt; Unlock button = retry
+    }
+
+    /// Try to bring up the recording-mask detector for the visible panel. start() preflights with no
+    /// prompt: granted -> it runs (and we resolve any pending notice + log the first transition);
+    /// ungranted with the mask wanted -> we post screenRecordingNeeded once (deduped by inbox id). The
+    /// panel is excluded from capture by .none either way; this only drives the extra in-content mask.
+    private func attemptStartRecordingDetector() {
+        guard let recordingDetector else { return }
+        if recordingDetector.start() {
+            resolvePermissionNotice(.screenRecordingNeeded, log: "Screen recording granted, detector started")
+            return
+        }
+        guard settings.maskWhileRecording else { return }
+        if noticeCenter?.contains(kind: .screenRecordingNeeded) != true {
+            noticeCenter?.post(.screenRecordingNeeded())
+        }
+    }
+
+    /// Resolve a pending permission notice (if live) and log the grant, once. The `contains` guard is
+    /// what keeps the log line from firing on every panel open; `resolvePermission` is already an
+    /// idempotent no-op for an absent id. Shared by the clipboard (capture-tick) and screen-recording
+    /// (panel-open) resolve paths.
+    private func resolvePermissionNotice(_ kind: NoticeKind, log: String) {
+        guard let center = noticeCenter, center.contains(kind: kind) else { return }
+        center.resolvePermission(id: kind.rawValue)
+        appLog?.info("permissions", log)
     }
 
     /// Build the panel window + VM once and retain them, returning the window. Idempotent:
@@ -666,7 +744,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // Every hide path funnels through PanelWindow.hide() (including the resignKey
         // click-away the app never sees), so this one hook cancels the VM's pending
         // expiry reload on every dismiss.
-        window.onHide = { [weak self] in self?.panelVM?.panelDidHide() }
+        window.onHide = { [weak self] in
+            self?.panelVM?.panelDidHide()
+            self?.recordingDetector?.stop()   // ui-15: the mask is only needed while the panel is visible
+        }
         // Resize whenever the (mode, pane) pair changes: strip ↔ full flips (ui-06) and
         // live preview-pane toggles (ui-05). combineLatest, not merge: the size is a
         // function of the PAIR, and reading the other half off self inside the sink would

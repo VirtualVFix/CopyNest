@@ -47,5 +47,56 @@ final class ScreenRecordingDetectorTests: XCTestCase {
         ]
         XCTAssertFalse(ScreenRecordingDetector.detect(windows: windows))
     }
+
+    // MARK: - ui-15: the preflight gate (no launch probe when ungranted)
+
+    /// A window-list provider that counts how many times it was asked, so a test can prove the
+    /// detector never probed the window list. Returns a canned list for the granted path.
+    private final class WindowListSpy {
+        private(set) var callCount = 0
+        private let windows: [[String: Any]]
+        init(windows: [[String: Any]] = []) { self.windows = windows }
+        func provide() -> [[String: Any]] {
+            callCount += 1
+            return windows
+        }
+    }
+
+    // S1 (SECURITY): when the preflight is DENIED, start() returns false WITHOUT touching the window
+    // list (no probe, no prompt) and isRecording stays false. This is the launch-probe that ui-15
+    // removes.
+    func testPreflightDeniedDoesNotProbeWindowList() {
+        let spy = WindowListSpy()
+        let detector = ScreenRecordingDetector(preflight: { false }, windowListProvider: { spy.provide() })
+        let started = detector.start()
+        XCTAssertFalse(started, "an ungranted preflight refuses to start")
+        XCTAssertEqual(spy.callCount, 0, "a denied preflight must never probe the window list")
+        XCTAssertFalse(detector.isRecording)
+    }
+
+    // S2: with the preflight granted and a recorder-named shared window present, start() returns
+    // true and (after the synchronous first update) isRecording is true.
+    func testPreflightGrantedStartsAndDetects() {
+        let recorder: [[String: Any]] = [[ownerKey: "QuickTime Player", sharingKey: nonNoneSharing]]
+        let spy = WindowListSpy(windows: recorder)
+        let detector = ScreenRecordingDetector(preflight: { true }, windowListProvider: { spy.provide() })
+        let started = detector.start()
+        XCTAssertTrue(started, "a granted preflight starts the detector")
+        XCTAssertGreaterThanOrEqual(spy.callCount, 1, "the granted path reads the window list")
+        XCTAssertTrue(detector.isRecording, "a recorder-named shared window is detected")
+        detector.stop()
+    }
+
+    // S3: start() is idempotent while running. A second start() returns true without re-fetching the
+    // window list (the timer is already up).
+    func testStartIsIdempotentWhenRunning() {
+        let spy = WindowListSpy()
+        let detector = ScreenRecordingDetector(preflight: { true }, windowListProvider: { spy.provide() })
+        XCTAssertTrue(detector.start())
+        let afterFirst = spy.callCount
+        XCTAssertTrue(detector.start(), "a second start while running is a no-op true")
+        XCTAssertEqual(spy.callCount, afterFirst, "an already-running detector does not re-probe")
+        detector.stop()
+    }
 }
 #endif

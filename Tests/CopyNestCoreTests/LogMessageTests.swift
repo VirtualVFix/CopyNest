@@ -37,3 +37,18 @@ final class LogMessageTests: XCTestCase {
         XCTAssertEqual(LogMessage.copyToClipboard(request: plain), "Copied to clipboard · 3 bytes")
     }
 }
+
+#if canImport(AppKit)
+extension LogMessageTests {
+    // L2 (ui-15): the .accessUndecided skip maps to an .info, metadata-only line naming the source
+    // app and the reason. Mirrors the .accessDenied phrasing; never carries content.
+    func testAccessUndecidedSkipPhrase() {
+        let (level, message) = LogMessage.skip(
+            reason: .accessUndecided, sourceAppName: "Notes",
+            maxImageBytes: 0, maxInlineTextBytes: 0
+        )
+        XCTAssertEqual(level, .info)
+        XCTAssertEqual(message, "Skipped copy from Notes · clipboard access undecided")
+    }
+}
+#endif

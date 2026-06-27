@@ -89,10 +89,30 @@ final class NoticeDecisionTests: XCTestCase {
         XCTAssertFalse(NoticeKind.watchedFolderAccessLost.isSuppressible)
     }
 
-    // Test 21: these rawValues persist in suppressedNotices, so renaming a case would orphan an old
-    // mute.
+    // D1: these rawValues persist in suppressedNotices, so renaming a case would orphan an old
+    // mute. The two ui-15 kinds are appended LAST (the CaseIterable-stability discipline).
     func testNoticeKindRawValuesAreStable() {
         XCTAssertEqual(NoticeKind.allCases.map(\.rawValue),
-                       ["oversizedImageSkipped", "clipboardCaptureFailed", "watchedFolderAccessLost"])
+                       ["oversizedImageSkipped", "clipboardCaptureFailed", "watchedFolderAccessLost",
+                        "clipboardAccessNeeded", "screenRecordingNeeded"])
+    }
+
+    // D2 (SECURITY): the two ui-15 kinds are .permission severity, so isSuppressible is false. A
+    // muted clipboard/recording notice would silently disable a capability the user relies on.
+    func testNewPermissionKindsNotSuppressible() {
+        for kind in [NoticeKind.clipboardAccessNeeded, .screenRecordingNeeded] {
+            XCTAssertEqual(kind.severity, .permission, "\(kind.rawValue) is action-needed")
+            XCTAssertFalse(kind.isSuppressible, "\(kind.rawValue) can never be muted")
+        }
+    }
+
+    // D3 (SECURITY): the decision layer presents a ui-15 permission kind even if its raw value
+    // somehow leaked into the muted set (the center's guard makes the leak impossible; this is
+    // correct regardless).
+    func testNewPermissionKindsAlwaysPresentEvenIfMuted() {
+        for kind in [NoticeKind.clipboardAccessNeeded, .screenRecordingNeeded] {
+            XCTAssertTrue(NoticeDecision.shouldPresent(kind: kind, suppressed: [kind.rawValue]),
+                          "\(kind.rawValue) presents even if muted")
+        }
     }
 }

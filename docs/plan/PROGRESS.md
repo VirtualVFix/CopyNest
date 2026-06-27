@@ -50,7 +50,7 @@ honoring every cross-track dependency.
 | 25.4 | extra-04 Folder-access grant verification + notice lifecycle | F | U12 | done† |
 | 26 | ui-13 Permissions settings (consolidated grant/revoke section) | U | U1, U9, U12 | done* |
 | 27 | ui-14 Capture-animation by category (per-PrimaryType icon-pulse toggles) | U | U1, U8 | todo |
-| 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | todo |
+| 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | done* |
 | 29 | feature-14 Move to Secure (reclassify a clip as a secret, in place) | F | none (relates F8) | todo |
 | 30 | ui-16 Screenshot auto-capture toggle in the popover | U | U8 | todo |
 | 31 | ui-17 Inline Move to Secure shield + Secrets-filter follow | U | U3, U7, F14 | todo |
@@ -1777,6 +1777,58 @@ section-enum guards P1-P4 and 20 `PermissionsViewModel` tests — group membersh
 case, refresh recompute, first-read-silent baseline, grant/revoke/clipboard detect-once,
 deep-link target + open-logs, ignore count, the no-content/no-new-field guard). Reviewed:
 approve, no security findings; the Medium honesty gap and two folder-button nits fixed.
+
+### ui-15 Defer first-launch permission prompts — done* (2026-06-28)
+
+CopyNest now launches with NO macOS permission dialog. The two launch-time prompts a
+clipboard manager trips were removed: the Screen Recording probe and the clipboard
+content read under the undecided per-app choice.
+
+**Screen Recording.** `ScreenRecordingDetector` gained an injectable `preflight`
+(`CGPreflightScreenCaptureAccess()`, never prompts) and `windowListProvider`. `start()`
+now returns `Bool`, is idempotent, and guards on the preflight BEFORE touching the window
+list, so a denied state never probes `CGWindowList` (no prompt). Bootstrap no longer starts
+the detector; it starts on first panel open (`attemptStartRecordingDetector`) and stops on
+hide. If the mask is wanted but ungranted, `screenRecordingNeeded` is posted instead of
+probing. The window `sharingType = .none` exclusion is independent and stays on, so
+deferring the detector never exposes panel content.
+
+**Clipboard (15.4+ only).** New content-free skip reason `CaptureCoordinator.SkipReason.
+accessUndecided`. Under `accessBehavior == .ask` the coordinator defers: it reads nothing,
+posts `clipboardAccessNeeded` (edge-triggered via `clipboardAccessBlocked`), and returns.
+It reads contents only under `.alwaysAllow`. The gate sits AFTER the type-only marker /
+denied-source checks (a concealed copy under `.ask` still skips for its marker, no spurious
+nag) and BEFORE the first content read. Below 15.4 (`.unknown`) behavior is byte-for-byte
+unchanged. An `onClipboardAccessResolved` callback fires once on the flip out of `.ask`
+(grant or deny), wired to `resolvePermission(id:)`.
+
+**Notices + actions.** Two new `.permission` NoticeKinds (`clipboardAccessNeeded`,
+`screenRecordingNeeded`), NEVER suppressible (the release-blocker suppress guard rejects
+them; pinned by K1/D2/D3). One metadata-only `Detail.permissionNeeded(capability:)` with a
+content-free `PermissionCapability` tag. Three new NoticeActions — `reviewPermissions`
+(deep-links to the ui-13 Permissions pane via `openSettings(to: .permissions)`),
+`grantClipboardAccess` (one user-initiated read so the OS prompt appears on click),
+`openScreenRecordingSettings` (System Settings) — declared in Core, dispatched in
+`AppDelegate.handleNoticeAction` so Core stays UI-free.
+
+**Invariant + logging.** `applicationDidFinishLaunching` makes no TCC-triggering call, with
+the invariant documented inline. Two metadata-only `AppLog.info("permissions", …)` lines:
+the dormant-start decision(s) and the grant resolution(s). The notices log their post /
+resolve for free via `onLog`.
+
+**OnboardingView deleted.** The 4-step launch walkthrough demanded permissions up front,
+the exact model ui-15 replaces. Confirmed zero references / zero tests, removed.
+
+**ui-13 dependency:** built first (this run), so ui-15 uses the real Permissions-pane
+deep-link, not a degraded System-Settings-only fallback.
+
+**Verification.** `swift build` and `swift test` green: **691 → 710** tests (+19; C1
+ask-defers-no-read replacing the old testAccessAskProceeds, C3 resolve-once, C4
+edge-trigger, C5 below-15.4-unchanged, C6 deny-hard-stop, C7 concealed-under-ask-skips-as-
+marker, C8 deny-flip-resolves, S1 preflight-denied-does-not-probe, S2/S3 detector start,
+D2/D3/K1 permission-not-suppressible, K2/K3 post-then-resolve, plus the log-mapping arms).
+Security review (inline, the subagent was cut off by a session limit): the no-launch-prompt,
+consent-gated-read, suppress, and metadata-only invariants all hold; no findings.
 
 ## Work landed outside the plan loop (direct commits, no plan file)
 

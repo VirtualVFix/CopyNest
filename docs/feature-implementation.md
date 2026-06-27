@@ -132,7 +132,8 @@ What exists today, grouped by area, with the file that owns it.
 | Menu-bar menu | Shipped | `MenuBar/MenuBarController.swift` |
 | Icon state overlays (capturing / locked / sync / update) | Shipped (partial) | ui-08 + ui-10: idle / capturing pulse / locked / update (indigo sparkle on unseen notes) wired; sync modeled but never set (feature-12 stub). `MenuBar/MenuBarIconState.swift` |
 | Rich popover (last clip + quick row) | Shipped | ui-08: left-click opens the popover (screen-capture-excluded, masked last clip, gated one-tap Paste); right-click = minimal fallback menu; live count. ui-10 added the What's New row, shown when unseen notes exist. `MenuBar/MenuBarPopoverContent.swift` |
-| Onboarding, 4 steps | Shipped | `Onboarding/OnboardingView.swift` |
+| Onboarding walkthrough | Removed (ui-15) | The 4-step launch flow demanded permissions up front; ui-15 replaces it with dormant-start + in-app notices. `Onboarding/OnboardingView.swift` deleted. |
+| Defer first-launch permission prompts | Shipped | ui-15: no TCC dialog at launch. SR detector preflights + starts on panel open; capture defers under clipboard `.ask`. `Capture/CaptureCoordinator.swift`, `Security/ScreenRecordingDetector.swift`. Detail: `docs/components/permission-deferral-arch.md` |
 | Settings: General / Capture / Security / Sync / Keyboard | Shipped | `Settings/SettingsView.swift` |
 | Settings: View tab | Shipped | `Settings/SettingsView.swift` (ui-01) |
 | Settings persistence across launches | Shipped | `Storage/SettingsStore.swift`, UserDefaults JSON (infra-01) |
@@ -448,7 +449,8 @@ flowchart TD
 
 ## 9. Menu bar, onboarding, settings (area E)
 
-Onboarding (4 steps) and the five settings tabs are shipped. The menu bar and the
+The settings tabs are shipped (seven sections now: the five original plus Permissions
+and Logs). The launch onboarding walkthrough was removed in ui-15. The menu bar and the
 settings shell both grow.
 
 **Icon state overlays** (#1): Shipped (partial) (ui-08). A pure `MenuBarIconState`
@@ -506,14 +508,33 @@ window `sharingType`. It adds no persisted field. Two metadata-only activity-log
 (a deep-link open, a detected grant/revoke on refresh; the first read is the baseline);
 app-managed toggle writes are logged by the existing `changeMessages` observer. The
 `SettingsSection.selectionDefaultsKey` deep-link seam (`AppDelegate.openSettings(to:)`)
-lets a future permission notice (ui-12) land on this pane (ui-15). **App Store risk:
+lets a permission notice land on this pane (used by ui-15's clipboard / screen-recording
+notices). **App Store risk:
 none** beyond the existing Accessibility ask (this is a transparency surface, not a new
 capability). Locations: `Settings/{PermissionsViewModel,PermissionsTab,SettingsView}.swift`,
 `AppDelegate.{makePermissionsViewModel,watchedFolderHealth,openSettings(to:)}`. Detail:
 `docs/components/ui-settings-arch.md`.
 
-Onboarding stays as-is (welcome → pasteboard → accessibility → sync), already
-matching the UX doc.
+**Defer first-launch permission prompts** (ui-15): Shipped. CopyNest now launches with no
+macOS permission dialog; two launch-time prompts were removed. The recording-mask detector
+no longer probes `CGWindowListCopyWindowInfo` at launch: `ScreenRecordingDetector.start()`
+preflights with `CGPreflightScreenCaptureAccess()` (no prompt) and starts only on first
+panel open (stopping on hide), and when the mask is wanted but ungranted it posts a
+`screenRecordingNeeded` notice instead of probing. The capture path no longer reads
+clipboard contents under `accessBehavior == .ask` (15.4+): it skips with the content-free
+`.accessUndecided` reason and posts `clipboardAccessNeeded`, reading only once access is
+`.alwaysAllow`; below 15.4 (`.unknown`) behavior is unchanged. Both are never-suppressible
+`.permission` notices carrying a content-free `PermissionCapability` tag; their actions
+deep-link to the Permissions pane (`reviewPermissions`), open System Settings
+(`openScreenRecordingSettings`), or perform one user-initiated read so the OS prompt
+appears on click (`grantClipboardAccess`), and they auto-resolve (edge-triggered) when the
+grant lands. The `applicationDidFinishLaunching` no-permission-prompt invariant is
+documented inline, and two metadata-only activity-log lines record the dormant-start
+decision and the grant resolution. The old onboarding walkthrough (`OnboardingView.swift`)
+was deleted as dead UI this replaces. **App Store risk: none** (fewer launch prompts is a
+positive for review). Locations: `Capture/CaptureCoordinator.swift`,
+`Security/ScreenRecordingDetector.swift`, `Notifications/{UserNotice,NoticeAction}.swift`,
+`AppDelegate`. Detail: `docs/components/permission-deferral-arch.md`.
 
 ---
 

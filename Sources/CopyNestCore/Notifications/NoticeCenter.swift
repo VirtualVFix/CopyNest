@@ -56,6 +56,12 @@ public final class NoticeCenter: ObservableObject {
     /// inbox: the precedence winner over the Listed slice. ui-18 supersedes this.
     public var primaryListedNotice: UserNotice? { NoticeDecision.badgeNotice(forListed: entries) }
 
+    /// Whether a notice of `kind` is currently live (Active ∪ Snoozed ∪ Closed-this-session). The
+    /// app uses this to gate a re-post and to know a permission notice is pending before resolving it.
+    public func contains(kind: NoticeKind) -> Bool {
+        entries.contains { $0.notice.kind == kind }
+    }
+
     // MARK: Posting
 
     public func post(_ notice: UserNotice) {

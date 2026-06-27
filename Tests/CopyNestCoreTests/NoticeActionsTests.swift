@@ -101,6 +101,28 @@ final class NoticeActionsTests: XCTestCase {
         ])
     }
 
+    // N1 (ui-15): the clipboard permission notice offers Grant access… (primary) · Review
+    // permissions… (standard) · Later. No suppress affordance (it is a permission kind).
+    func testClipboardAccessNeededActionsAreData() {
+        let notice = UserNotice.clipboardAccessNeeded()
+        XCTAssertEqual(notice.actions, [
+            .init(id: .grantClipboardAccess, title: "Grant access…", role: .primary),
+            .init(id: .reviewPermissions, title: "Review permissions…", role: .standard),
+            .init(id: .later, title: "Later", role: .cancel),
+        ])
+    }
+
+    // N2 (ui-15): the screen-recording permission notice offers Open System Settings… (primary,
+    // straight to the actionable pane) · Review permissions… (standard) · Later.
+    func testScreenRecordingNeededActionsAreData() {
+        let notice = UserNotice.screenRecordingNeeded()
+        XCTAssertEqual(notice.actions, [
+            .init(id: .openScreenRecordingSettings, title: "Open System Settings…", role: .primary),
+            .init(id: .reviewPermissions, title: "Review permissions…", role: .standard),
+            .init(id: .later, title: "Later", role: .cancel),
+        ])
+    }
+
     // Test 10: the "a new kind surfaces its actions with no UI-switch edit" proof. Every kind, built
     // as a representative notice, must produce a non-empty action list that ends with `.later`. A
     // future kind that forgets its `actions` entry fails HERE, on the Core model, not in a view.
@@ -120,6 +142,10 @@ final class NoticeActionsTests: XCTestCase {
             return .captureFailed(reason: .unreadable)
         case .watchedFolderAccessLost:
             return .watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Shots")
+        case .clipboardAccessNeeded:
+            return .clipboardAccessNeeded()
+        case .screenRecordingNeeded:
+            return .screenRecordingNeeded()
         }
     }
 }
