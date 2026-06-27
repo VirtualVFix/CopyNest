@@ -38,6 +38,7 @@ class ClipStoreTestCase: XCTestCase {
         redacted: Bool = false,
         labels: Set<ClassifierLabel> = [],
         sourceBundleID: String? = nil,
+        capturedAt: Date = Date(),
         expiresAt: Date? = nil,
         pinned: Bool = false
     ) async throws -> UUID {
@@ -46,6 +47,7 @@ class ClipStoreTestCase: XCTestCase {
             contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
             primaryType: primaryType,
             sourceBundleID: sourceBundleID,
+            capturedAt: capturedAt,
             expiresAt: expiresAt,
             pinned: pinned,
             redacted: redacted,

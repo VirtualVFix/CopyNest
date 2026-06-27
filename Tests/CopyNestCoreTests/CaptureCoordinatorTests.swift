@@ -464,6 +464,51 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertTrue(added.isEmpty, "a refused attach (dead row) skips the index add")
     }
 
+    // 8b. SECURITY (feature-14 regression, end-to-end): a row the user moves to Secure WHILE OCR is
+    // in flight has its recognized text dropped from BOTH the store and the in-memory search index.
+    // Real ClipStore + real SearchIndex + a gated OCR that lets the test secure the row mid-
+    // recognition. The recognized text is ordinary (not credential-shaped), so the OCR-side
+    // classifier passes it; only attachOCRText's current-mask re-check stops the attach, and the
+    // existing return-gated add then skips the index. Without the fix this re-indexes the secret's
+    // text and makes it searchable (and so confirmable) this session.
+    func testSecuringRowMidOCRDropsRecognizedTextFromStoreAndIndex() async throws {
+        let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        let store = try ClipStore(databasePath: ":memory:", crypto: crypto)
+        let query = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
+        let indexer = SearchIndex()
+        let ocr = GatedOCRExtractor(result: "weekly grocery receipt")
+        let png = makeFakePNG()
+        let snapshot = FakePasteboard(changeCount: 1, types: [PasteboardUTI.png], data: [PasteboardUTI.png: png])
+        let coordinator = CaptureCoordinator(
+            settings: ocrEnabledSettings(),
+            store: store,
+            classifier: Classifier(),
+            crypto: crypto,
+            indexer: indexer,
+            ocr: ocr
+        )
+
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        // The image row is stored; OCR is blocked on the gate (in flight). Make the index live so a
+        // (pre-fix) OCR-completion add() actually writes -- otherwise matchingIDs is a vacuous nil.
+        await indexer.rebuildIfNeeded { try await query.indexableEntries(now: Date()) }
+        // The user moves it to Secure.
+        let captured = try await query.recent(now: Date()).first?.id
+        let id = try XCTUnwrap(captured, "the image row was captured")
+        _ = try await store.reclassifyAsCredential(id: id, credentialExpiresAt: nil)
+        // OCR completes only AFTER the escalation.
+        await ocr.release()
+        await coordinator.ocrTask?.value
+
+        let ocrPayloads = try await store.dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM payloads WHERE item_id = ? AND uti = ?",
+                             arguments: [id.uuidString, PasteboardUTI.ocrText]) ?? -1
+        }
+        XCTAssertEqual(ocrPayloads, 0, "a row secured mid-OCR gets no OCR ciphertext attached")
+        let hits = await indexer.matchingIDs(for: "grocery")
+        XCTAssertEqual(hits ?? [], [], "and its recognized text is never added to the search index")
+    }
+
     // 9. The pure eligibility gate: a masked (redacted) image item yields nil bytes (never
     // extract text from a secret-shaped capture); an otherwise-identical non-redacted item
     // yields its image bytes. Locks the mask gate without needing an impossible-today capture.
@@ -1266,6 +1311,31 @@ private actor FakeOCRExtractor: OCRExtracting {
 }
 
 private struct FakeOCRError: Error {}
+
+/// An OCR extractor that blocks `recognizeText` until the test calls `release()`, so a test can
+/// keep recognition "in flight" while it secures the row, then let OCR finish. Actor-isolated, so
+/// the `released` check and the continuation store can't interleave with `release()` (no await
+/// between them), making both call orderings safe.
+private actor GatedOCRExtractor: OCRExtracting {
+    private let result: String?
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var released = false
+
+    init(result: String?) { self.result = result }
+
+    func recognizeText(in imageData: Data) async throws -> String? {
+        if !released {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in waiter = c }
+        }
+        return result
+    }
+
+    func release() {
+        released = true
+        waiter?.resume()
+        waiter = nil
+    }
+}
 
 /// A store that reports fixed purge/capacity id lists, so a test can assert the
 /// coordinator forwards exactly those ids to the index for removal.

@@ -118,7 +118,9 @@ public actor HistoryQuery {
     private static let previewCharBudget = 140
 
     /// Decode the stored `labels_json` blob into the typed set, tolerating malformed JSON.
-    private static func decodeLabels(_ json: String) -> Set<ClassifierLabel> {
+    /// Internal (not private) so ClipStore.attachOCRText can reconstruct a row's labels to run the
+    /// SAME `shouldMaskPreview` gate when it re-checks the row's current mask state.
+    static func decodeLabels(_ json: String) -> Set<ClassifierLabel> {
         let raw = (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
         return Set(raw.compactMap(ClassifierLabel.init(rawValue:)))
     }

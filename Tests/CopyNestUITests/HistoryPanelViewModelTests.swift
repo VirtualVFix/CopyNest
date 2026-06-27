@@ -92,11 +92,13 @@ final class HistoryPanelViewModelTests: XCTestCase {
     /// real rows and then `await vm.reload()` to observe the effect (cases 7-9).
     private func makeViewModelWithStore(
         settings: AppSettings = .default,
+        authGate: AuthGating? = nil,
         onSettingsChange: @escaping (AppSettings) -> Void = { _ in },
         onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
         onClose: @escaping () -> Void = {},
         onPin: @escaping (UUID) -> Void = { _ in },
-        onDelete: @escaping (UUID) -> Void = { _ in }
+        onDelete: @escaping (UUID) -> Void = { _ in },
+        onMoveToSecure: @escaping (UUID) -> Void = { _ in }
     ) throws -> (vm: HistoryPanelViewModel, store: ClipStore, query: HistoryQuery, crypto: CryptoBox) {
         let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
         let store = try ClipStore(databasePath: ":memory:", crypto: crypto)
@@ -104,11 +106,13 @@ final class HistoryPanelViewModelTests: XCTestCase {
         let vm = HistoryPanelViewModel(
             query: query,
             settings: settings,
+            authGate: authGate,
             onClose: onClose,
             onSettingsChange: onSettingsChange,
             onPaste: { id, asPlain, _ in onPaste(id, asPlain) },
             onPin: onPin,
-            onDelete: onDelete
+            onDelete: onDelete,
+            onMoveToSecure: onMoveToSecure
         )
         return (vm, store, query, crypto)
     }
@@ -120,13 +124,16 @@ final class HistoryPanelViewModelTests: XCTestCase {
     @discardableResult
     private func insertTextItem(
         _ text: String,
+        primaryType: PrimaryType = .text,
+        redacted: Bool = false,
         into store: ClipStore,
         crypto: CryptoBox
     ) async throws -> UUID {
         let bytes = Data(text.utf8)
         let item = ClipItem(
             contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
-            primaryType: .text,
+            primaryType: primaryType,
+            redacted: redacted,
             byteSize: bytes.count,
             contentHash: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }),
             encryption: EncryptionMetadata(keyID: crypto.keyID)
@@ -842,6 +849,228 @@ final class HistoryPanelViewModelTests: XCTestCase {
         await vm.reload()
         XCTAssertEqual(vm.newestRowID, newest, "resolves the newest row from the reloaded snapshot")
         XCTAssertEqual(vm.newestRowID, vm.rows.first?.id, "matches the head of the loaded rows")
+    }
+
+    // MARK: - feature-14: Move to Secure (the VM intent + the app-side composition)
+
+    /// A passing/failing auth gate for the redacted-row reveal precondition (test 13). A local twin
+    /// of HistoryPanelLockTests' FakeAuthGate (nested doubles don't cross files).
+    final class FakeAuthGate: AuthGating, @unchecked Sendable {
+        let result: Bool
+        init(result: Bool) { self.result = result }
+        func authenticate(reason: String) async -> Bool { result }
+    }
+
+    /// Thread-safe recording spy for the `AppLogging` seam, so a move-to-secure test can assert the
+    /// SHAPE of the one security line and prove no clipboard content (or row id) leaked.
+    final class RecordingAppLog: AppLogging, @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [LogEntry] = []
+        func log(_ level: LogLevel, category: String, _ message: String) {
+            lock.lock(); defer { lock.unlock() }
+            storage.append(LogEntry(timestamp: Date(), level: level, category: category, source: .app, message: message))
+        }
+        var entries: [LogEntry] {
+            lock.lock(); defer { lock.unlock() }
+            return storage
+        }
+    }
+
+    /// Holds the move composition's in-flight Task + a weak VM back-reference so the test can await
+    /// the fire-and-forget escalation deterministically (the fix-03 bar: no sleeps). `@MainActor`
+    /// final class, so it is implicitly Sendable for the @Sendable Task closure.
+    @MainActor
+    final class MoveHarness {
+        var task: Task<Void, Never>?
+        weak var vm: HistoryPanelViewModel?
+    }
+
+    /// A store-backed VM whose `onMoveToSecure` mirrors `AppDelegate.moveToSecure`: store write,
+    /// credential-TTL from now (unpinned only, store-enforced), search-index drop, one
+    /// metadata-only `security` line, then reload -- all only on a real escalation. Returns the
+    /// move closure (so a test can invoke the composition directly, bypassing the VM guard) and a
+    /// `drain` that awaits the latest move Task.
+    private func makeReclassifyVM(
+        settings: AppSettings = .default
+    ) throws -> (
+        vm: HistoryPanelViewModel, store: ClipStore, query: HistoryQuery, crypto: CryptoBox,
+        searchIndex: SearchIndex, appLog: RecordingAppLog, move: (UUID) -> Void, drain: () async -> Void
+    ) {
+        let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        let store = try ClipStore(databasePath: ":memory:", crypto: crypto)
+        let query = HistoryQuery(dbQueue: store.dbQueue, crypto: crypto)
+        let searchIndex = SearchIndex()
+        let appLog = RecordingAppLog()
+        let harness = MoveHarness()
+        let move: (UUID) -> Void = { id in
+            let expiresAt = settings.categoryTTLs[.credential]?.ttl().map { Date().addingTimeInterval($0) }
+            harness.task = Task { @MainActor in
+                let changed = (try? await store.reclassifyAsCredential(id: id, credentialExpiresAt: expiresAt)) ?? false
+                guard changed else { return }
+                await searchIndex.remove(ids: [id])
+                appLog.info("security", "Reclassified a clip to Secret")
+                await harness.vm?.reload()
+            }
+        }
+        let vm = HistoryPanelViewModel(
+            query: query, settings: settings, searchIndex: searchIndex, onMoveToSecure: move, appLog: appLog
+        )
+        harness.vm = vm
+        return (vm, store, query, crypto, searchIndex, appLog, move, { await harness.task?.value })
+    }
+
+    // 11. The intent forwards exactly the clicked row id to the app (the onPin/onDelete precedent).
+    func testMoveToSecureForwardsRowID() async throws {
+        var forwarded: UUID?
+        let (vm, store, _, crypto) = try makeViewModelWithStore(onMoveToSecure: { forwarded = $0 })
+        let id = try await insertTextItem("escalate me", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.moveToSecure(rowID: id)
+
+        XCTAssertEqual(forwarded, id, "the intent forwards exactly the row id")
+    }
+
+    // 12. The intent is a guarded no-op when locked, when the row is already a credential, and when
+    // the id is unknown -- none of these reach the app (one-way, and nothing decrypts while locked).
+    func testMoveToSecureNoOpsWhenLockedOrAlreadyCredentialOrGone() async throws {
+        var fired: [UUID] = []
+        let (vm, store, _, crypto) = try makeViewModelWithStore(onMoveToSecure: { fired.append($0) })
+        let textID = try await insertTextItem("a note", into: store, crypto: crypto)
+        let credentialID = try await insertTextItem("ghp_alreadyasecret0000000000000000000000",
+                                                    primaryType: .credential, into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.setLocked(true)
+        vm.moveToSecure(rowID: textID)
+        XCTAssertTrue(fired.isEmpty, "a locked VM never forwards a move-to-secure")
+
+        vm.setLocked(false)
+        await vm.reload()
+        vm.moveToSecure(rowID: credentialID)
+        XCTAssertTrue(fired.isEmpty, "an already-credential row is a one-way no-op")
+
+        vm.moveToSecure(rowID: UUID())
+        XCTAssertTrue(fired.isEmpty, "an unknown id forwards nothing")
+    }
+
+    // 13. Moving a revealed (secret-shaped) row to secure re-masks it at once by clearing its
+    // revealedContent, rather than waiting for the next hide/lock.
+    func testMoveToSecureClearsRevealedContent() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore(authGate: FakeAuthGate(result: true))
+        let id = try await insertTextItem("redacted but revealable", redacted: true, into: store, crypto: crypto)
+        await vm.reload()
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+        XCTAssertNotNil(vm.revealedContent[id], "precondition: the row was revealed")
+
+        vm.moveToSecure(rowID: id)
+
+        XCTAssertNil(vm.revealedContent[id], "moving to secure re-masks the revealed row at once")
+    }
+
+    // 13b. SECURITY (feature-14 regression): with the preview pane on and the row's detail showing,
+    // moving it to Secure drops the cached plaintext detail at ONCE. The detail follows selectedID,
+    // which does not change on an in-place escalation, so without this the pane keeps rendering the
+    // old decrypted body until the selection moves.
+    func testMoveToSecureClearsOpenDetailImmediately() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore(settings: paneOn())
+        let id = try await insertTextItem("plaintext detail body", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(id)
+        await vm.detailTask?.value
+        XCTAssertEqual(vm.detail?.body, .text("plaintext detail body"), "precondition: the pane shows the decrypted body")
+
+        vm.moveToSecure(rowID: id)
+
+        XCTAssertNil(vm.detail, "moving the shown row to Secure drops the stale plaintext detail at once")
+    }
+
+    // 13c. SECURITY (feature-14 regression, end-to-end): after the full move composition (store write
+    // + reload), the pane re-derives the secured row's detail as MASKED -- never the old plaintext,
+    // and not left blank.
+    func testMoveToSecureReDerivesMaskedDetailAfterReload() async throws {
+        let (vm, store, _, crypto, _, _, _, drain) = try makeReclassifyVM(settings: paneOn())
+        let id = try await insertTextItem("body that becomes a secret", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(id)
+        await vm.detailTask?.value
+        XCTAssertEqual(vm.detail?.body, .text("body that becomes a secret"), "precondition: plaintext detail shown")
+
+        vm.moveToSecure(rowID: id)
+        await drain()                 // store write + index drop + reload
+        await vm.detailTask?.value    // the reload's masked re-derive
+
+        XCTAssertEqual(vm.detail?.body, .masked, "the pane re-derives the secured row's detail as masked")
+    }
+
+    // 13d. SECURITY (feature-14 regression): the same immediate drop holds for an OPEN PEEK (pane
+    // off): securing the peeked row clears its detail at once rather than keeping plaintext behind
+    // the peek.
+    func testMoveToSecureClearsOpenPeekDetailImmediately() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore(settings: paneOff())
+        let id = try await insertTextItem("peeked plaintext body", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(id)
+        vm.togglePeek()
+        await vm.detailTask?.value
+        XCTAssertEqual(vm.peekedID, id, "precondition: the row is peeked")
+        XCTAssertEqual(vm.detail?.body, .text("peeked plaintext body"), "precondition: the peek shows the decrypted body")
+
+        vm.moveToSecure(rowID: id)
+
+        XCTAssertNil(vm.detail, "securing the peeked row drops its plaintext detail at once")
+    }
+
+    // 7. SECURITY: the now-secret row is dropped from the in-memory search index, so its plaintext
+    // can neither be matched nor confirmed this session (the confirmation-oracle leak the light
+    // plan missed).
+    func testReclassifiedContentIsNoLongerSearchable() async throws {
+        let (vm, store, query, crypto, searchIndex, _, _, drain) = try makeReclassifyVM()
+        let id = try await insertTextItem("uniquesearchtoken", into: store, crypto: crypto)
+        await searchIndex.rebuildIfNeeded { try await query.indexableEntries(now: Date()) }
+        await vm.reload()
+
+        let beforeHits = await searchIndex.matchingIDs(for: "uniquesearchtoken")
+        XCTAssertEqual(beforeHits, Set([id]), "precondition: the row is searchable by its plaintext")
+        vm.refilter(searchText: "uniquesearchtoken", filter: .all)
+        await vm.searchTask?.value
+        XCTAssertEqual(vm.rows.map(\.id), [id], "precondition: search surfaces the row")
+
+        vm.moveToSecure(rowID: id)
+        await drain()
+
+        let afterHits = await searchIndex.matchingIDs(for: "uniquesearchtoken")
+        XCTAssertEqual(afterHits, Set<UUID>(), "the now-secret row is gone from the in-memory search index")
+        vm.refilter(searchText: "uniquesearchtoken", filter: .all)
+        await vm.searchTask?.value
+        XCTAssertFalse(vm.rows.contains(where: { $0.id == id }), "and the panel no longer surfaces it by content")
+    }
+
+    // 14. SECURITY: a real escalation emits exactly one metadata-only `security` line (no content,
+    // no row id); a no-op (the store reports the row is already a secret) emits none.
+    func testReclassifyLogsMetadataOnlySecurityLine() async throws {
+        let (vm, store, _, crypto, _, appLog, move, drain) = try makeReclassifyVM()
+        let plaintext = "ghp_supersecrettokenvalue00000000000000"
+        let id = try await insertTextItem(plaintext, into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.moveToSecure(rowID: id)
+        await drain()
+
+        let securityLines = appLog.entries.filter { $0.category == "security" }
+        XCTAssertEqual(securityLines.count, 1, "exactly one security line per real escalation")
+        XCTAssertEqual(securityLines.first?.level, .info)
+        XCTAssertEqual(securityLines.first?.message, "Reclassified a clip to Secret")
+        XCTAssertFalse(securityLines.first?.message.contains(plaintext) ?? true, "no clipboard content in the log")
+        XCTAssertFalse(securityLines.first?.message.contains(id.uuidString) ?? true, "not even the row id")
+
+        // Invoke the composition directly on the now-credential row: the store returns false, so the
+        // app logs nothing further (the no-op path).
+        move(id)
+        await drain()
+        XCTAssertEqual(appLog.entries.filter { $0.category == "security" }.count, 1,
+                       "a no-op reclassify (already a secret) emits no second line")
     }
 }
 #endif

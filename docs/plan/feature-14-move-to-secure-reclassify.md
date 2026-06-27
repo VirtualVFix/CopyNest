@@ -1,6 +1,6 @@
 # Feature 14 · Move to Secure (reclassify a clip as a secret)
 
-**Track:** Feature  **Order:** 14  **Status:** Planned  **Depends on:** none (relates F8 classifier)
+**Track:** Feature  **Order:** 14  **Status:** Done (2026-06-28; `ClipStore.reclassifyAsCredential` one atomic metadata UPDATE, no re-encryption, one-way, credential-TTL-from-now, search-index drop; `HistoryPanelViewModel.moveToSecure` seam for ui-17; 731 tests green, reviewed with the OCR-re-index and detail-staleness leaks fixed)  **Depends on:** none (relates F8 classifier)
 
 ## Goal
 

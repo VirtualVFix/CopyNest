@@ -92,6 +92,7 @@ What exists today, grouped by area, with the file that owns it.
 | Masked-while-recording mode | Shipped (feature-04) | rows, strip, pane, and peek mask + banner while recording; SCStream deliberately not used (TCC prompt); Touch ID re-reveal is feature-05 |
 | Credential masking render (`▓▓▓`) | Shipped | `Panel/HistoryRowView.swift` |
 | Credential inline reveal + Touch ID | Shipped | `Security/AuthGate.swift` + the eye / ⌘R reveal, gated (feature-05) |
+| Move to Secure (reclassify a stored clip to `.credential`) | Shipped (feature-14, the engine; the inline shield + menu item are ui-17) | `ClipStore.reclassifyAsCredential` (one atomic metadata UPDATE, no re-encryption, one-way) + `HistoryPanelViewModel.moveToSecure` + `AppDelegate.moveToSecure` (TTL-from-now, search-index drop, one `security` log line). No new permission. Detail: `docs/components/move-to-secure-arch.md` |
 | Idle auto-lock + panic wipe | Shipped | `lockNow` wipes the VM plaintext + search index; ⌃⌥⌘L panic + idle timer (feature-05) |
 | Touch-ID-to-open lock screen | Shipped | `Panel/LockView.swift` + `requireTouchIDOnOpen` (feature-05) |
 
@@ -387,7 +388,11 @@ Wired: paste, paste-as-plain, copy-without-pasting (all through the feature-05
 gated funnel, so a credential still needs Touch ID), pin/unpin, set TTL (from now),
 open URL (link rows, http/https only), never-capture-from-app, show details, delete.
 Hidden until their owning plans land (not disabled): add tag, move to secure, edit
-before paste, save to file, paste-with-transform (feature-06).
+before paste, save to file, paste-with-transform (feature-06). Move to Secure is the
+one whose engine already ships: `ClipStore.reclassifyAsCredential` +
+`HistoryPanelViewModel.moveToSecure` (feature-14) are wired and tested; un-hiding the
+menu entry and adding the inline shield + Secrets-filter follow is ui-17. See
+`docs/components/move-to-secure-arch.md`.
 
 **Search** (#4): Partial today (substring over app name). Target: substring +
 token + fuzzy over the §6 FTS5 index, subsecond on 5000 items, with match
@@ -694,3 +699,7 @@ A suggested order that respects dependencies. Each step is independently shippab
 *Generated: 2026-06-08*
 *Based: docs/ui/ux-design.html, docs/design.md, docs/ui-design.md, Sources/CopyNestCore, Sources/CopyNestUI, Sources/CopyNestApp/Resources/{CopyNest.entitlements,Info.plist}*
 *Prompt: Analyze ux-design.html, write a feature-implementation spec with per-feature build requirements, target-platform permissions, App Store risks, and current implementation status with code locations.*
+
+*Updated: 2026-06-28*
+*Based: feature-14 Move to Secure (ClipStore.reclassifyAsCredential, HistoryPanelViewModel.moveToSecure, AppDelegate.moveToSecure), docs/components/move-to-secure-arch.md*
+*Prompt: Flip feature-14 Move to Secure (in-place reclassify engine) to Shipped: the storage status row, the row-action-menu note (engine ships, ui-17 surfaces it), no new permission.*

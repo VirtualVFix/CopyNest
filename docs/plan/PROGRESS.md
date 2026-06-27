@@ -51,7 +51,7 @@ honoring every cross-track dependency.
 | 26 | ui-13 Permissions settings (consolidated grant/revoke section) | U | U1, U9, U12 | done* |
 | 27 | ui-14 Capture-animation by category (per-PrimaryType icon-pulse toggles) | U | U1, U8 | todo |
 | 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | done* |
-| 29 | feature-14 Move to Secure (reclassify a clip as a secret, in place) | F | none (relates F8) | todo |
+| 29 | feature-14 Move to Secure (reclassify a clip as a secret, in place) | F | none (relates F8) | done |
 | 30 | ui-16 Screenshot auto-capture toggle in the popover | U | U8 | todo |
 | 31 | ui-17 Inline Move to Secure shield + Secrets-filter follow | U | U3, U7, F14 | todo |
 | 32 | feature-15 Generic notice engine (actions as data) | F | none (rebuilds ui-12 core) | done |
@@ -1829,6 +1829,49 @@ marker, C8 deny-flip-resolves, S1 preflight-denied-does-not-probe, S2/S3 detecto
 D2/D3/K1 permission-not-suppressible, K2/K3 post-then-resolve, plus the log-mapping arms).
 Security review (inline, the subagent was cut off by a session limit): the no-launch-prompt,
 consent-gated-read, suppress, and metadata-only invariants all hold; no findings.
+
+### feature-14 Move to Secure reclassify — done (2026-06-28)
+
+Reclassify a stored clip to the Secrets (credential) category IN PLACE, so a user can
+escalate something the classifier didn't catch. Core logic; the inline shield / menu item
+is ui-17.
+
+**Store.** New `ClipStore.reclassifyAsCredential(id:credentialExpiresAt:now:) -> Bool`: ONE
+atomic write that flips `primary_type` to credential and recomputes `expires_at` (unpinned
+only; pinned keep their override). It does NOT re-encrypt the payload — the seal AAD is
+`id + uti` (category-free), so `content_hash` (the keyed-HMAC dedupe fingerprint) and
+`key_id` are byte-identical and the payload still decrypts. One-way: a no-op (false) for a
+missing, already-credential, or expired-unpinned row. Not on the `ClipStoring` protocol
+(matches `setExpiry`/`setPinned`). No migration (columns exist).
+
+**Seam.** `HistoryPanelViewModel.moveToSecure(rowID:)` -> injected `onMoveToSecure: (UUID)
+-> Void` (mirrors `onPin`/`onDelete`); guards on locked / already-credential / gone, clears
+`revealedContent`, and (review fix) drops a stale open detail/peek so the pane stops showing
+plaintext at once. `AppDelegate.moveToSecure` owns the credential-TTL-from-now compute, the
+store write, the search-index drop, the one metadata-only `security` log line, and the
+reload. ui-17 calls `viewModel.moveToSecure(rowID:)` and adds no store/crypto path.
+
+**Security (the point of the feature).** After reclassify + reload the row masks in every
+surface, is Touch-ID-gated on reveal/paste/copy (via `isSecretShaped`/`shouldMaskPreview`),
+and pastes with ConcealedType — all following from the category. The row is dropped from the
+in-memory search index, because it was FTS-indexed as plaintext at capture; without the drop
+its text would stay searchable (a confirmation-oracle leak). One metadata-only line
+`Reclassified a clip to Secret` (no content, no row id), only on a real change.
+
+**Review fixes (security).** Three findings closed: (HIGH) an in-flight OCR completion was
+re-indexing a just-secured image row — `attachOCRText` now re-checks the row's current mask
+state in the same transaction and returns false, so the caller skips both the OCR-text store
+and `indexer.add` (no TOCTOU, no re-leak). (MEDIUM) the detail/peek pane kept rendering the
+secured row's plaintext until selection changed — `moveToSecure` now clears the open detail
+immediately and `reload()` re-derives it masked. (LOW) the store method now carries
+`notExpiredCondition`, so it can't resurrect an expired-unpurged row.
+
+**Verification.** `swift build` and `swift test` green: **710 → 731** tests (+21; reclassify
+in place + persists, no-re-encrypt-still-decrypts, content_hash/dedupe unchanged, pastes
+concealed, TTL recompute unpinned vs pinned, one-way no-op, now-secret-not-searchable, the
+OCR-mid-secure end-to-end leak guard, the detail/peek clear, the metadata-only log). The
+guard tests were mutation-checked (8/9/12) and the security tests seen red first. Reviewed:
+changes-required findings all fixed.
 
 ## Work landed outside the plan loop (direct commits, no plan file)
 

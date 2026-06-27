@@ -171,13 +171,23 @@ public final class ClipStore: ClipStoring {
         try await dbQueue.write { db in
             // Fifth notExpiredCondition carrier: OCR completes after capture, so the row
             // may have been purged, evicted, deleted, or expired meanwhile. A dead row
-            // gets no new ciphertext.
-            let alive = try Bool.fetchOne(
+            // gets no new ciphertext. We read the row's CURRENT mask state in the SAME
+            // transaction: if the user moved this image to Secure (feature-14) while OCR was
+            // in flight, the row is now a secret, and attaching its recognized text (then
+            // indexing it, since the caller gates the index add on this return) would re-expose
+            // a now-secret screenshot's plaintext as a searchable confirmation oracle. The
+            // OCR-side classifier alone misses this: it only drops credential-SHAPED text, not
+            // an ordinary screenshot the user secured by hand. One read, no TOCTOU window.
+            guard let row = try Row.fetchOne(
                 db,
-                sql: "SELECT EXISTS(SELECT 1 FROM items WHERE id = ? AND \(HistoryQuery.notExpiredCondition))",
+                sql: "SELECT primary_type, redacted, labels_json FROM items WHERE id = ? AND \(HistoryQuery.notExpiredCondition)",
                 arguments: [itemID.uuidString, now.timeIntervalSince1970]
-            ) ?? false
-            guard alive else { return false }
+            ) else { return false }
+            let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
+            let redacted: Bool = row["redacted"]
+            let labels = HistoryQuery.decodeLabels(row["labels_json"] ?? "[]")
+            guard !HistoryQuery.shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels)
+            else { return false } // secured mid-OCR: no OCR ciphertext, and (via the return) no index add
 
             let plaintext = Data(text.utf8)
             // Same AAD discipline as insert(): id + uti, byte-for-byte, or open() throws.
@@ -297,6 +307,47 @@ public final class ClipStore: ClipStoring {
                 sql: "UPDATE items SET expires_at = ? WHERE id = ?",
                 arguments: [expiresAt?.timeIntervalSince1970, id.uuidString]
             )
+        }
+    }
+
+    /// Move-to-secure (feature-14): escalate one stored clip to the Secrets category in place.
+    /// One-way (an already-`.credential` row is a no-op) and atomic: the `primary_type` flip and the
+    /// credential-TTL recompute land in a single write transaction so a reader never sees a
+    /// half-secured row (masked-but-long-TTL, or old-category-but-short-TTL). It touches ONLY
+    /// metadata columns: the ciphertext, nonce, tag, `content_hash` HMAC, and `key_id` stay
+    /// byte-identical, so the payload still decrypts (the AAD is id+uti, category-free) and the
+    /// dedupe fingerprint is unchanged. `credentialExpiresAt` is the credential-category TTL the
+    /// caller counted FROM NOW (nil = the Secrets category is "forever"); it is applied only to
+    /// UNPINNED rows, since pinning is the explicit "keep past TTL" override. Returns true when a
+    /// row was escalated, false when it is gone or already `.credential`, so the caller logs +
+    /// reloads only on a real change. Deliberately NOT on `ClipStoring`: that protocol is the
+    /// capture seam, and capture never reclassifies (same call as `setExpiry`/`setPinned`).
+    /// `now` gates the notExpiredCondition: an expired-but-unpurged unpinned row is a no-op, so the
+    /// credential-TTL recompute can never un-expire (resurrect) a row already past its TTL (same
+    /// discipline as `attachOCRText`); a pinned row is exempt, since pinning is the "keep past TTL".
+    public func reclassifyAsCredential(id: UUID, credentialExpiresAt: Date?, now: Date = Date()) async throws -> Bool {
+        try await dbQueue.write { db in
+            guard let row = try Row.fetchOne(
+                db,
+                sql: "SELECT primary_type, pinned FROM items WHERE id = ? AND \(HistoryQuery.notExpiredCondition)",
+                arguments: [id.uuidString, now.timeIntervalSince1970]
+            ) else { return false }                                   // gone or expired (purged/deleted/past TTL)
+            let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
+            guard primaryType != .credential else { return false }    // one-way: already secret
+            try db.execute(
+                sql: "UPDATE items SET primary_type = ? WHERE id = ?",
+                arguments: [PrimaryType.credential.rawValue, id.uuidString]
+            )
+            let pinned: Bool = row["pinned"]
+            if !pinned {
+                // Pinned rows keep their override (purge ignores pinned anyway); an unpinned row gets
+                // the credential TTL from now, so a secured clip can't outlive credential retention.
+                try db.execute(
+                    sql: "UPDATE items SET expires_at = ? WHERE id = ?",
+                    arguments: [credentialExpiresAt?.timeIntervalSince1970, id.uuidString]
+                )
+            }
+            return true
         }
     }
 }

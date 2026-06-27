@@ -152,6 +152,9 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// Asks the app to set (interval from now) or clear (nil) one row's TTL. The app
     /// owns the clock and the store write. No-op default for tests.
     private let onSetTTL: (UUID, TimeInterval?) -> Void
+    /// Asks the app to reclassify a row to the Secrets category (feature-14). The app owns the
+    /// store write, the credential-TTL recompute, the search-index drop, and the reload. No-op default.
+    private let onMoveToSecure: (UUID) -> Void
     /// Opens a validated URL. Production: NSWorkspace. Tests inject a spy so no test
     /// ever launches a browser.
     private let urlOpener: @MainActor (URL) -> Void
@@ -205,6 +208,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         onDelete: @escaping (UUID) -> Void = { _ in },
         onCopy: @escaping (UUID) -> Void = { _ in },
         onSetTTL: @escaping (UUID, TimeInterval?) -> Void = { _, _ in },
+        onMoveToSecure: @escaping (UUID) -> Void = { _ in },
         urlOpener: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) },
         availableTransforms: [Transform] = [],
         onUnlock: @escaping () -> Void = {},
@@ -225,6 +229,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         self.onDelete = onDelete
         self.onCopy = onCopy
         self.onSetTTL = onSetTTL
+        self.onMoveToSecure = onMoveToSecure
         self.urlOpener = urlOpener
         self.availableTransforms = availableTransforms
         self.onUnlock = onUnlock
@@ -454,6 +459,29 @@ public final class HistoryPanelViewModel: ObservableObject {
     func setTTL(rowID: UUID, choice: RowMenuTTL) {
         guard !isLocked else { return }
         onSetTTL(rowID, choice.interval)
+    }
+
+    /// "Move to Secure": escalate a row to the Secrets category in place (feature-14). One-way, so a
+    /// no-op on a row that is already `.credential`; also a no-op when locked or when the id is gone.
+    /// The app owns the store write, the credential-TTL recompute, the search-index drop, and the
+    /// reload (which re-fetches the row masked). Clearing `revealedContent[rowID]` here re-masks a row
+    /// the user had revealed at once, rather than waiting for the next hide/lock. When the row's detail
+    /// is the one on screen (pane selection or an open peek), drop it at once too: the detail follows
+    /// `selectedID`, which does not change on an in-place escalation, so the cached plaintext body
+    /// would otherwise keep rendering until the selection moved. The post-reload re-derive then loads
+    /// the now-masked detail (see `reloadClearedOpenDetail`).
+    public func moveToSecure(rowID: UUID) {
+        guard !isLocked,
+              let row = allRows.first(where: { $0.id == rowID }),
+              row.primaryType != .credential
+        else { return }
+        revealedContent[rowID] = nil
+        if selectedID == rowID || peekedID == rowID {
+            detailTask?.cancel()
+            detailTask = nil
+            detail = nil
+        }
+        onMoveToSecure(rowID)
     }
 
     /// "Never capture from X": the menu click is the consent (user-initiated, reversible
@@ -693,7 +721,23 @@ public final class HistoryPanelViewModel: ObservableObject {
             allRows = []
             rows = []
         }
+        reloadClearedOpenDetail()
         scheduleExpiryReload()
+    }
+
+    /// Re-derive the detail for the currently open surface (the pane's selection, or an open peek)
+    /// when a reload left it cleared. `moveToSecure` drops the shown row's plaintext detail at once;
+    /// once the store write has landed and reload ran, this loads the now-masked `ItemDetail` so the
+    /// surface shows blocks rather than staying blank. Guarded on `detailTask == nil` so a normal
+    /// reload (detail already loaded, or a load already in flight from the `selectedID` didSet) never
+    /// re-decrypts.
+    private func reloadClearedOpenDetail() {
+        guard detail == nil, detailTask == nil else { return }
+        if settings.previewPaneEnabled, let id = selectedID {
+            loadDetail(for: id)
+        } else if let id = peekedID {
+            loadDetail(for: id)
+        }
     }
 
     /// After every reload: cancel any pending expiry reload and re-derive ONE follow-up

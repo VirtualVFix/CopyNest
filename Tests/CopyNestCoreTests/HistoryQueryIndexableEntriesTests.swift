@@ -183,28 +183,25 @@ final class HistoryQueryIndexableEntriesTests: ClipStoreTestCase {
         XCTAssertFalse(entries.contains { $0.text.contains("stale ocr") }, "the OCR fallback never wins over plain text")
     }
 
-    // 12. Defense in depth: a masked (.credential) row with an OCR payload attached
-    // directly at the store level still yields NOTHING. The mask gate runs before either
-    // payload read, so even a future writer that bypassed the capture gate can't leak.
+    // 12. Defense in depth: a row that had OCR text attached while it was a normal image and was
+    // THEN moved to Secure (feature-14) still yields NOTHING from indexableEntries. The attach now
+    // refuses a masked row (ClipStore.attachOCRText), so attach-then-secure is the only route to a
+    // masked row that still carries an OCR payload on disk; the read-side mask gate must exclude it
+    // on any rebuild (e.g. after unlock), so the screenshot's recognized text never re-enters the
+    // index.
     func testMaskedRowWithOCRPayloadYieldsNoEntry() async throws {
-        // A credential-typed image row (impossible via today's capture, but the gate must
-        // hold regardless): attach OCR text directly, then prove the mask gate excludes it.
-        let bytes = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
-        let item = ClipItem(
-            contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(bytes), byteSize: bytes.count)],
-            primaryType: .credential,
-            byteSize: bytes.count,
-            contentHash: Self.randomHash(),
-            encryption: EncryptionMetadata(keyID: crypto.keyID)
-        )
-        try await store.insert(item)
-        let stored = try await store.attachOCRText(itemID: item.id, text: "secret in the screenshot", now: now)
-        XCTAssertTrue(stored, "the attach itself does not gate on mask; the read does")
+        // Attach OCR while the row is still a normal image (the attach succeeds)...
+        let imageID = try await insertImageItem()
+        let stored = try await store.attachOCRText(itemID: imageID, text: "secret in the screenshot", now: now)
+        XCTAssertTrue(stored, "the OCR attach succeeds while the row is still a normal image")
+        // ...then the user moves it to Secure: the row is masked, but its OCR payload is still on disk.
+        let escalated = try await store.reclassifyAsCredential(id: imageID, credentialExpiresAt: nil, now: now)
+        XCTAssertTrue(escalated, "the image row escalates to a secret")
         let plainID = try await insertTextItem("ordinary note")
 
         let entries = try await query.indexableEntries(now: now)
 
-        XCTAssertNil(entry(for: item.id, in: entries), "a masked row contributes nothing, not even via its OCR payload")
+        XCTAssertNil(entry(for: imageID, in: entries), "a masked row contributes nothing, not even via its OCR payload")
         XCTAssertEqual(entries.map(\.id), [plainID])
         XCTAssertFalse(entries.contains { $0.text.contains("secret in the screenshot") },
                        "the OCR text of a masked row never reaches the index")

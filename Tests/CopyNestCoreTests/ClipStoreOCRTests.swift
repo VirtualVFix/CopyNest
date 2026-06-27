@@ -169,4 +169,22 @@ final class ClipStoreOCRTests: ClipStoreTestCase {
         }
         XCTAssertEqual(anyPayloads, 0, "no payload (image or OCR) survives the item delete")
     }
+
+    // 7. SECURITY (feature-14 regression): a row the user moves to Secure WHILE OCR is still in
+    // flight must NOT get its recognized text attached. attachOCRText re-checks the row's CURRENT
+    // mask state inside the same transaction, so a row that turned credential mid-recognition
+    // refuses the attach (false) and stores no OCR ciphertext. Without this, the OCR completion
+    // re-indexes a now-secret screenshot's text (a confirmation oracle); the OCR-side classifier
+    // alone misses it because it only drops credential-SHAPED text, not an ordinary screenshot the
+    // user secured by hand.
+    func testAttachRefusedWhenRowSecuredMidOCR() async throws {
+        let id = try await insertImageItem()
+        _ = try await store.reclassifyAsCredential(id: id, credentialExpiresAt: nil, now: now)
+
+        let stored = try await store.attachOCRText(itemID: id, text: "ordinary screenshot text", now: now)
+        XCTAssertFalse(stored, "a row secured mid-OCR refuses the attach (the current-mask re-check)")
+
+        let count = try await ocrPayloadCount(for: id)
+        XCTAssertEqual(count, 0, "no OCR ciphertext is stored for a now-secret row")
+    }
 }
