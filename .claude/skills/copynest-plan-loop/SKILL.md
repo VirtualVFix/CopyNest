@@ -1,21 +1,25 @@
 ---
 name: copynest-plan-loop
 description: >-
-  Orchestrate CopyNest implementation work the way docs/prompts/prompts.md "Plan
-  loop" prescribes: design variants → plan files → Opus-driven build/test/review
-  loop. Use this whenever the user wants to turn an idea into shipped CopyNest
-  code through the plan system, in any of three modes. (A) DESIGN: "explore UI
-  variants", "mock up a new screen/affordance", "build a gallery" → variants in
-  docs/ui/gallery.html, then on approval promote to ux-design.html and write UI +
-  feature plans. (B) PLAN-ONLY: "write a plan", "create a feature plan", "plan
-  this feature", "add a plan for X" → feature plan files + docs, no UI design. (C)
-  IMPLEMENT: "implement the plans", "run the plan loop", "build feature-07 /
-  ui-12", "work through docs/plan", "execute the selected plans" → pick which
-  plans, ask whether to drive the live UI, then loop each one through
-  detail→test-first build (TDD)→coverage→simplify→docs→review→fix→summarize→commit
-  on Opus. Reach for
-  this skill even when the user just names a plan id and says "do it". The
-  orchestrator dispatches subagents and never writes the code itself.
+  Orchestrate CopyNest design and implementation the way docs/prompts/prompts.md
+  "Plan loop" prescribes. IMPORTANT vocabulary: the word "design" ALWAYS means a
+  rendered HTML mockup under docs/ui/, never a markdown plan file. Three modes.
+  (A) DESIGN (HTML only): "create design", "design X", "mock up X", "show me
+  variants", "build a gallery" → build HTML variants under docs/ui/ (a surface
+  source + the gallery), render them, and STOP for approval. Do NOT write plan
+  files or edit the markdown design docs in this mode. (B) DESIGN + PLANS: "create
+  design AND feature plans", "design X and plan it", "write the plans for the
+  approved design" → the HTML design (A) → approval → promote to ux-design.html,
+  then write light docs/plan/*.md files + update docs. A pure backend feature with
+  NO new UI (the user explicitly says "write a plan" with no design word) is the
+  only case that skips the HTML and goes straight to plan files. (C) IMPLEMENT:
+  "implement the plans", "run the plan loop", "build feature-07 / ui-12", "execute
+  the selected plans" → pick which plans, ask whether to drive the live UI, then
+  loop each through detail→test-first build
+  (TDD)→coverage→simplify→docs→review→fix→summarize→commit on Opus. Never answer a
+  "design" request with markdown plans. Reach for this skill even when the user
+  just names a plan id and says "do it". The orchestrator dispatches subagents and
+  never writes the code itself.
 ---
 
 # CopyNest plan loop
@@ -33,18 +37,27 @@ skips the review pass. Security is the spec (`CLAUDE.md` §6).
 
 ## Pick the mode
 
-Match the user's intent to one mode. If it's ambiguous, ask which they want before
-starting. Don't blend modes in one run.
+Match the user's words to one mode. If it's genuinely ambiguous, ask which they
+want before starting. Don't blend modes in one run.
 
-| Mode | User wants | Produces |
+> **The word "design" means HTML.** When the user says "create design", "design
+> this", "mock it up", or "show me variants", they want a **rendered HTML mockup**
+> under `docs/ui/`, NOT a markdown plan. Produce HTML and stop for approval
+> (Mode A). Only write `docs/plan/*.md` files when the user explicitly says
+> "plan(s)" or "design **and** plans" (Mode B). Never answer a "design" request
+> with plan files — that is the exact mistake this rule exists to prevent.
+
+| Mode | User says | Produces |
 |---|---|---|
-| **A — Design + plans** | new/changed UI affordance, "show me variants", a gallery | variants in `gallery.html` → (approval) → `ux-design.html` + UI **and** feature plans + docs |
-| **B — Feature plans only** | a feature with no new UI design to explore | feature plan file(s) + updated docs, no gallery step |
-| **C — Implement** | turn existing plans into shipped code | code, tests, review, commit, updated ledger — one plan at a time |
+| **A — Design (HTML only)** | "create design", "design X", "mock up X", "show me variants", "build a gallery" | HTML variants under `docs/ui/`, rendered → **STOP for approval**. No plans, no markdown design-doc edits. |
+| **B — Design + plans** | "create design **and** feature plans", "design X and plan it", "write the plans for the approved design" | the HTML design (Mode A, unless already approved) → approval → promote to `ux-design.html` + light `docs/plan/*.md` files + doc updates |
+| **C — Implement** | "implement the plans", "run the plan loop", "build feature-07 / ui-12", "execute the selected plans" | code, tests, review, commit, updated ledger — one plan at a time |
 
-Mode C is the loop; A and B produce the plans that C consumes. A run that creates
-plans (A or B) should normally stop after the plans exist and let the user kick
-off C separately, so they can review the plans first.
+Mode C is the loop; A and B feed it. Default to **stopping after each mode** (after
+the HTML in A, after the plans in B) so the user reviews before the next step. A
+pure backend feature with NO new UI is the one case that skips HTML: if the user
+explicitly says "write a plan" with no design word, go straight to the plan files
+(the Mode B note covers it).
 
 ## Shared rules (every mode)
 
@@ -83,52 +96,58 @@ green output, not assume it. Keep `PROGRESS.md` current.
 
 ---
 
-## Mode A — Design variants → UI + feature plans
+## Mode A — Design (HTML only)
 
-For a new or changed UI affordance where the look is worth exploring first. Don't
+The user wants to **see** a design. Build it in HTML, in the existing visual
+language, and stop. Do NOT write plans, do NOT edit the markdown design docs, do
+NOT touch the ledger. The only output is HTML the user can open and judge. Don't
 invent a new visual language; extend the one in `ux-design.html`.
 
-1. **Explore variants.** Build a few distinct variants of each addition in
-   `docs/ui/gallery.html` — the single-file variant-comparison surface, assembled
-   by `docs/ui/build-single.py` (it's one self-contained file because macOS blocks
-   cross-file `file://` navigation inside the Google Drive folder). Reuse the
-   existing patterns, naming, and spacing from `ux-design.html`. The `docs/ui/*.py`
-   builders are churny and Drive sync rewrites files, so open the result and
-   confirm it actually renders before handing it over.
-2. **STOP for approval.** Show the user the variants and wait for them to pick.
-   This is a hard gate. Do not promote, edit other docs, or write plans until they
-   approve. Use `AskUserQuestion` if a clean pick helps.
-3. **Promote the chosen design.** Fold the approved variant(s) into the
+1. **Explore variants.** Build a few distinct variants of the addition in HTML,
+   reusing the patterns, tokens, and spacing already in `docs/ui/ux-design.html`
+   and `docs/ui/assets/styles.css`. Put them either in a self-contained surface
+   source file under `docs/ui/` (the `panel.html` / `settings.html` per-surface
+   pattern — openable on its own) or in `docs/ui/gallery.html` (the
+   variant-comparison surface, assembled by `build-single.py`). Inline the shared
+   assets (`docs/ui/build.py`) so the file opens via `file://` (macOS blocks
+   cross-file `file://` navigation inside the Google Drive folder). The
+   `docs/ui/*.py` builders are churny and Drive sync rewrites files, so OPEN the
+   result and confirm it actually renders before handing it over.
+2. **STOP for approval.** Show the user the variants and wait. This is a hard gate
+   and the end of Mode A. Do not promote to `ux-design.html`, edit other docs, or
+   write plans. Use `AskUserQuestion` if a clean pick helps. If the user then asks
+   for plans, continue into Mode B; otherwise you're done.
+
+---
+
+## Mode B — Design + plans
+
+The user asked for a design AND the plans to build it (or "write the plans for the
+approved design"). Do the HTML design first (Mode A) unless a design is already
+approved, then promote it and write the plans.
+
+1. **Design + approval.** If there's no approved design yet, run Mode A (variants
+   → STOP for approval) first. Don't write plans against an unapproved look.
+2. **Promote the chosen design.** Fold the approved variant(s) into the
    consolidated `docs/ui/ux-design.html` (generated by `docs/ui/build-design.py`;
    `build.py` inlines the shared `assets/` CSS/JS). Edit the source the builder
    reads, then re-run it, rather than hand-patching generated HTML.
-4. **Update the docs.** Reflect the approved design in `docs/ui-design.md`,
+3. **Update the docs.** Reflect the approved design in `docs/ui-design.md`,
    `docs/design.md`, and `docs/ui/ui-tech-spec.md` if affected. Keep them
    consistent with the surrounding docs.
-5. **Write the plans.** Add **light** plan files under `docs/plan/` for the UI work
+4. **Write the plans.** Add **light** plan files under `docs/plan/` for the UI work
    and every feature it needs (see "Plan file format"). Slot each into
    `docs/plan/README.md` with its track and dependencies, add a row to the
    `PROGRESS.md` execution table as `todo`, and cross-reference related plans/docs.
    Update `docs/feature-implementation.md` if the feature sheet tracks it.
 
+**Pure backend, no new UI.** If the feature has no UI to design (the user said
+"write a plan" / "plan this feature" with no design word), skip steps 1-3: gather
+the spec (use `superpowers:brainstorming` if intent is fuzzy) and go straight to
+step 4, the plan files + doc updates. This is the only path that writes plans
+without an HTML design first.
+
 Then stop and let the user start Mode C when they're ready.
-
----
-
-## Mode B — Feature plans only
-
-For backend/logic work with no new UI design to explore (or where the UI is
-already specced). Same as Mode A without the gallery and approval gate.
-
-1. **Gather the spec.** Read the relevant design docs. If intent is fuzzy, use
-   `superpowers:brainstorming` to nail the requirements before writing.
-2. **Write the light plan(s).** One file per feature under `docs/plan/`, following
-   the existing format.
-3. **Fill the docs.** Slot into `docs/plan/README.md` (track + deps), add the
-   `todo` row to `PROGRESS.md`, update `docs/design.md` (if architecture changes)
-   and `docs/feature-implementation.md`.
-
-Then stop and let the user start Mode C.
 
 ---
 
@@ -219,7 +238,7 @@ skip it, note why in `PROGRESS.md`, and move to the next eligible one.
 ## Plan file format
 
 Match the existing light plans (e.g. `docs/plan/ui-16-screenshot-capture-toggle.md`).
-The light plan is what Modes A/B produce; the `-detailed.md` is produced in Mode C
+The light plan is what Mode B produces; the `-detailed.md` is produced in Mode C
 step 2.
 
 ```markdown
