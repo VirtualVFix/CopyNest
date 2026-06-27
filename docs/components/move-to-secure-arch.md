@@ -24,12 +24,15 @@ content logged.
 **Internal**:
 
 - Sources/CopyNestCore/Storage/ClipStore.swift (`reclassifyAsCredential(id:credentialExpiresAt:)`)
-- Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift (`moveToSecure(rowID:)` + `onMoveToSecure`)
+- Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift (`moveToSecure(rowID:)` + `onMoveToSecure` + the Secrets-filter follow)
+- Sources/CopyNestUI/Panel/HistoryRowView.swift (the `lock.shield` inline button, ui-17)
+- Sources/CopyNestUI/Panel/RowMenuModel.swift (the `move-to-secure` entry, ui-17)
 - Sources/CopyNestApp/AppDelegate.swift (`moveToSecure(rowID:)` wiring)
 - Sources/CopyNestCore/Storage/SearchIndex.swift (`remove(ids:)`)
 - Sources/CopyNestCore/Storage/HistoryQuery.swift (`shouldMaskPreview`, `pasteRequest`)
 - Tests/CopyNestCoreTests/ClipStoreReclassifyTests.swift
 - Tests/CopyNestUITests/HistoryPanelViewModelTests.swift
+- Tests/CopyNestUITests/RowMenuModelTests.swift (ui-17 entry matrix)
 - docs/plan/feature-14-move-to-secure-reclassify.md (scope + done-criteria)
 - docs/plan/feature-14-move-to-secure-reclassify-detailed.md (implementation plan)
 - docs/plan/ui-17-inline-move-to-secure.md (the UI consumer)
@@ -42,8 +45,8 @@ layer owns one concern.
 
 | Layer | Type / method | Owns |
 |---|---|---|
-| Surface (ui-17) | `HistoryRowView` shield, `RowMenuModel` "Move to Secure", `⌘.` menu | the click; calls `viewModel.moveToSecure(rowID:)`. Not feature-14. |
-| View model | `HistoryPanelViewModel.moveToSecure(rowID:)` | the guards (locked / already `.credential` / id gone), clears `revealedContent[rowID]`, forwards through `onMoveToSecure`. No store, no crypto. |
+| Surface (ui-17) | `HistoryRowView` `lock.shield` button, `RowMenuModel` "Move to Secure" entry (⌃click + `⌘.`) | the click; both call the one `viewModel.moveToSecure(rowID:)`. Both gate on `!isSecretShaped(row)`. Not feature-14. |
+| View model | `HistoryPanelViewModel.moveToSecure(rowID:)` | the guards (locked / already `.credential` / id gone), clears `revealedContent[rowID]` and any open detail (pane selection / peek), the ui-17 Secrets-filter follow, forwards through `onMoveToSecure`. No store, no crypto. |
 | App | `AppDelegate.moveToSecure(rowID:)` | the clock + TTL policy (`settings.categoryTTLs[.credential]` from now), the store call, the search-index drop, the one log line, the panel reload. |
 | Store | `ClipStore.reclassifyAsCredential(id:credentialExpiresAt:)` | the one atomic write, the one-way guard, the unpinned-only `expires_at` recompute. Returns `Bool`. |
 
@@ -55,9 +58,9 @@ CLAUDE.md §6 already made for `setExpiry` / `setPinned`.
 flowchart TD
     subgraph UI["CopyNestUI (the VM intent; ui-17 surfaces call it)"]
         direction TB
-        Surface["HistoryRowView shield / RowMenu / ⌘. (ui-17)"]
+        Surface["lock.shield button + RowMenu/⌘. entry (ui-17, non-secret rows)"]
         Intent["HistoryPanelViewModel.moveToSecure(rowID:)"]
-        Guards["guard: !locked · row exists · not .credential · clears revealedContent"]
+        Guards["guard: !locked · row exists · not .credential · clears revealedContent + open detail · Secrets-filter follow"]
         Surface --> Intent --> Guards
     end
 
@@ -82,6 +85,51 @@ flowchart TD
     Update -->|"returns true"| OnChange
     OnChange -->|"reload"| Gates["primary_type == .credential gates: mask · Touch-ID reveal/paste/copy · ConcealedType"]
 ```
+
+## The ui-17 UI layer (two surfaces, one intent)
+
+feature-14 shipped the engine and a single VM intent. ui-17 is the thin UI over it: no
+new store, crypto, or log path, only two ways to trigger the existing
+`moveToSecure(rowID:)`.
+
+- **Inline shield.** The active row's action cluster grows a `lock.shield` "Move to
+  Secure" button, so the cluster reads Paste · Pin · Secure · Delete. Like the rest of
+  the cluster it reads no content: a fixed symbol acting on the row id through a closure
+  (`onMoveToSecureRow` -> `viewModel.moveToSecure(rowID:)`).
+- **Menu entry.** `RowMenuModel` adds a "Move to Secure" entry (`RowMenuAction.moveToSecure`)
+  in the Pin / Set TTL section, just after Set TTL. The one `RowMenuModel` feeds both the
+  `.contextMenu` and the `⌘.` NSMenu, so the two render the same entry. It carries no
+  `keyHint`: there is no global hotkey for it, and the no-dead-hints rule forbids
+  advertising a key that does nothing.
+
+Both surfaces gate on the same `!isSecretShaped(row)`: an already-secret row has nothing
+to escalate, so neither offers the action. That one predicate keeps the shield and the
+menu from ever disagreeing, and it is the same gate the reveal eye reads (so the eye and
+the shield are mutually exclusive on a row). Because both surfaces converge on the one
+`moveToSecure(rowID:)`, all the engine behaviour below holds whichever the user clicks,
+and a real escalation still emits exactly one `security` log line (see [[logging-arch]]).
+
+### The Secrets-filter follow
+
+The one behaviour ui-17 adds to the intent itself: keep the just-secured row on screen.
+After the guard (so only a real escalation runs it), `moveToSecure` nudges the active
+category filter:
+
+```swift
+if activeFilter != .all && activeFilter != .credential {
+    activeFilter = .credential
+}
+```
+
+From a specific non-Secrets category (Text / Links / Images / Code / Personal) the reload
+re-files the row under the Secrets category, which the current filter would hide, so the
+view follows the row to the Secrets pill. From All (the row is still visible) or Secrets
+(where it lands) the filter is left alone. It sits past the guard, so a no-op (locked,
+already a secret, id gone) never moves the filter. This is a pure view-state change: it
+only re-selects which rows show, never reveals masked content. The same placement also
+clears any open detail (when `selectedID` or `peekedID` is the secured row) so the cached
+plaintext body does not keep rendering until the selection moves; the post-reload
+re-derive then loads the now-masked detail.
 
 ## No re-encryption (AAD / HMAC / keyID)
 
@@ -202,9 +250,14 @@ feature reuses `ClipStore`, `PrimaryType`, and the category-TTL map.
 | Test file | Pins |
 |---|---|
 | `ClipStoreReclassifyTests` | the row masks everywhere after reclassify; the crypto columns and `content_hash` are byte-identical and the payload still decrypts; pastes concealed; the unpinned TTL is recomputed from now and a pinned row keeps its override; one-way no-op on a credential / missing row; `captured_at` (and so the position) is kept |
-| `HistoryPanelViewModelTests` | the intent forwards the id; no-ops when locked / already credential / gone; clears `revealedContent`; the now-secret content is no longer searchable through a store-backed `SearchIndex`; a real escalation emits exactly one metadata-only `security` line while a no-op emits none |
+| `HistoryPanelViewModelTests` | the intent forwards the id; no-ops when locked / already credential / gone; clears `revealedContent`; the now-secret content is no longer searchable through a store-backed `SearchIndex`; a real escalation emits exactly one metadata-only `security` line while a no-op emits none; ui-17: the `⌘.`/context-menu route reaches the one intent; the Secrets-filter follow (from a category pill to Secrets; All and Secrets left alone; a no-op never moves the filter) |
+| `RowMenuModelTests` (ui-17) | a non-secret row offers a "Move to Secure" entry routing to `.moveToSecure`, glyphed `lock.shield`; an already-secret (credential or redacted) row hides it (the same `isSecretShaped` gate as the inline shield); the entry sits after Set TTL in the state section; it advertises no key hint |
 
 ---
 *Generated: 2026-06-28*
 *Based: Sources/CopyNestCore/Storage/ClipStore.swift, Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift, Sources/CopyNestApp/AppDelegate.swift, Tests/CopyNestCoreTests/ClipStoreReclassifyTests.swift, docs/plan/feature-14-move-to-secure-reclassify(-detailed).md*
 *Prompt: Document the feature-14 Move to Secure in-place reclassify flow: the VM intent -> closure -> AppDelegate -> ClipStore seam, the no-re-encrypt rationale (AAD/HMAC/keyID), the search-index drop, the credential-TTL recompute, the one-way guard, and the metadata-only log line.*
+
+*Updated: 2026-06-28*
+*Based: ui-17 (HistoryRowView lock.shield button, RowMenuModel move-to-secure entry, HistoryPanelViewModel.moveToSecure filter-follow), Tests/CopyNestUITests/{HistoryPanelViewModelTests,RowMenuModelTests}.swift*
+*Prompt: Add the ui-17 UI layer to the feature-14 arch doc: the two trigger surfaces (inline lock.shield + ⌘./context-menu entry, both non-secret rows only) and the Secrets-filter follow, noting they converge on the one VM intent (so still one security log line).*

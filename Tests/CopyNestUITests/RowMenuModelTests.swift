@@ -50,11 +50,12 @@ final class RowMenuModelTests: XCTestCase {
         let sections = RowMenuModel.sections(for: makeRow(), isLocked: false)
 
         XCTAssertEqual(ids(sections),
-                       ["paste", "paste-plain", "copy", "pin", "ttl", "never-capture", "details", "delete"])
-        // The grouped sections (separators render between them).
+                       ["paste", "paste-plain", "copy", "pin", "ttl", "move-to-secure", "never-capture", "details", "delete"])
+        // The grouped sections (separators render between them). ui-17 adds Move to Secure to the
+        // pin/ttl state section for a non-secret row.
         XCTAssertEqual(sections.map { $0.map(\.id) }, [
             ["paste", "paste-plain", "copy"],
-            ["pin", "ttl"],
+            ["pin", "ttl", "move-to-secure"],
             ["never-capture", "details"],
             ["delete"]
         ])
@@ -67,7 +68,7 @@ final class RowMenuModelTests: XCTestCase {
         let sections = RowMenuModel.sections(for: makeRow(primaryType: .link), isLocked: false)
 
         XCTAssertEqual(ids(sections),
-                       ["paste", "paste-plain", "copy", "pin", "ttl", "open-url", "never-capture", "details", "delete"])
+                       ["paste", "paste-plain", "copy", "pin", "ttl", "move-to-secure", "open-url", "never-capture", "details", "delete"])
         let openURL = entry(sections, id: "open-url")
         XCTAssertEqual(openURL?.title, "Open URL")
         XCTAssertEqual(openURL?.action, .openURL)
@@ -118,10 +119,11 @@ final class RowMenuModelTests: XCTestCase {
 
         XCTAssertNil(entry(sections, id: "never-capture"), "no source bundle id -> nothing to never-capture")
         XCTAssertNotNil(entry(sections, id: "details"), "Show details survives a nil source")
-        // Without never-capture, the info section is just [details].
+        // Without never-capture, the info section is just [details]. The non-secret row still carries
+        // Move to Secure in the pin/ttl section (ui-17).
         XCTAssertEqual(sections.map { $0.map(\.id) }, [
             ["paste", "paste-plain", "copy"],
-            ["pin", "ttl"],
+            ["pin", "ttl", "move-to-secure"],
             ["details"],
             ["delete"]
         ])
@@ -196,7 +198,9 @@ final class RowMenuModelTests: XCTestCase {
         // Exercise both a plain and a link row so neither shape sneaks one in.
         for row in [makeRow(), makeRow(primaryType: .link), makeRow(primaryType: .credential)] {
             let titles = Set(RowMenuModel.sections(for: row, isLocked: false).flatMap { $0 }.map(\.title))
-            for absent in ["Add tag\u{2026}", "Add tag...", "Move to Secure",
+            // "Move to Secure" left this set in ui-17: it is now modeled (the inline shield + this
+            // menu entry both route to feature-14's reclassify). The still-unbuilt four stay absent.
+            for absent in ["Add tag\u{2026}", "Add tag...",
                            "Edit before paste\u{2026}", "Edit before paste...",
                            "Save to file\u{2026}", "Save to file..."] {
                 XCTAssertFalse(titles.contains(absent), "\(absent) must not appear (its feature is not built)")
@@ -285,6 +289,55 @@ final class RowMenuModelTests: XCTestCase {
         for other in ["copy", "pin", "ttl", "open-url", "never-capture", "details", "delete"] {
             XCTAssertNil(entry(sections, id: other)?.keyHint, "\(other) advertises no key hint")
         }
+    }
+
+    // MARK: - ui-17: the "Move to Secure" entry (the feature-14 reclassify surface)
+
+    /// The item-state section (the one carrying Pin) as ids, for placement assertions.
+    private func stateSectionIDs(_ sections: [[RowMenuEntry]]) -> [String]? {
+        sections.first { $0.contains { $0.id == "pin" } }?.map(\.id)
+    }
+
+    // ui-17.1. A non-secret row offers a "Move to Secure" entry routing to .moveToSecure,
+    // glyphed lock.shield (matching the inline shield).
+    func testNonSecretRowOffersMoveToSecure() {
+        let move = entry(RowMenuModel.sections(for: makeRow(), isLocked: false), id: "move-to-secure")
+        XCTAssertEqual(move?.title, "Move to Secure")
+        XCTAssertEqual(move?.systemImage, "lock.shield")
+        XCTAssertEqual(move?.action, .moveToSecure)
+    }
+
+    // ui-17.2. SECURITY: an already-secret row (credential OR redacted) is NEVER offered the
+    // escalate -- it has nothing to escalate, so the entry is hidden (the same isSecretShaped
+    // gate the inline shield reads, so the two surfaces can't disagree).
+    func testSecretShapedRowHidesMoveToSecure() {
+        for secret in [makeRow(primaryType: .credential), makeRow(redacted: true)] {
+            let sections = RowMenuModel.sections(for: secret, isLocked: false)
+            XCTAssertNil(entry(sections, id: "move-to-secure"),
+                         "a secret-shaped row must not offer Move to Secure (nothing to escalate)")
+            // Still a normal menu otherwise: the gate is visibility-of-this-entry, not the whole menu.
+            XCTAssertNotNil(entry(sections, id: "paste"))
+            XCTAssertNotNil(entry(sections, id: "delete"))
+        }
+    }
+
+    // ui-17.3. The entry sits in the item-state section AFTER Set TTL for a non-secret row;
+    // a secret row's state section stays [pin, ttl].
+    func testMoveToSecureSitsInStateSectionAfterTTL() {
+        XCTAssertEqual(stateSectionIDs(RowMenuModel.sections(for: makeRow(), isLocked: false)),
+                       ["pin", "ttl", "move-to-secure"],
+                       "Move to Secure follows Set TTL in the item-state section")
+        XCTAssertEqual(stateSectionIDs(RowMenuModel.sections(for: makeRow(primaryType: .credential), isLocked: false)),
+                       ["pin", "ttl"],
+                       "a secret row's state section is unchanged")
+    }
+
+    // ui-17.4. The entry advertises no key hint: there is no global hotkey for Move to Secure,
+    // and the no-dead-hints rule forbids advertising one.
+    func testMoveToSecureHasNoKeyHint() {
+        let move = entry(RowMenuModel.sections(for: makeRow(), isLocked: false), id: "move-to-secure")
+        XCTAssertNotNil(move, "precondition: the entry exists on a non-secret row")
+        XCTAssertNil(move?.keyHint, "Move to Secure advertises no key hint (no binding exists)")
     }
 }
 #endif

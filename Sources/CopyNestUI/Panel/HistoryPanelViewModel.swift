@@ -481,6 +481,14 @@ public final class HistoryPanelViewModel: ObservableObject {
             detailTask = nil
             detail = nil
         }
+        // ui-17 filter-follow: keep the just-secured row on screen. Past the guard, so only a real
+        // escalation moves the filter. From a specific non-Secrets category the reload would re-file
+        // the row under Secrets and the current filter would hide it, so switch to the Secrets pill;
+        // from All (still visible) or Secrets (where it lands) leave the filter alone. A pure
+        // view-state change: it only re-selects which rows show, never reveals masked content.
+        if activeFilter != .all && activeFilter != .credential {
+            activeFilter = .credential
+        }
         onMoveToSecure(rowID)
     }
 
@@ -555,6 +563,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         case .openURL: openLinkRow(id: rowID)
         case .neverCaptureFromApp: neverCaptureFrom(rowID: rowID)
         case .showDetails: showDetails(rowID: rowID)
+        case .moveToSecure: moveToSecure(rowID: rowID)
         case .delete: delete(rowID: rowID)
         }
     }

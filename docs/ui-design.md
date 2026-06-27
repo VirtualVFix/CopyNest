@@ -62,7 +62,7 @@ For permissions and full build requirements per row, see
 | 3 | Fast access: inline actions / quick strip | View setting | **SHIPPED** | `Panel/HistoryRowView.swift`, `Panel/QuickStripView.swift` |
 | 4 | Search-active state | Type in panel | **PARTIAL** | `Panel/HistoryPanelView.swift`, `Panel/HistoryPanelViewModel.swift` |
 | 5 | Preview pane / Space peek | Preview on, or Space on a row | **SHIPPED** (ui-05) | `Panel/DetailPaneView.swift`, `HistoryPanelViewModel` (`togglePeek`, `fullPreview`) |
-| 6 | Row action menu | ⌃click / ⌘. | **SHIPPED** (partial, ui-07) | §6.4 |
+| 6 | Row action menu | ⌃click / ⌘. | **SHIPPED** (partial, ui-07; Move to Secure surfaces ui-17) | §6.4 |
 | 7 | Screen-recording masked mode | (automatic) | **SHIPPED** (feature-04) | `Security/ScreenRecordingDetector.swift` heuristic wired to the mask across rows/strip/pane/peek; SCStream deliberately not used (TCC); Touch ID reveal is feature-05 |
 | 8 | Credential masking + inline reveal | (in panel) | **SHIPPED** (feature-05) | `Panel/HistoryRowView.swift` mask + the eye/⌘R reveal gated by `Security/AuthGate.swift` |
 | 9 | Lock / Touch-ID-to-open / panic | (automatic, ⌃⌥⌘L) | **SHIPPED** (feature-05) | `Panel/LockView.swift`, `AppDelegate.lockNow` wipes + re-auths; idle timer + panic hotkey |
@@ -370,14 +370,20 @@ URL (link rows only, http/https only), Never capture from this app, Show details
 Delete. All paste/copy entries route through the feature-05 gated funnel, so a
 credential still demands Touch ID. **Pending entries are hidden, not disabled**
 (macOS menus reserve disabled for "not applicable now"): Add tag, Edit before paste,
-Save to file, and Paste with transform land with their owning plans (tags, edit,
-save-to-file, feature-06). **Move to Secure** is wired (feature-14): it reclassifies
-the row to the Secrets category in place — keeps its position, masks the content, and
-applies the credential TTL — and switches the active filter to Secrets when needed so
-the row stays on screen. It is also an inline shield button in the row-action cluster
-(ui-17), hidden on rows that are already secret. The row interactions
-folded into ui-02/ui-03/infra-02 remain shipped (body tap, inline cluster, the
-key monitor); the menu reuses those same view-model methods.
+and Save to file land with their owning plans. Paste with transform is shipped
+(feature-06); its submenu shows only when at least one transform is enabled and the
+row is not a secret. **Move to Secure** is shipped: the engine is feature-14, the
+surfaces are ui-17. It reclassifies the row to the Secrets category in place, so the
+row keeps its position, the content masks, and the credential TTL applies. The move is
+one-way (escalate-only) and the entry is offered only on rows that are not already
+secret; it sits after Set TTL in the Pin section. ui-17 also adds an inline
+`lock.shield` button to the row-action cluster (Paste · Pin · Secure · Delete), with
+the same non-secret gate, and a Secrets-filter follow: securing a row while a specific
+category is filtered switches the active filter to Secrets so the just-secured row
+stays on screen, while All and Secrets are left alone (no-op escalations never move the
+filter). The row interactions folded into ui-02/ui-03/infra-02 remain shipped (body
+tap, inline cluster, the key monitor); both surfaces reuse the one
+`HistoryPanelViewModel.moveToSecure` intent.
 
 ```
                           ┌──────────────────────────────────┐

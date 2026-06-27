@@ -26,6 +26,7 @@ struct HistoryRowView: View {
     /// reads `row.preview` to act, so a masked credential row stays masked.
     var onPasteRow: () -> Void = {}
     var onPinRow: () -> Void = {}
+    var onMoveToSecureRow: () -> Void = {}
     var onDeleteRow: () -> Void = {}
     /// Toggle the inline reveal (the eye / ⌘R). No-op default so a non-reveal call site
     /// (the strip cell) compiles unchanged.
@@ -96,6 +97,17 @@ struct HistoryRowView: View {
                 help: row.pinned ? "Unpin" : "Pin",
                 action: onPinRow
             )
+            // ui-17: escalate a non-secret row to the Secrets category. Offered only when the row is
+            // NOT already secret-shaped (a credential/redacted row has nothing to escalate) and so
+            // mutually exclusive with the leading reveal eye above; the SAME isSecretShaped gate the
+            // menu entry reads. Reads no content: a fixed symbol acting on the row id via the closure.
+            if !isSecretShaped(row) {
+                inlineActionButton(
+                    systemName: "lock.shield",
+                    help: "Move to Secure",
+                    action: onMoveToSecureRow
+                )
+            }
             inlineActionButton(
                 systemName: "trash",
                 help: "Delete",

@@ -1,6 +1,6 @@
 # UI 17 · Inline Move to Secure + Secrets-filter follow
 
-**Track:** UI  **Order:** 17  **Status:** Planned  **Depends on:** U3 (inline actions), U7 (row menu), F14 (reclassify core)
+**Track:** UI  **Order:** 17  **Status:** Done* (2026-06-28; inline `lock.shield` button + ⌘. menu entry, both gated to non-secret rows, routing to `HistoryPanelViewModel.moveToSecure`; Secrets-filter follow after the guard; thin layer over F14, no store/crypto/log path; 742 tests green, reviewed approve; user live UI pass pending)  **Depends on:** U3 (inline actions), U7 (row menu), F14 (reclassify core)
 
 ## Goal
 

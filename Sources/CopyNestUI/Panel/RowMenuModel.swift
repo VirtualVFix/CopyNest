@@ -21,6 +21,7 @@ enum RowMenuAction: Equatable {
     case openURL
     case neverCaptureFromApp
     case showDetails
+    case moveToSecure                      // feature-14 reclassify; ui-17 surface
     case delete
 }
 
@@ -69,8 +70,8 @@ struct RowMenuEntry: Identifiable, Equatable {
 /// One row's action menu, as data. Pure so the matrix (which entries show for which
 /// row shape/state) unit-tests without SwiftUI or AppKit, and so the .contextMenu and
 /// the ⌘. NSMenu render IDENTICAL menus from one source. Entries whose backing feature
-/// does not exist yet (tags, transform, secure store, edit, save-to-file) are not
-/// modeled at all: hidden, not disabled. The owning plans add them.
+/// does not exist yet (tags, edit, save-to-file) are not modeled at all: hidden, not
+/// disabled. The owning plans add them.
 enum RowMenuModel {
     /// Sections in display order; renderers put a separator between sections.
     /// Empty while locked: the locked panel renders no rows and the ⌘. handler sits
@@ -93,7 +94,7 @@ enum RowMenuModel {
                          systemImage: "doc.on.doc", action: .copyWithoutPasting)
         ])
 
-        sections.append([
+        var stateSection: [RowMenuEntry] = [
             RowMenuEntry(id: "pin",
                          title: row.pinned ? "Unpin" : "Pin",
                          systemImage: row.pinned ? "pin.slash" : "pin",
@@ -103,7 +104,16 @@ enum RowMenuModel {
                              RowMenuEntry(id: "ttl-\($0.rawValue)", title: $0.title,
                                           systemImage: "timer", action: .setTTL($0))
                          })
-        ])
+        ]
+        // ui-17: escalate to the Secrets category. Offered only for a non-secret row (an
+        // already-secret row has nothing to escalate), the same isSecretShaped gate the inline
+        // shield reads, so the menu and the cluster never disagree. No keyHint: there is no global
+        // hotkey for this, and the no-dead-hints rule forbids advertising a key that does nothing.
+        if !isSecretShaped(row) {
+            stateSection.append(RowMenuEntry(id: "move-to-secure", title: "Move to Secure",
+                                             systemImage: "lock.shield", action: .moveToSecure))
+        }
+        sections.append(stateSection)
 
         // "Paste with transform" submenu: a credential cannot be transformed (the done-criterion),
         // so it is offered ONLY for non-secret rows, and only when at least one transform exists.

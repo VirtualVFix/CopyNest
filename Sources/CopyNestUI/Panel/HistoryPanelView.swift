@@ -311,6 +311,7 @@ public struct HistoryPanelView: View {
                             revealedText: viewModel.revealedContent[row.id],
                             onPasteRow: { viewModel.pasteRow(id: row.id, asPlainText: false) },
                             onPinRow: { viewModel.togglePin(rowID: row.id) },
+                            onMoveToSecureRow: { viewModel.moveToSecure(rowID: row.id) },
                             onDeleteRow: { viewModel.delete(rowID: row.id) },
                             onToggleReveal: { viewModel.toggleReveal(rowID: row.id) },
                             searchNeedle: viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines),

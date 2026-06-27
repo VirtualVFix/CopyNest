@@ -92,7 +92,7 @@ What exists today, grouped by area, with the file that owns it.
 | Masked-while-recording mode | Shipped (feature-04) | rows, strip, pane, and peek mask + banner while recording; SCStream deliberately not used (TCC prompt); Touch ID re-reveal is feature-05 |
 | Credential masking render (`▓▓▓`) | Shipped | `Panel/HistoryRowView.swift` |
 | Credential inline reveal + Touch ID | Shipped | `Security/AuthGate.swift` + the eye / ⌘R reveal, gated (feature-05) |
-| Move to Secure (reclassify a stored clip to `.credential`) | Shipped (feature-14, the engine; the inline shield + menu item are ui-17) | `ClipStore.reclassifyAsCredential` (one atomic metadata UPDATE, no re-encryption, one-way) + `HistoryPanelViewModel.moveToSecure` + `AppDelegate.moveToSecure` (TTL-from-now, search-index drop, one `security` log line). No new permission. Detail: `docs/components/move-to-secure-arch.md` |
+| Move to Secure (reclassify a stored clip to `.credential`) | Shipped (feature-14 engine + ui-17 surfaces) | `ClipStore.reclassifyAsCredential` (one atomic metadata UPDATE, no re-encryption, one-way) + `HistoryPanelViewModel.moveToSecure` + `AppDelegate.moveToSecure` (TTL-from-now, search-index drop, one `security` log line). ui-17 adds the two surfaces (the inline `lock.shield` button + the ⌘./context-menu entry, both non-secret rows only) and the Secrets-filter follow, all routed through the one VM intent. No new permission. Detail: `docs/components/move-to-secure-arch.md` |
 | Idle auto-lock + panic wipe | Shipped | `lockNow` wipes the VM plaintext + search index; ⌃⌥⌘L panic + idle timer (feature-05) |
 | Touch-ID-to-open lock screen | Shipped | `Panel/LockView.swift` + `requireTouchIDOnOpen` (feature-05) |
 
@@ -111,10 +111,10 @@ What exists today, grouped by area, with the file that owns it.
 | Row density (compact / comfortable / rich) | Shipped | `Panel/RowAppearance.swift` `RowDensityMetrics` (ui-04) |
 | Type indicator: icon chip | Shipped | `HistoryRowView` |
 | Type indicator: color-bar option | Shipped | `Panel/RowAppearance.swift` `indicatorColor` (ui-04) |
-| Inline row actions (Paste · Pin · Delete) | Shipped | `HistoryRowView` cluster on the active row (ui-03) |
+| Inline row actions (Paste · Pin · Secure · Delete) | Shipped | `HistoryRowView` cluster on the active row (ui-03); the `lock.shield` Secure button is ui-17, shown on non-secret rows only |
 | Quick-strip mode | Shipped | `Panel/QuickStripView.swift`, `PanelDisplayMode` (ui-06) |
 | Quick numbers 1–9 | Shipped | row badges + panel key monitor, ⌘1-9 / bare 1-9 (ui-02) |
-| Row action context menu (⌃click / ⌘.) | Shipped (partial, ui-07) | `RowMenuModel` + `.contextMenu` + `RowMenuPresenter` (⌘. NSMenu); 9 entries wired, 5 hidden |
+| Row action context menu (⌃click / ⌘.) | Shipped (partial, ui-07; Move to Secure entry ui-17) | `RowMenuModel` + `.contextMenu` + `RowMenuPresenter` (⌘. NSMenu); 11 entries wired (Move to Secure un-hidden in ui-17), 3 still hidden (add tag, edit before paste, save to file) |
 
 ### D. Paste pipeline
 
@@ -382,16 +382,22 @@ The panel features that hang off those fields:
 rows; a local key monitor (while the panel is key) binds ⌘1–9, and bare 1–9 when
 search is empty, to paste that row. Highest value-to-cost change in the panel.
 
-**Row action menu** (#6): Shipped (partial, ui-07). A `.contextMenu`
-(right-click / ⌃click) and the `⌘.` binding render one shared `RowMenuModel`.
-Wired: paste, paste-as-plain, copy-without-pasting (all through the feature-05
-gated funnel, so a credential still needs Touch ID), pin/unpin, set TTL (from now),
-open URL (link rows, http/https only), never-capture-from-app, show details, delete.
-Hidden until their owning plans land (not disabled): add tag, move to secure, edit
-before paste, save to file, paste-with-transform (feature-06). Move to Secure is the
-one whose engine already ships: `ClipStore.reclassifyAsCredential` +
-`HistoryPanelViewModel.moveToSecure` (feature-14) are wired and tested; un-hiding the
-menu entry and adding the inline shield + Secrets-filter follow is ui-17. See
+**Row action menu** (#6): Shipped (partial, ui-07; Move to Secure entry ui-17). A
+`.contextMenu` (right-click / ⌃click) and the `⌘.` binding render one shared
+`RowMenuModel`. Wired: paste, paste-as-plain, copy-without-pasting (all through the
+feature-05 gated funnel, so a credential still needs Touch ID), pin/unpin, set TTL
+(from now), move to secure (non-secret rows only, ui-17), open URL (link rows,
+http/https only), never-capture-from-app, show details, delete. Paste-with-transform
+is also wired (feature-06); its submenu shows only when at least one transform is
+enabled and the row is not a secret. Hidden until their owning plans land (not
+disabled): add tag, edit before paste, save to file. Move to Secure couples the
+feature-14 engine (`ClipStore.reclassifyAsCredential` + `HistoryPanelViewModel.moveToSecure`,
+wired and tested) with the ui-17 surfaces: the menu entry sits after Set TTL in the
+pin/ttl section, ui-17 also adds the inline `lock.shield` button to the row cluster
+(same non-secret gate), and `moveToSecure` follows the Secrets filter (securing a row
+while a specific category is filtered switches the active filter to Secrets so the row
+stays on screen; All and Secrets are left alone). Both surfaces call the one VM intent,
+so there is still one `security` log line per escalation. See
 `docs/components/move-to-secure-arch.md`.
 
 **Search** (#4): Partial today (substring over app name). Target: substring +
@@ -703,3 +709,7 @@ A suggested order that respects dependencies. Each step is independently shippab
 *Updated: 2026-06-28*
 *Based: feature-14 Move to Secure (ClipStore.reclassifyAsCredential, HistoryPanelViewModel.moveToSecure, AppDelegate.moveToSecure), docs/components/move-to-secure-arch.md*
 *Prompt: Flip feature-14 Move to Secure (in-place reclassify engine) to Shipped: the storage status row, the row-action-menu note (engine ships, ui-17 surfaces it), no new permission.*
+
+*Updated: 2026-06-28*
+*Based: ui-17 (HistoryRowView lock.shield button, RowMenuModel move-to-secure entry, HistoryPanelViewModel.moveToSecure filter-follow)*
+*Prompt: Flip ui-17 Move to Secure surfaces to Shipped: inline shield + ⌘./context-menu entry (non-secret rows only), the Secrets-filter follow, one VM intent. Correct the row-action-menu wired/hidden counts (transform already wired).*

@@ -52,7 +52,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 14 | [Capture-animation by category](ui-14-capture-animation-by-category.md) | Planned (per-`PrimaryType` icon-pulse toggles under the master animation switch) | U1, U8 |
 | 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Done* (2026-06-28; no TCC dialog at launch — SR detector preflights + starts on panel open, clipboard reads gated on consent; OnboardingView removed; live pass pending) | U12, U13 |
 | 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Planned | U8 |
-| 17 | [Inline Move to Secure + filter follow](ui-17-inline-move-to-secure.md) | Planned | U3, U7, F14 |
+| 17 | [Inline Move to Secure + filter follow](ui-17-inline-move-to-secure.md) | Done* (2026-06-28; inline shield + menu entry gated to non-secret rows, Secrets-filter follow; thin layer over F14, no store/crypto path; live pass pending) | U3, U7, F14 |
 | 18 | [Notice rendering across surfaces](ui-18-notice-rendering.md) | Done* (2026-06-27; data-driven buttons, per-notice dispatch, slice→surface routing, click→popover; live pass pending) | F15, U8 |
 | 19 | [Settings ▸ Logs section](ui-19-settings-logs.md) | Planned (notice rebuild; metadata-only audit view) | F16, U9 |
 

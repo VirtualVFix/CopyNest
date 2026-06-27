@@ -53,7 +53,7 @@ honoring every cross-track dependency.
 | 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | done* |
 | 29 | feature-14 Move to Secure (reclassify a clip as a secret, in place) | F | none (relates F8) | done |
 | 30 | ui-16 Screenshot auto-capture toggle in the popover | U | U8 | todo |
-| 31 | ui-17 Inline Move to Secure shield + Secrets-filter follow | U | U3, U7, F14 | todo |
+| 31 | ui-17 Inline Move to Secure shield + Secrets-filter follow | U | U3, U7, F14 | done* |
 | 32 | feature-15 Generic notice engine (actions as data) | F | none (rebuilds ui-12 core) | done |
 | 33 | feature-16 Notice + app log store | F | F15 | done |
 | 34 | ui-18 Notice rendering across surfaces (click→popover no auto-dismiss, truncation, Later-clears-badge vs ✕-removes-from-list) | U | F15, U8 | done* |
@@ -1872,6 +1872,37 @@ concealed, TTL recompute unpinned vs pinned, one-way no-op, now-secret-not-searc
 OCR-mid-secure end-to-end leak guard, the detail/peek clear, the metadata-only log). The
 guard tests were mutation-checked (8/9/12) and the security tests seen red first. Reviewed:
 changes-required findings all fixed.
+
+### ui-17 Inline Move to Secure + Secrets-filter follow — done* (2026-06-28)
+
+The UI on top of feature-14's reclassify engine: two trigger surfaces plus one guarded
+view-state line. Adds NO store / crypto / log path — both surfaces converge on the existing
+`HistoryPanelViewModel.moveToSecure(rowID:)` intent, so feature-14's single `security` log
+line stays one-per-escalation.
+
+**Surfaces.** An inline `lock.shield` "Move to Secure" button in the row action cluster
+(now Paste · Pin · Secure · Delete, `HistoryRowView`), wired through a new `onMoveToSecureRow`
+closure; and a "Move to Secure" entry in the ⌘. / right-click menu (`RowMenuAction.moveToSecure`,
+in the pin/ttl section after Set TTL). Both gate on `!isSecretShaped(row)` — the same
+predicate the reveal eye / paste gate / Open-URL use — so a credential or redacted row never
+offers the trigger. One-way only (matches the engine's guard); no confirm, no undo (un-mark
+is a v1 follow-up).
+
+**Secrets-filter follow.** Inside `moveToSecure(rowID:)`, AFTER the early-return guard:
+`if activeFilter != .all && activeFilter != .credential { activeFilter = .credential }`. So
+securing a row while filtering a category follows it to Secrets (the user sees where it
+went); All and Secrets are left alone, and a no-op (locked / already-credential / unknown)
+never moves the filter, because the line sits past the guard. It only changes which rows are
+visible — it never decrypts or surfaces masked content. With an active search the reclassified
+row is dropped from the in-memory index (feature-14), so it stays unfindable, which is the
+secure outcome.
+
+**Verification.** `swift build` and `swift test` green: **731 → 742** tests (+11; menu/shield
+gating for non-secret vs secret rows, the route to the intent, the filter-follow from a
+category, All/Secrets left alone, and the no-op-no-follow guard placement). Reviewed:
+approve, no findings — no new store/crypto/log path, trigger gated one-way, filter-follow
+can't leak masked content. Docs (feature-implementation, ui-design, move-to-secure-arch)
+synced; a stale "Paste with transform is hidden" doc count was corrected in passing.
 
 ## Work landed outside the plan loop (direct commits, no plan file)
 

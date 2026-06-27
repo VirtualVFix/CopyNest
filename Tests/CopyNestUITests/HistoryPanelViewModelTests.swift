@@ -1072,5 +1072,115 @@ final class HistoryPanelViewModelTests: XCTestCase {
         XCTAssertEqual(appLog.entries.filter { $0.category == "security" }.count, 1,
                        "a no-op reclassify (already a secret) emits no second line")
     }
+
+    // MARK: - ui-17: the Move to Secure menu route + the Secrets-filter-follow
+
+    // ui-17.5. The menu route reaches the ONE intent: performMenuAction(.moveToSecure, rowID:) on a
+    // non-secret row forwards exactly that id, so the menu and the inline shield converge on
+    // moveToSecure (no second reclassify path).
+    func testPerformMenuActionMoveToSecureRoutesToIntent() async throws {
+        var forwarded: UUID?
+        let (vm, store, _, crypto) = try makeViewModelWithStore(onMoveToSecure: { forwarded = $0 })
+        let id = try await insertTextItem("escalate via menu", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.performMenuAction(.moveToSecure, rowID: id)
+
+        XCTAssertEqual(forwarded, id, "the menu route reaches the one moveToSecure intent with the row id")
+    }
+
+    // ui-17.6. The distinctive UX: securing a row while a specific (non-Secrets) category filter is
+    // active follows the row to the Secrets pill, so it stays on screen rather than silently
+    // vanishing when the reload re-files it as a credential the current filter excludes.
+    func testMoveToSecureFollowsFilterToSecretsFromCategory() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore()
+        let id = try await insertTextItem("a note filed under Text", into: store, crypto: crypto)
+        await vm.reload()
+        vm.activeFilter = .text
+
+        vm.moveToSecure(rowID: id)
+
+        XCTAssertEqual(vm.activeFilter, .credential,
+                       "securing a row from a category filter follows it to Secrets")
+    }
+
+    // ui-17.7. From the All filter the secured row stays visible regardless, so the filter is left
+    // untouched.
+    func testMoveToSecureLeavesAllFilterUnchanged() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore()
+        let id = try await insertTextItem("a note", into: store, crypto: crypto)
+        await vm.reload()
+        XCTAssertEqual(vm.activeFilter, .all, "precondition: All is the default filter")
+
+        vm.moveToSecure(rowID: id)
+
+        XCTAssertEqual(vm.activeFilter, .all, "All stays put: the secured row is still visible under it")
+    }
+
+    // ui-17.8. From the Secrets filter the secured row lands there on reload, so the filter is left
+    // untouched.
+    func testMoveToSecureLeavesSecretsFilterUnchanged() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore()
+        let id = try await insertTextItem("a note", into: store, crypto: crypto)
+        await vm.reload()
+        vm.activeFilter = .credential
+
+        vm.moveToSecure(rowID: id)
+
+        XCTAssertEqual(vm.activeFilter, .credential, "Secrets stays put: the secured row lands here on reload")
+    }
+
+    // ui-17.9. SECURITY: the filter-follow runs ONLY on a real escalation, because it sits after the
+    // guard. With a category filter active, a locked VM, an already-credential row, and an unknown id
+    // each leave the filter untouched AND forward nothing -- a no-op never moves the user's filter.
+    func testMoveToSecureDoesNotFollowFilterOnNoOp() async throws {
+        var fired: [UUID] = []
+        let (vm, store, _, crypto) = try makeViewModelWithStore(onMoveToSecure: { fired.append($0) })
+        let textID = try await insertTextItem("a note", into: store, crypto: crypto)
+        let credentialID = try await insertTextItem("ghp_alreadyasecret0000000000000000000000",
+                                                    primaryType: .credential, into: store, crypto: crypto)
+        await vm.reload()
+
+        // Locked: the guard returns before both the forward and the follow.
+        vm.activeFilter = .text
+        vm.setLocked(true)
+        vm.moveToSecure(rowID: textID)
+        XCTAssertEqual(vm.activeFilter, .text, "a locked VM never moves the filter")
+        XCTAssertTrue(fired.isEmpty, "and forwards nothing")
+
+        // Already a credential: the one-way guard returns, leaving the filter alone.
+        vm.setLocked(false)
+        await vm.reload()
+        vm.activeFilter = .text
+        vm.moveToSecure(rowID: credentialID)
+        XCTAssertEqual(vm.activeFilter, .text, "an already-credential row never moves the filter")
+        XCTAssertTrue(fired.isEmpty, "and forwards nothing")
+
+        // Unknown id: nothing to escalate, so the filter stays.
+        vm.moveToSecure(rowID: UUID())
+        XCTAssertEqual(vm.activeFilter, .text, "an unknown id never moves the filter")
+        XCTAssertTrue(fired.isEmpty, "and forwards nothing")
+    }
+
+    // MARK: - ui-17: the inline-shield visibility predicate (pure, shared with the menu)
+
+    // ui-17.10. The shield is OFFERED for non-secret rows: isSecretShaped is false for text, link,
+    // image, and code rows (the one predicate the shield and the menu entry both gate on).
+    func testShieldPredicateShownForNonSecretRows() {
+        for type in [PrimaryType.text, .link, .image, .code] {
+            XCTAssertFalse(isSecretShaped(makeRow(primaryType: type)),
+                           "\(type) is not secret-shaped, so the shield is offered")
+        }
+    }
+
+    // ui-17.11. SECURITY: the shield is HIDDEN for secret rows: isSecretShaped is true for a
+    // credential row and for a redacted row, so the escalate is never offered on something already
+    // secret (the same gate behind the menu entry; visibility can't drift between the two surfaces).
+    func testShieldPredicateHiddenForSecretRows() {
+        XCTAssertTrue(isSecretShaped(makeRow(primaryType: .credential)),
+                      "a credential row is secret-shaped, so the shield is hidden")
+        XCTAssertTrue(isSecretShaped(makeRow(redacted: true)),
+                      "a redacted row is secret-shaped, so the shield is hidden")
+    }
 }
 #endif
