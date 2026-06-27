@@ -2037,6 +2037,111 @@ svg { display: block; }
 .gx-rule b { color: var(--label); font-weight: 600; }
 .minicats { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 0.5px solid var(--sep); }
 </style>
+<style data-merged="logs-local">
+/* Settings ▸ Logs (ui-19 / feature-16). Scoped to #logs so nothing leaks into the
+   existing Settings mockup (which keeps .win.settings at 720px). */
+#logs .win.settings { width: 840px; }
+#logs .s-content.logs { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+#logs .logs-head { padding: 18px 24px 0; }
+#logs .logs-toolbar { display: flex; align-items: center; gap: 10px; padding: 13px 24px; border-bottom: 0.5px solid var(--sep); }
+#logs .logs-toolbar .field { flex: 1; display: flex; align-items: center; gap: 7px; background: rgba(0,0,0,0.22); border: 0.5px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 6px 10px; }
+#logs .logs-toolbar .field svg { color: var(--label-2); }
+#logs .logs-toolbar .field input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--label); font: inherit; font-size: 13px; }
+#logs .logs-toolbar .field input::placeholder { color: var(--label-3); }
+#logs .logs-toolbar .seg button { padding: 5px 11px; }
+#logs .grow { flex: 1; }
+
+#logs .loglist { flex: 1; overflow-y: auto; max-height: 392px; }
+#logs .lrow { display: flex; gap: 13px; align-items: flex-start; padding: 11px 24px; border-bottom: 0.5px solid var(--sep); }
+#logs .lrow:last-child { border-bottom: 0; }
+#logs .lrow:hover { background: rgba(255,255,255,0.022); }
+#logs .lrow.notice { background: rgba(255,255,255,0.018); }
+#logs .lrow .when { font: 500 11px/1.5 var(--font-mono); color: var(--label-3); width: 74px; flex: none; padding-top: 1px; }
+
+#logs .lvl { font: 700 9.5px/1 var(--font-ui); letter-spacing: 0.04em; text-transform: uppercase; padding: 4px 0; border-radius: 4px; flex: none; width: 50px; text-align: center; margin-top: 1px; }
+#logs .lvl.info { color: var(--teal); background: rgba(100,210,255,0.14); }
+#logs .lvl.warn { color: var(--orange); background: rgba(255,159,10,0.16); }
+#logs .lvl.err  { color: var(--red); background: rgba(255,69,58,0.16); }
+#logs .lvl.debug { color: var(--label-2); background: rgba(255,255,255,0.07); }
+
+#logs .lbody { flex: 1; min-width: 0; }
+#logs .lmsg { font-size: 12.5px; color: var(--label); line-height: 1.4; }
+#logs .lmsg .lcat { font-family: var(--font-mono); font-size: 11px; color: var(--label-2); margin-right: 8px; }
+#logs .lmeta { display: flex; align-items: center; gap: 9px; margin-top: 4px; font-size: 11px; color: var(--label-2); flex-wrap: wrap; }
+
+#logs .ln-ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; color: #fff; margin-top: 1px; }
+#logs .ln-ic svg { width: 17px; height: 17px; }
+#logs .ln-ic.warn  { background: linear-gradient(160deg,#ffb340,#ff9f0a); }
+#logs .ln-ic.alert { background: linear-gradient(160deg,#ff6a60,#ff453a); }
+#logs .ln-head { display: flex; align-items: center; gap: 9px; }
+#logs .ln-title { font-size: 13px; font-weight: 600; color: var(--label); }
+#logs .ln-msg { font-size: 12px; color: var(--label-2); line-height: 1.45; margin-top: 3px; }
+#logs .ln-msg b { color: var(--label); font-weight: 600; }
+
+#logs .cbadge { font: 600 10px/1 var(--font-mono); color: var(--label-2); background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 999px; }
+
+#logs .nstate { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 7px; border-radius: 4px; }
+#logs .nstate.active   { color: var(--orange); background: rgba(255,159,10,0.16); }
+#logs .nstate.snoozed  { color: var(--teal); background: rgba(100,210,255,0.14); }
+#logs .nstate.closed   { color: var(--label-2); background: rgba(255,255,255,0.08); }
+#logs .nstate.resolved { color: var(--green); background: rgba(50,215,75,0.14); }
+
+#logs .lactions { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; align-items: center; }
+#logs .btn.sm.done { color: var(--green); background: rgba(50,215,75,0.10); border-color: rgba(50,215,75,0.32); cursor: default; }
+#logs .btn.sm.done svg { width: 12px; height: 12px; color: var(--green); }
+#logs .btn.sm.off { opacity: 0.38; cursor: not-allowed; }
+#logs .chose { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--label-2); }
+#logs .chose svg { width: 12px; height: 12px; color: var(--green); }
+
+#logs .logs-foot { display: flex; align-items: center; gap: 11px; padding: 12px 24px; border-top: 0.5px solid var(--sep); background: rgba(0,0,0,0.18); }
+#logs .retain { font-size: 11px; color: var(--label-3); }
+#logs .buildchip { font: 700 9.5px/1 var(--font-mono); letter-spacing: 0.05em; padding: 3px 6px; border-radius: 4px; background: rgba(255,255,255,0.08); color: var(--label-2); }
+#logs .buildchip.debug { color: var(--purple); background: rgba(191,90,242,0.16); }
+#logs .sicon.logs { background: linear-gradient(160deg,#7d7d82,#48484a); }
+
+/* B — grouped (reuses .group for the boxes) */
+#logs .logs-scroll { flex: 1; overflow-y: auto; max-height: 392px; padding: 18px 24px 10px; }
+#logs .glabel { display: flex; align-items: center; gap: 8px; margin: 0 2px 8px; font-size: 11px; font-weight: 600; color: var(--label-2); text-transform: uppercase; letter-spacing: 0.06em; }
+#logs .glabel.gap { margin-top: 22px; }
+#logs .glabel .cnt { color: var(--label-3); font-weight: 500; }
+#logs .group .lrow { padding: 12px 14px; }
+
+/* console rows (B app log + C list) */
+#logs .console { font-family: var(--font-mono); }
+#logs .cline { display: flex; gap: 11px; align-items: baseline; padding: 6px 14px; font-size: 11.5px; border-bottom: 0.5px solid rgba(255,255,255,0.04); }
+#logs .cline:last-child { border-bottom: 0; }
+#logs .console.pick .cline { cursor: pointer; padding: 7px 22px; position: relative; }
+#logs .console.pick .cline:hover { background: rgba(255,255,255,0.03); }
+#logs .cline.sel { background: var(--accent-soft); }
+#logs .cline.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+#logs .cline .ct { color: var(--label-3); flex: none; width: 60px; }
+#logs .cline .cl { flex: none; width: 12px; text-align: center; }
+#logs .cline .cl.info { color: var(--teal); } #logs .cline .cl.warn { color: var(--orange); } #logs .cline .cl.err { color: var(--red); }
+#logs .cline .cc { color: var(--label-3); flex: none; width: 56px; }
+#logs .cline .cm { color: var(--label); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#logs .cline .cn { font-family: var(--font-ui); font-size: 9.5px; font-weight: 700; color: var(--label-3); border: 0.5px solid var(--sep-strong); border-radius: 3px; padding: 0 4px; flex: none; }
+
+/* C — console + detail */
+#logs .logs-split { flex: 1; display: flex; min-height: 0; }
+#logs .logs-split .colL { width: 320px; flex: none; border-right: 0.5px solid var(--sep); overflow-y: auto; }
+#logs .logdetail { flex: 1; min-width: 0; display: flex; flex-direction: column; background: rgba(0,0,0,0.14); overflow-y: auto; }
+#logs .d-head { display: flex; align-items: center; gap: 11px; padding: 16px 18px 12px; border-bottom: 0.5px solid var(--sep); }
+#logs .d-head h3 { font-size: 14px; font-weight: 700; }
+#logs .d-sub { font: 500 11px/1.4 var(--font-mono); color: var(--label-3); margin-top: 2px; }
+#logs .d-msg { padding: 14px 18px; font-size: 12.5px; color: var(--label); line-height: 1.5; }
+#logs .d-msg b { font-weight: 600; }
+#logs .d-section { padding: 4px 18px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--label-3); margin-top: 6px; }
+#logs .logdetail .lactions { padding: 4px 18px 14px; margin-top: 6px; }
+#logs .tl { list-style: none; padding: 6px 18px 12px; display: flex; flex-direction: column; }
+#logs .tl li { display: flex; gap: 11px; position: relative; padding-bottom: 14px; }
+#logs .tl li:not(:last-child)::before { content: ""; position: absolute; left: 4.5px; top: 12px; bottom: 0; width: 1px; background: var(--sep-strong); }
+#logs .tl-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; margin-top: 2px; background: var(--label-3); border: 2px solid var(--window); box-shadow: 0 0 0 1px var(--sep-strong); }
+#logs .tl-dot.warn { background: var(--orange); } #logs .tl-dot.ok { background: var(--green); } #logs .tl-dot.act { background: var(--accent); }
+#logs .tl .te { font-size: 12px; color: var(--label); }
+#logs .tl .te b { font-weight: 600; }
+#logs .tl .te small { display: block; color: var(--label-3); font-size: 10.5px; margin-top: 1px; font-family: var(--font-mono); }
+#logs .d-related { padding: 0 18px 16px; }
+</style>
 </head>
 <body>
 <section class="page" id="home"><main class="stage">
@@ -2138,6 +2243,13 @@ svg { display: block; }
       <div class="ci" style="background:linear-gradient(160deg,#ffc14d,#ff9f0a)"><svg class="icon-lg"><use href="#i-warn"/></svg></div>
       <h3>User notifications</h3>
       <p>Advisory notices (mutable, size-cap skips) and permission notices (never muted, folder access).</p>
+      <span class="st planned">Proposal</span>
+    </a>
+
+    <a class="card-link" href="#logs">
+      <div class="ci" style="background:linear-gradient(160deg,#7d7d82,#48484a)"><svg class="icon-lg"><use href="#i-list"/></svg></div>
+      <h3>Settings ▸ Logs</h3>
+      <p>Metadata-only history: interactive notices (used actions disabled) plus app events, with cleanup.</p>
       <span class="st planned">Proposal</span>
     </a>
   </section>
@@ -4291,6 +4403,272 @@ Reviews welcome before EOD.
   <p class="note" style="max-width:680px">
     <b>The rule.</b> Advisory notices are suppressible and auto-clear; permission notices are never suppressible and persist until resolved.
     Maps to a new <code>Notifications/NoticeCenter.swift</code> + <code>UserNotice.swift</code>, a <code>suppressedNotices: Set&lt;NoticeKind&gt;</code> in <code>AppSettings</code> (advisory kinds only), the 10 MB check in <code>Capture/CaptureCoordinator</code> / <code>ScreenshotWatcher</code>, and the folder-permission path in <code>Security/FolderAccess.swift</code> + <code>Settings/WatchedFoldersList.swift</code>. Status: <b style="color:var(--label-2)">PLANNED · proposed</b>.
+  </p>
+</main></section>
+<section class="page" id="logs"><a class="backlink" href="#home"><svg class="icon-sm"><use href="#i-chevron-r" style="transform:rotate(180deg);transform-origin:center"/></svg> Gallery</a><main class="stage">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 7h10M9 12h10M9 17h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="5" cy="7" r="1.1" fill="currentColor"/><circle cx="5" cy="12" r="1.1" fill="currentColor"/><circle cx="5" cy="17" r="1.1" fill="currentColor"/></symbol>
+</svg>
+  <header class="stage-head rise">
+    <div class="eyebrow">Settings ▸ Logs · ui-19 / feature-16</div>
+    <h1>Notice &amp; app log</h1>
+    <p>A metadata-only history of every notice that fired, the action you took on it, and selected app events. Logged notices stay interactive: the actions you already used are disabled, and the chosen one is shown. No clipboard content ever appears here.</p>
+  </header>
+
+  <section class="block rise" style="animation-delay:.04s">
+    <div class="block-h"><h2>Layout</h2><p>Three ways to present the same store. They differ in how the two row natures (interactive notices vs plain app lines) sit together.</p></div>
+    <div class="variants">
+      <div class="variant-bar" data-group="logs">
+        <span class="variant-label">Layout</span>
+        <div class="seg">
+          <button data-variant="timeline" data-pick data-rationale="<b>Recommended &middot; A &middot; Timeline.</b> One newest-first feed. App events are a single line; a notice expands inline with its action buttons, the used ones disabled and the chosen action spelled out. The literal match to the brief: looks like a normal log, notices stay interactive.">A · Timeline</button>
+          <button data-variant="grouped" data-rationale="<b>B &middot; Grouped.</b> Interactive notification cards on top, the app log below as a compact monospace console. Each group has its own Clear, so cleanup is targeted: wipe notifications without losing diagnostics, or the reverse.">B · Grouped</button>
+          <button data-variant="console" data-rationale="<b>C &middot; Console + detail.</b> A dense monospace list with a detail pane. Click a notice to see its full lifecycle (fired &rarr; your action &rarr; resolved), its actions (used ones disabled), and the related app events. The power / debug-build view.">C · Console + detail</button>
+        </div>
+        <span class="pick">Pick: A</span>
+      </div>
+      <div class="rationale" data-group="logs"></div>
+
+      <!-- A — TIMELINE -->
+      <div class="variant-pane" data-group="logs" data-variant="timeline">
+        <div class="win settings">
+          <div class="win-bar"><div class="traffic"><i class="r"></i><i class="y"></i><i class="g"></i></div><div class="win-title">Settings</div></div>
+          <div class="settings-body">
+            <nav class="s-side">
+              <div class="item"><span class="sicon gen"><svg><use href="#i-gear"/></svg></span><span class="lbl">General</span></div>
+              <div class="item"><span class="sicon" style="background:linear-gradient(160deg,#7a78f0,#5e5ce6)"><svg><use href="#i-sliders"/></svg></span><span class="lbl">View</span></div>
+              <div class="item"><span class="sicon cap"><svg><use href="#i-clipboard"/></svg></span><span class="lbl">Capture</span></div>
+              <div class="item"><span class="sicon sec"><svg><use href="#i-lock"/></svg></span><span class="lbl">Security</span></div>
+              <div class="item"><span class="sicon sync"><svg><use href="#i-icloud"/></svg></span><span class="lbl">Sync</span></div>
+              <div class="item"><span class="sicon keys"><svg><use href="#i-keyboard"/></svg></span><span class="lbl">Keyboard</span></div>
+              <div class="item" aria-selected="true"><span class="sicon logs"><svg><use href="#i-list"/></svg></span><span class="lbl">Logs</span></div>
+            </nav>
+            <div class="s-content logs">
+              <div class="logs-head"><h2>Logs</h2><div class="sub">Notices, the action you took, and app events. Metadata only — clipboard contents never appear here.</div></div>
+              <div class="logs-toolbar">
+                <div class="field"><svg class="icon-sm"><use href="#i-search"/></svg><input placeholder="Search messages…" readonly></div>
+                <div class="seg"><button aria-selected="true">All</button><button>Notices</button><button>App</button></div>
+                <div class="seg"><button aria-selected="true">All</button><button>Info</button><button>Warn</button><button>Error</button></div>
+              </div>
+              <div class="loglist">
+
+                <div class="lrow"><div class="when">2:42 PM</div><div class="lvl info">Info</div><div class="lbody"><div class="lmsg"><span class="lcat">capture</span>Copied 4 bytes from VS Code · text.</div></div></div>
+
+                <div class="lrow"><div class="when">2:40 PM</div><div class="lvl info">Info</div><div class="lbody"><div class="lmsg"><span class="lcat">capture</span>Detected new screenshot image.png in ~/Desktop.</div></div></div>
+
+                <div class="lrow"><div class="when">2:35 PM</div><div class="lvl debug">Debug</div><div class="lbody"><div class="lmsg"><span class="lcat">capture</span>Skipped copy from 1Password · concealed marker.</div></div></div>
+
+                <div class="lrow"><div class="when">2:31 PM</div><div class="lvl info">Info</div><div class="lbody"><div class="lmsg"><span class="lcat">capture</span>Purged 12 expired clips on the panel-open cadence.</div></div></div>
+
+                <div class="lrow"><div class="when">2:28 PM</div><div class="lvl info">Info</div><div class="lbody"><div class="lmsg"><span class="lcat">settings</span>Setting changed: history limit 200 to 500.</div></div></div>
+
+                <div class="lrow notice"><div class="when">2:18 PM</div><div class="lvl warn">Warn</div><div class="lbody">
+                  <div class="ln-head"><span class="ln-ic alert"><svg><use href="#i-folder"/></svg></span><span class="ln-title">Folder access needed</span><span class="nstate active">Active</span></div>
+                  <div class="ln-msg">CopyNest can't read <b>~/Pictures/Screenshots</b>, so new screenshots there aren't captured.</div>
+                  <div class="lactions">
+                    <button class="btn sm prom">Grant Access…</button>
+                    <button class="btn sm">Stop watching</button>
+                    <button class="btn sm">Turn off folder watching</button>
+                  </div>
+                </div></div>
+
+                <div class="lrow notice"><div class="when">1:47 PM</div><div class="lvl info">Info</div><div class="lbody">
+                  <div class="ln-head"><span class="ln-ic warn"><svg><use href="#i-warn"/></svg></span><span class="ln-title">Screenshots not saved</span><span class="cbadge">×3</span><span class="nstate snoozed">Snoozed</span></div>
+                  <div class="ln-msg">An image from <b>Shottr</b> was over the 10 MB capture limit and wasn't saved.</div>
+                  <div class="lactions">
+                    <button class="btn sm">Don't show again</button>
+                    <button class="btn sm done"><svg><use href="#i-check"/></svg> Raised limit</button>
+                    <button class="btn sm">Disable capture</button>
+                    <span class="chose"><svg><use href="#i-check"/></svg> You raised the limit · 1:49 PM</span>
+                  </div>
+                </div></div>
+
+                <div class="lrow"><div class="when">1:30 PM</div><div class="lvl warn">Warn</div><div class="lbody"><div class="lmsg"><span class="lcat">folder</span>Re-resolved a stale security-scoped bookmark for Downloads.</div></div></div>
+
+                <div class="lrow notice"><div class="when">11:02 AM</div><div class="lvl warn">Warn</div><div class="lbody">
+                  <div class="ln-head"><span class="ln-ic alert"><svg><use href="#i-folder"/></svg></span><span class="ln-title">Folder access needed</span><span class="nstate resolved">Resolved</span></div>
+                  <div class="ln-msg">CopyNest couldn't read <b>~/Desktop</b>. You removed it from the watch list.</div>
+                  <div class="lactions">
+                    <button class="btn sm off">Grant Access…</button>
+                    <button class="btn sm done"><svg><use href="#i-check"/></svg> Stopped watching</button>
+                    <button class="btn sm off">Turn off folder watching</button>
+                    <span class="chose"><svg><use href="#i-check"/></svg> You stopped watching · 11:03 AM</span>
+                  </div>
+                </div></div>
+
+                <div class="lrow"><div class="when">10:58 AM</div><div class="lvl err">Error</div><div class="lbody"><div class="lmsg"><span class="lcat">store</span>Store write failed (disk full). One clip was dropped.</div></div></div>
+
+                <div class="lrow notice"><div class="when">10:20 AM</div><div class="lvl err">Error</div><div class="lbody">
+                  <div class="ln-head"><span class="ln-ic alert"><svg><use href="#i-x"/></svg></span><span class="ln-title">Screenshot not captured</span><span class="nstate closed">Closed</span></div>
+                  <div class="ln-msg">CopyNest couldn't read the image data, so it wasn't saved.</div>
+                  <div class="lactions">
+                    <button class="btn sm">Disable capture</button>
+                    <span class="chose"><svg><use href="#i-x"/></svg> Closed (✕) · 10:21 AM (returns if it happens again)</span>
+                  </div>
+                </div></div>
+
+                <div class="lrow"><div class="when">9:30 AM</div><div class="lvl info">Info</div><div class="lbody"><div class="lmsg"><span class="lcat">crypto</span>Master key unwrapped via the Secure Enclave.</div></div></div>
+
+                <div class="lrow"><div class="when">9:30 AM</div><div class="lvl info">Info</div><div class="lbody"><div class="lmsg"><span class="lcat">app</span>Launched v0.3.1 (build 412) · debug.</div></div></div>
+
+                <div class="lrow"><div class="when">9:30 AM</div><div class="lvl debug">Debug</div><div class="lbody"><div class="lmsg"><span class="lcat">app</span>Debug flags: screen-capture opt-in off · pasteboard-privacy preview on · test store off.</div></div></div>
+
+              </div>
+              <div class="logs-foot">
+                <span class="buildchip debug">DEBUG</span>
+                <span class="retain">Keeping last 2,000 entries · 90 days · all levels</span>
+                <span class="grow"></span>
+                <button class="btn sm"><svg class="icon-sm"><use href="#i-save"/></svg> Export…</button>
+                <button class="btn sm danger"><svg class="icon-sm"><use href="#i-trash"/></svg> Clear all…</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- B — GROUPED -->
+      <div class="variant-pane" data-group="logs" data-variant="grouped">
+        <div class="win settings">
+          <div class="win-bar"><div class="traffic"><i class="r"></i><i class="y"></i><i class="g"></i></div><div class="win-title">Settings</div></div>
+          <div class="settings-body">
+            <nav class="s-side">
+              <div class="item"><span class="sicon gen"><svg><use href="#i-gear"/></svg></span><span class="lbl">General</span></div>
+              <div class="item"><span class="sicon" style="background:linear-gradient(160deg,#7a78f0,#5e5ce6)"><svg><use href="#i-sliders"/></svg></span><span class="lbl">View</span></div>
+              <div class="item"><span class="sicon cap"><svg><use href="#i-clipboard"/></svg></span><span class="lbl">Capture</span></div>
+              <div class="item"><span class="sicon sec"><svg><use href="#i-lock"/></svg></span><span class="lbl">Security</span></div>
+              <div class="item"><span class="sicon sync"><svg><use href="#i-icloud"/></svg></span><span class="lbl">Sync</span></div>
+              <div class="item"><span class="sicon keys"><svg><use href="#i-keyboard"/></svg></span><span class="lbl">Keyboard</span></div>
+              <div class="item" aria-selected="true"><span class="sicon logs"><svg><use href="#i-list"/></svg></span><span class="lbl">Logs</span></div>
+            </nav>
+            <div class="s-content logs">
+              <div class="logs-head"><h2>Logs</h2><div class="sub">Notifications stay interactive; the app log is read-only diagnostics. Metadata only.</div></div>
+              <div class="logs-toolbar">
+                <div class="field"><svg class="icon-sm"><use href="#i-search"/></svg><input placeholder="Search messages…" readonly></div>
+                <div class="seg"><button aria-selected="true">All</button><button>Info</button><button>Warn</button><button>Error</button></div>
+              </div>
+              <div class="logs-scroll">
+
+                <div class="glabel">Notifications <span class="cnt">· 4</span><span class="grow"></span><button class="btn sm plain">Clear notifications</button></div>
+                <div class="group">
+                  <div class="lrow notice"><div class="lvl warn">Warn</div><div class="lbody">
+                    <div class="ln-head"><span class="ln-ic alert"><svg><use href="#i-folder"/></svg></span><span class="ln-title">Folder access needed</span><span class="nstate active">Active</span><span class="grow"></span><span class="lmeta">2:18 PM</span></div>
+                    <div class="ln-msg">CopyNest can't read <b>~/Pictures/Screenshots</b>, so new screenshots there aren't captured.</div>
+                    <div class="lactions"><button class="btn sm prom">Grant Access…</button><button class="btn sm">Stop watching</button><button class="btn sm">Turn off folder watching</button></div>
+                  </div></div>
+                  <div class="lrow notice"><div class="lvl info">Info</div><div class="lbody">
+                    <div class="ln-head"><span class="ln-ic warn"><svg><use href="#i-warn"/></svg></span><span class="ln-title">Screenshots not saved</span><span class="cbadge">×3</span><span class="nstate snoozed">Snoozed</span><span class="grow"></span><span class="lmeta">1:47 PM</span></div>
+                    <div class="ln-msg">An image from <b>Shottr</b> was over the 10 MB capture limit and wasn't saved.</div>
+                    <div class="lactions"><button class="btn sm">Don't show again</button><button class="btn sm done"><svg><use href="#i-check"/></svg> Raised limit</button><button class="btn sm">Disable capture</button><span class="chose"><svg><use href="#i-check"/></svg> You raised the limit · 1:49 PM</span></div>
+                  </div></div>
+                  <div class="lrow notice"><div class="lvl warn">Warn</div><div class="lbody">
+                    <div class="ln-head"><span class="ln-ic alert"><svg><use href="#i-folder"/></svg></span><span class="ln-title">Folder access needed</span><span class="nstate resolved">Resolved</span><span class="grow"></span><span class="lmeta">11:02 AM</span></div>
+                    <div class="ln-msg">CopyNest couldn't read <b>~/Desktop</b>. You removed it from the watch list.</div>
+                    <div class="lactions"><button class="btn sm off">Grant Access…</button><button class="btn sm done"><svg><use href="#i-check"/></svg> Stopped watching</button><button class="btn sm off">Turn off folder watching</button><span class="chose"><svg><use href="#i-check"/></svg> You stopped watching · 11:03 AM</span></div>
+                  </div></div>
+                  <div class="lrow notice"><div class="lvl err">Error</div><div class="lbody">
+                    <div class="ln-head"><span class="ln-ic alert"><svg><use href="#i-x"/></svg></span><span class="ln-title">Screenshot not captured</span><span class="nstate closed">Closed</span><span class="grow"></span><span class="lmeta">10:20 AM</span></div>
+                    <div class="ln-msg">CopyNest couldn't read the image data, so it wasn't saved.</div>
+                    <div class="lactions"><button class="btn sm">Disable capture</button><span class="chose"><svg><use href="#i-x"/></svg> Closed (✕) · 10:21 AM (returns if it happens again)</span></div>
+                  </div></div>
+                </div>
+
+                <div class="glabel gap">App log <span class="cnt">· 5</span><span class="grow"></span><button class="btn sm plain">Clear app log</button></div>
+                <div class="group console">
+                  <div class="cline"><span class="ct">2:31 PM</span><span class="cl info">●</span><span class="cc">capture</span><span class="cm">Purged 12 expired clips on the panel-open cadence.</span></div>
+                  <div class="cline"><span class="ct">1:30 PM</span><span class="cl warn">●</span><span class="cc">folder</span><span class="cm">Re-resolved a stale security-scoped bookmark for Downloads.</span></div>
+                  <div class="cline"><span class="ct">10:58 AM</span><span class="cl err">●</span><span class="cc">store</span><span class="cm">Store write failed (disk full). One clip was dropped.</span></div>
+                  <div class="cline"><span class="ct">9:30 AM</span><span class="cl info">●</span><span class="cc">crypto</span><span class="cm">Master key unwrapped via the Secure Enclave.</span></div>
+                  <div class="cline"><span class="ct">9:30 AM</span><span class="cl info">●</span><span class="cc">app</span><span class="cm">Launched — v0.3.1 (build 412).</span></div>
+                </div>
+
+              </div>
+              <div class="logs-foot">
+                <span class="buildchip debug">DEBUG</span>
+                <span class="retain">Keeping last 2,000 entries · 90 days · all levels</span>
+                <span class="grow"></span>
+                <button class="btn sm"><svg class="icon-sm"><use href="#i-save"/></svg> Export…</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- C — CONSOLE + DETAIL -->
+      <div class="variant-pane" data-group="logs" data-variant="console">
+        <div class="win settings">
+          <div class="win-bar"><div class="traffic"><i class="r"></i><i class="y"></i><i class="g"></i></div><div class="win-title">Settings</div></div>
+          <div class="settings-body">
+            <nav class="s-side">
+              <div class="item"><span class="sicon gen"><svg><use href="#i-gear"/></svg></span><span class="lbl">General</span></div>
+              <div class="item"><span class="sicon" style="background:linear-gradient(160deg,#7a78f0,#5e5ce6)"><svg><use href="#i-sliders"/></svg></span><span class="lbl">View</span></div>
+              <div class="item"><span class="sicon cap"><svg><use href="#i-clipboard"/></svg></span><span class="lbl">Capture</span></div>
+              <div class="item"><span class="sicon sec"><svg><use href="#i-lock"/></svg></span><span class="lbl">Security</span></div>
+              <div class="item"><span class="sicon sync"><svg><use href="#i-icloud"/></svg></span><span class="lbl">Sync</span></div>
+              <div class="item"><span class="sicon keys"><svg><use href="#i-keyboard"/></svg></span><span class="lbl">Keyboard</span></div>
+              <div class="item" aria-selected="true"><span class="sicon logs"><svg><use href="#i-list"/></svg></span><span class="lbl">Logs</span></div>
+            </nav>
+            <div class="s-content logs">
+              <div class="logs-toolbar">
+                <div class="field"><svg class="icon-sm"><use href="#i-search"/></svg><input placeholder="Search messages…" readonly></div>
+                <div class="seg"><button aria-selected="true">All</button><button>Notices</button><button>App</button></div>
+                <div class="seg"><button aria-selected="true">All</button><button>Info</button><button>Warn</button><button>Error</button></div>
+              </div>
+              <div class="logs-split">
+                <div class="colL console pick">
+                  <div class="cline"><span class="ct">2:31 PM</span><span class="cl info">●</span><span class="cc">capture</span><span class="cm">Purged 12 expired clips.</span></div>
+                  <div class="cline"><span class="ct">2:18 PM</span><span class="cl warn">●</span><span class="cc">notice</span><span class="cm">Folder access needed — Screenshots</span><span class="cn">N</span></div>
+                  <div class="cline"><span class="ct">1:47 PM</span><span class="cl info">●</span><span class="cc">notice</span><span class="cm">Screenshots not saved ×3</span><span class="cn">N</span></div>
+                  <div class="cline"><span class="ct">1:30 PM</span><span class="cl warn">●</span><span class="cc">folder</span><span class="cm">Re-resolved bookmark for Downloads.</span></div>
+                  <div class="cline sel"><span class="ct">11:02 AM</span><span class="cl warn">●</span><span class="cc">notice</span><span class="cm">Folder access needed — Desktop</span><span class="cn">N</span></div>
+                  <div class="cline"><span class="ct">10:58 AM</span><span class="cl err">●</span><span class="cc">store</span><span class="cm">Store write failed (disk full).</span></div>
+                  <div class="cline"><span class="ct">10:20 AM</span><span class="cl err">●</span><span class="cc">notice</span><span class="cm">Screenshot not captured</span><span class="cn">N</span></div>
+                  <div class="cline"><span class="ct">9:30 AM</span><span class="cl info">●</span><span class="cc">crypto</span><span class="cm">Master key unwrapped (Secure Enclave).</span></div>
+                  <div class="cline"><span class="ct">9:30 AM</span><span class="cl info">●</span><span class="cc">app</span><span class="cm">Launched — v0.3.1 (build 412).</span></div>
+                </div>
+                <div class="logdetail">
+                  <div class="d-head"><span class="ln-ic alert"><svg><use href="#i-folder"/></svg></span><div><h3>Folder access needed</h3><div class="d-sub">watchedFolderAccessLost · permission</div></div><span class="grow"></span><span class="nstate resolved">Resolved</span></div>
+                  <div class="d-msg">CopyNest couldn't read <b>~/Desktop</b>, so new screenshots there weren't captured. You removed the folder from the watch list, which cleared the condition.</div>
+                  <div class="d-section">Actions</div>
+                  <div class="lactions">
+                    <button class="btn sm off">Grant Access…</button>
+                    <button class="btn sm done"><svg><use href="#i-check"/></svg> Stopped watching</button>
+                    <button class="btn sm off">Turn off folder watching</button>
+                  </div>
+                  <div class="d-section">Timeline</div>
+                  <ul class="tl">
+                    <li><span class="tl-dot warn"></span><div class="te"><b>Fired</b> — startup access check failed<small>Today · 11:02 AM</small></div></li>
+                    <li><span class="tl-dot act"></span><div class="te"><b>You chose</b> Stop watching<small>Today · 11:03 AM</small></div></li>
+                    <li><span class="tl-dot ok"></span><div class="te"><b>Resolved</b> — folder no longer watched<small>Today · 11:03 AM</small></div></li>
+                  </ul>
+                  <div class="d-section">Related app events</div>
+                  <div class="d-related console">
+                    <div class="cline"><span class="ct">11:02 AM</span><span class="cl warn">●</span><span class="cc">folder</span><span class="cm">Bookmark resolve returned nil.</span></div>
+                    <div class="cline"><span class="ct">11:03 AM</span><span class="cl info">●</span><span class="cc">folder</span><span class="cm">Removed Desktop from watch list.</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="logs-foot">
+                <span class="buildchip debug">DEBUG</span>
+                <span class="retain">Keeping last 2,000 entries · 90 days · all levels</span>
+                <span class="grow"></span>
+                <button class="btn sm"><svg class="icon-sm"><use href="#i-save"/></svg> Export…</button>
+                <button class="btn sm danger"><svg class="icon-sm"><use href="#i-trash"/></svg> Clear all…</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+    <p class="note"><b>Interactive notices.</b> A logged notice keeps the same action buttons as the live notification. An action you already used is shown disabled with a check (and the chosen action is spelled out); actions that no longer apply are dimmed. Active notices stay fully clickable so you can still act from the log.</p>
+  </section>
+
+  <div class="divider"></div>
+
+  <p class="note" style="max-width:680px">
+    <b>Build-variable retention.</b> Debug builds keep more and log everything (e.g. 2,000 entries / 90 days, all levels). Release builds keep less and floor the level at Info (e.g. 500 entries / 30 days, Info+). The <code>DEBUG</code> / <code>RELEASE</code> chip and the retention line in the footer reflect the active policy; the level filter can't drop below the build's floor.
+    <br><br>
+    <b>Privacy.</b> Every row is metadata only (kind, action, level, category, folder/app name, byte cap). No clipboard content is ever stored or shown, and Export writes the same metadata-only snapshot. Maps to a new <code>CopyNestCore/Logging/{LogEntry,LogStore,AppLog}.swift</code> + a <code>LogsTab</code> in <code>Settings/SettingsView.swift</code>; see <code>docs/plan/feature-16-notice-log-store.md</code> and <code>docs/plan/ui-19-settings-logs.md</code>. Status: <b style="color:var(--label-2)">PLANNED · proposed</b>.
   </p>
 </main></section>
 <script data-inlined="app.js">

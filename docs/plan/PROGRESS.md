@@ -56,7 +56,7 @@ honoring every cross-track dependency.
 | 31 | ui-17 Inline Move to Secure shield + Secrets-filter follow | U | U3, U7, F14 | todo |
 | 32 | feature-15 Generic notice engine (actions as data) | F | none (rebuilds ui-12 core) | todo |
 | 33 | feature-16 Notice + app log store | F | F15 | todo |
-| 34 | ui-18 Notice rendering across surfaces (click→popover, truncation, close-vs-retrigger) | U | F15, U8 | todo |
+| 34 | ui-18 Notice rendering across surfaces (click→popover no auto-dismiss, truncation, Later-clears-badge vs ✕-removes-from-list) | U | F15, U8 | todo |
 | 35 | ui-19 Settings ▸ Logs section (metadata-only audit view) | U | F16, U9 | todo |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
@@ -1651,23 +1651,34 @@ A four-plan rebuild of the ui-12 notice system into a generic, extensible engine
 extend its shipped code. Build order: F15 → F16 / U18 → U19 (U18 and F16 both need only
 F15; U19 needs F16). One at a time, on `dev`.
 
+**Spec refinement (2026-06-27) — icon-warning lifecycle.** The dismiss model was split into
+two gestures and decoupled from opening: clicking opens the popover without dismissing;
+"Later" (`snooze`) clears the menu-bar icon badge but keeps the notice in the menu/history;
+✕ (`dismiss`) removes it from the menu/history; both stay re-triggerable (the icon re-flags
+on the next trigger), and every action is logged. F15/F16/U18/U19 and the design docs were
+updated to match. Plans stay `todo` (not yet built).
+
 - **feature-15 Generic notice engine** (`feature-15-notice-engine.md`) — moves the per-kind
   action list out of `NoticeActionButtons`' switch into `UserNotice.actions` data
   (`NoticeActionDescriptor`), keeping the `NoticeAction` enum as the dispatch contract. Adds
-  the dismiss / retrigger / resolve state model: `acknowledge` (click + ✕, removed from
-  compact surfaces but re-triggerable) distinct from `suppress` (advisory-only mute) and
-  `resolve` (condition cleared). Core stays UI-free; suppress guard + metadata-only invariant
-  unchanged.
+  the four-state lifecycle active / snoozed / closed / resolved: `snooze` ("Later" — clears
+  the menu-bar icon badge but keeps the notice in the menu/history) and `dismiss` (✕ — removes
+  it from the menu/history, keeps it in the popover inbox), both re-triggerable, distinct from
+  `suppress` (advisory-only mute) and `resolve` (condition cleared). The icon badge now derives
+  from the Active slice only (`NoticeDecision.badge` / `badgeSeverity`). Core stays UI-free;
+  suppress guard + metadata-only invariant unchanged.
 - **feature-16 Notice + app log store** (`feature-16-notice-log-store.md`) — a metadata-only
-  `LogStore` (new `notice_log` GRDB table in the existing DB) recording every notice + action
-  + selected app log/errors, with count+age retention and clear/export. Plaintext at rest
-  (no entry is sensitive; SQLCipher/feature-10 covers it later). `NoticeCenter` emits via an
+  `LogStore` (new `app_log` GRDB table in the existing DB) recording every notice and EVERY
+  action taken on it (post/re-trigger, open, snooze, dismiss, suppress, resolve, each dispatched
+  action) plus selected app log/errors, with count+age retention and clear/export. Plaintext at
+  rest (no entry is sensitive; SQLCipher/feature-10 covers it later). `NoticeCenter` emits via an
   injected `onLog` sink so Core stays decoupled.
 - **ui-18 Notice rendering across surfaces** (`ui-18-notice-rendering.md`) — renders
-  `notice.actions` generically in popover (full labels), menu rows and history rows
-  (truncated + tooltip); click opens the popover focused on the notice and removes it from the
-  compact surfaces immediately; ✕ acknowledges (re-triggerable) vs "Don't show again"
-  (suppress).
+  `notice.actions` generically (plus the new "Later" button) in popover (full labels), menu rows
+  and history rows (truncated + tooltip); click opens the popover focused on the notice WITHOUT
+  removing it (no auto-dismiss); "Later" (`snooze`) clears the icon badge but keeps it listed, ✕
+  (`dismiss`) removes it from the menu/history, both re-triggerable, vs "Don't show again"
+  (suppress). Badge = Active slice; menu/history = Active ∪ Snoozed; popover = inbox.
 - **ui-19 Settings ▸ Logs section** (`ui-19-settings-logs.md`) — a new `SettingsSection.logs`
   (appended last to preserve the persisted selection) listing notices + actions + app
   log/errors newest-first, with level/source filters, search, clear, and export. Metadata
@@ -1675,13 +1686,22 @@ F15; U19 needs F16). One at a time, on `dev`.
 
 **Resolved open questions** (from the rebuild spec; recommendations baked into the plans,
 overridable before the Mode C build):
-1. *Click vs close semantics* — both `acknowledge`: removed from compact surfaces, kept in
-   the popover inbox + Logs, re-activated when the trigger re-posts. Not a session-only wipe
-   and not a permanent suppress; the same per-occurrence dismissal the permission notices
-   already use across launches.
-2. *Logs retention / encryption* — metadata only; plaintext at rest in a `notice_log` table
-   in the existing DB (SQLCipher covers it later); cap by count (~500) + age (~90 days),
-   purged on the existing cadence; clear + export (metadata file) actions.
+1. *Click vs Later vs close semantics* (refined 2026-06-27 per the icon-warning lifecycle
+   request) — three distinct gestures, not one `acknowledge`:
+   - **Click** opens the popover focused on the notice but does NOT dismiss it: it stays
+     Active, the icon badge stays lit, and it stays in the menu/history. (Revises the spec's
+     original req 1 "remove on open".)
+   - **"Later"** (`snooze`) clears the menu-bar icon badge but KEEPS the notice in the
+     menu/history (and popover). The icon re-flags when the trigger re-posts.
+   - **✕** (`dismiss`) removes the notice from the menu/history; it stays in the popover inbox
+     this session and re-appears (badge re-lit) when the trigger re-posts.
+   Both Later and ✕ are per-occurrence and re-triggerable, never a suppress. Surface slices:
+   badge = Active only; menu/history = Active ∪ Snoozed; popover inbox = Active ∪ Snoozed ∪
+   Closed-this-session; Logs = everything. Every gesture is logged (F16).
+2. *Logs retention / encryption* — metadata only; plaintext at rest in an `app_log` table
+   in the existing DB (SQLCipher covers it later); cap by count + age (build-keyed:
+   ~2,000/90d DEBUG, ~500/30d RELEASE), purged on the existing cadence; clear + export
+   (metadata file) actions.
 3. *App-log source / levels* — introduce a thin in-app `AppLog` sink the existing call sites
    also write to (do not read back `OSLogStore`); three levels Info / Warning / Error mapped
    from the codebase's current `.info` / `.error` plus a new `.warning`.

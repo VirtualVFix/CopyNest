@@ -80,7 +80,7 @@ These come from [`docs/ui/ux-design.html`](ui/ux-design.html); see [`docs/featur
 - **Update notes.** A `lastSeenVersion` vs `CFBundleShortVersionString` check that shows What's New after an update (window / popover / banner), with a "never auto-popup" opt-out that keeps the menu item and icon badge. Bundled notes, no fetch. Absent.
 - **Custom About + Acknowledgements.** Replaces `orderFrontStandardAboutPanel` with a SwiftUI panel carrying the security line and the GPL acknowledgements sheet. Absent.
 - **Menu-bar icon states + rich popover.** Layered icon overlays (capturing / locked / sync / update) and a popover replacing the plain `NSMenu`, with the last clip and a quick row. Absent.
-- **User notifications.** Two in-app notice kinds (ui-12): an **advisory** when a clip is skipped (the 10 MB image cap, the notification §4 already promises; suppressible) and a **permission** notice when a watched screenshot folder loses access (never suppressible). A pure `NoticeDecision` + a `@MainActor NoticeCenter`; surfaces are a menu-bar badge, a menu row, a popover card, and a panel banner. `AppSettings.suppressedNotices` backs "Don't show this again" for advisory kinds only: a permission kind is guard-rejected so it can't be muted into a broken feature. No new permission, no clipboard content in a notice. Shipped (ui-12). **Rebuild planned** (feature-15 / feature-16 / ui-18 / ui-19): a generic engine where each kind declares its actions as data (no per-kind UI switch), actions render across popover/menu/history with truncation, clicking a notice opens the popover and removes it from the compact surfaces (re-triggerable via a `acknowledge` state distinct from `suppress`), and a metadata-only Logs store + Settings ▸ Logs section records every notice and action. Spec: `docs/prompts/prompts.md` "Notification rebuild".
+- **User notifications.** Two in-app notice kinds (ui-12): an **advisory** when a clip is skipped (the 10 MB image cap, the notification §4 already promises; suppressible) and a **permission** notice when a watched screenshot folder loses access (never suppressible). A pure `NoticeDecision` + a `@MainActor NoticeCenter`; surfaces are a menu-bar badge, a menu row, a popover card, and a panel banner. `AppSettings.suppressedNotices` backs "Don't show this again" for advisory kinds only: a permission kind is guard-rejected so it can't be muted into a broken feature. No new permission, no clipboard content in a notice. Shipped (ui-12). **Rebuild planned** (feature-15 / feature-16 / ui-18 / ui-19): a generic engine where each kind declares its actions as data (no per-kind UI switch), actions render across popover/menu/history with truncation, and an active/snoozed/closed/resolved lifecycle where clicking opens the popover without dismissing, "Later" (`snooze`) clears the menu-bar icon badge but keeps the notice in the menu/history, and ✕ (`dismiss`) removes it from the menu/history (both re-triggerable, the badge re-flags on the next trigger, distinct from `suppress`). A metadata-only Logs store + Settings ▸ Logs section records every notice and every action taken on it. Spec: `docs/prompts/prompts.md` "Notification rebuild".
 
 ### Build & layout (actual)
 
@@ -477,6 +477,16 @@ hard-code `.none`, so the opt-in keeps covering "all UI".
 
 - **No telemetry by default.**
 - Local rotating OSLog logs scrubbed of payload content (IDs + sizes only).
+- **In-app activity log (feature-16 / ui-19).** A metadata-only `LogStore` in the
+  history DB records the important app actions (captures/pastes, expiries, security
+  events, behavior-changing settings, startup with version) and every notice plus
+  the action taken, surfaced read-only in Settings ▸ Logs as a newest-first
+  Timeline. Metadata only by construction: a capture line carries the source app,
+  type, byte size, and (for files) filenames, never the clipboard payload. Retention
+  and the recorded level floor are build-keyed: DEBUG keeps ~2,000 entries / 90 days
+  at all levels; RELEASE keeps ~500 / 30 days and floors at Info. Plaintext at rest
+  (no entry is sensitive); SQLCipher (§6 / feature-10) covers it for free once it
+  lands.
 - Crash reporting: Apple's first-party reporter only, opt-in, no payload symbolication.
 
 ---

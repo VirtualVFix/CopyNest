@@ -5,8 +5,8 @@ description: >-
   "Plan loop" prescribes. IMPORTANT vocabulary: the word "design" ALWAYS means a
   rendered HTML mockup under docs/ui/, never a markdown plan file. Three modes.
   (A) DESIGN (HTML only): "create design", "design X", "mock up X", "show me
-  variants", "build a gallery" → build HTML variants under docs/ui/ (a surface
-  source + the gallery), render them, and STOP for approval. Do NOT write plan
+  variants", "build a gallery" → build HTML variants as a new section in
+  docs/ui/gallery.html, render them, and STOP for approval. Do NOT write plan
   files or edit the markdown design docs in this mode. (B) DESIGN + PLANS: "create
   design AND feature plans", "design X and plan it", "write the plans for the
   approved design" → the HTML design (A) → approval → promote to ux-design.html,
@@ -49,7 +49,7 @@ want before starting. Don't blend modes in one run.
 
 | Mode | User says | Produces |
 |---|---|---|
-| **A — Design (HTML only)** | "create design", "design X", "mock up X", "show me variants", "build a gallery" | HTML variants under `docs/ui/`, rendered → **STOP for approval**. No plans, no markdown design-doc edits. |
+| **A — Design (HTML only)** | "create design", "design X", "mock up X", "show me variants", "build a gallery" | A new variant section in `docs/ui/gallery.html`, rendered → **STOP for approval**. No standalone file, no plans, no markdown design-doc edits. |
 | **B — Design + plans** | "create design **and** feature plans", "design X and plan it", "write the plans for the approved design" | the HTML design (Mode A, unless already approved) → approval → promote to `ux-design.html` + light `docs/plan/*.md` files + doc updates |
 | **C — Implement** | "implement the plans", "run the plan loop", "build feature-07 / ui-12", "execute the selected plans" | code, tests, review, commit, updated ledger — one plan at a time |
 
@@ -103,16 +103,24 @@ language, and stop. Do NOT write plans, do NOT edit the markdown design docs, do
 NOT touch the ledger. The only output is HTML the user can open and judge. Don't
 invent a new visual language; extend the one in `ux-design.html`.
 
-1. **Explore variants.** Build a few distinct variants of the addition in HTML,
-   reusing the patterns, tokens, and spacing already in `docs/ui/ux-design.html`
-   and `docs/ui/assets/styles.css`. Put them either in a self-contained surface
-   source file under `docs/ui/` (the `panel.html` / `settings.html` per-surface
-   pattern — openable on its own) or in `docs/ui/gallery.html` (the
-   variant-comparison surface, assembled by `build-single.py`). Inline the shared
-   assets (`docs/ui/build.py`) so the file opens via `file://` (macOS blocks
-   cross-file `file://` navigation inside the Google Drive folder). The
-   `docs/ui/*.py` builders are churny and Drive sync rewrites files, so OPEN the
-   result and confirm it actually renders before handing it over.
+1. **Explore variants — IN `docs/ui/gallery.html`.** Build a few distinct variants
+   of the addition and add them as a **new `<section class="page" id="...">` inside
+   `docs/ui/gallery.html`**, reusing the patterns, tokens, and spacing already in
+   that file and `docs/ui/assets/styles.css`. Do NOT create a separate standalone
+   `.html` file for the variants — the gallery is the one variant-comparison surface
+   and the only place they belong. Match the existing section shape: a
+   `stage-head`, then `block` sections whose varying parts use the
+   `.variants` / `.variant-bar[data-group="..."]` / `.variant-pane` switcher
+   (the inlined `app.js` drives it from the `data-variant` / `data-pick` attrs),
+   plus a home-grid `card-link` so the section is reachable. Scope any new
+   page-local CSS to your section id (e.g. `#yourid .foo {}`) and append it as its
+   own `<style>` block so it can't clobber other surfaces. **`gallery.html` is
+   hand-maintained:** `build-single.py` is stale (it reads a missing `index.html`
+   and its `PAGES` list no longer matches the file), and `build-design.py` only
+   writes `ux-design.html`, so edit `gallery.html` directly and do not run a
+   builder over it. Drive sync rewrites files, and Playwright blocks `file://`,
+   so to confirm it renders serve the folder (`python3 -m http.server` in
+   `docs/ui/`) and open `gallery.html#yourid` before handing it over.
 2. **STOP for approval.** Show the user the variants and wait. This is a hard gate
    and the end of Mode A. Do not promote to `ux-design.html`, edit other docs, or
    write plans. Use `AskUserQuestion` if a clean pick helps. If the user then asks

@@ -565,10 +565,16 @@ declares its actions as data (`NoticeActionDescriptor` on `UserNotice`, no per-k
 switch); actions render across popover/menu/history with label truncation; a notice click
 opens the popover and removes it from the compact surfaces, re-triggerable via a new
 `acknowledge` state kept distinct from `suppress`; and a metadata-only `LogStore`
-(`CopyNestCore/Logging/`) plus a Settings ▸ Logs section records every notice + action +
-selected app log/errors. Same invariants: metadata only (the Logs too), no permission kind
-in `suppressedNotices`, Core UI-free with injectable handlers/sinks. See the plan files and
-`docs/plan/PROGRESS.md`.
+(`CopyNestCore/Logging/`) plus a Settings ▸ Logs section (the chosen **Timeline**
+layout, `ux-design.html` §16) records the important app actions (captures/pastes,
+expiries, security events, behavior-changing settings, startup with version) and
+every notice + action taken. In the Logs view a logged notice stays interactive: the
+action already used is disabled and the chosen one shown, and a lifecycle pill reads
+Active / Snoozed / Closed / Resolved. Retention + the recorded level floor are build-keyed
+(DEBUG ~2,000/90d, all levels; RELEASE ~500/30d, floored at Info). Same invariants:
+metadata only (a capture line carries source / type / size / filenames, never the
+payload), no permission kind in `suppressedNotices`, Core UI-free with injectable
+handlers/sinks. See the plan files and `docs/plan/PROGRESS.md`.
 
 ---
 

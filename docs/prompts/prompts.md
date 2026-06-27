@@ -320,12 +320,14 @@ surface (popover, menu, history panel), and is recorded in a new Logs view.
 
 ### Requirements
 
-1. **Click opens the popover, then the notice leaves the compact surfaces.**
+1. **Click opens the popover; "Later" clears the icon, keeps it listed.**
+   (Refined 2026-06-27 — supersedes the original "immediately disappears on click".)
    Clicking a notice in the menu or history list opens the main popover window
-   focused on that notice. Once opened, the notice is immediately removed from
-   the menu and the history list (it lives in the popover from then on, and in
-   the Logs). Define precisely what "removed" means: dismissed for this session
-   vs. resolved permanently (see open questions).
+   focused on that notice, but does NOT dismiss it: it stays in the menu and
+   history with the menu-bar icon badge still lit. Pressing **"Later"** clears the
+   icon badge (the icon stops warning) but KEEPS the notice in the menu and history;
+   it stays that way until the same trigger fires again, which re-lights the icon.
+   "Later" is a soft snooze of the icon, not a hide.
 
 2. **Generic core + per-notice customization.** Move action definitions out of
    the view and into the notice model. A notice kind should declare its own
@@ -342,12 +344,21 @@ surface (popover, menu, history panel), and is recorded in a new Logs view.
    Screen...`) rather than dropping buttons or wrapping. Full label stays in the
    popover and on hover/tooltip.
 
-4. **Close vs. retrigger.** The close button (`x` in the menu / history row)
-   dismisses the notice from view, but does NOT permanently suppress it: the same
-   notice can reappear when its trigger fires again (e.g. screen-capture-from-
-   folder permission is still needed). Keep this distinct from "Don't show
-   again", which is the existing suppression path and must stay blocked for
-   permission kinds (`NoticeCenter.suppress` guard — release blocker if violated).
+4. **Close vs. Later vs. suppress.** The close button (`x` in the menu / history /
+   popover row) removes the notice from the menu and history (hides it), but does
+   NOT permanently suppress it: the same notice reappears when its trigger fires
+   again (e.g. screen-capture-from-folder permission is still needed). This is
+   distinct from **"Later"** (req 1: clears only the icon badge, keeps the notice
+   listed) and from **"Don't show again"** (the existing advisory-only suppression
+   path, which must stay blocked for permission kinds — `NoticeCenter.suppress`
+   guard, release blocker if violated). Both ✕ and Later are per-occurrence and
+   re-triggerable; only "Don't show again" mutes a kind.
+
+   Surface model: the menu-bar **icon badge** reflects the **Active** notices only;
+   the **menu row + history banner** show **Active + Snoozed** (Later); the
+   **popover inbox** holds Active + Snoozed + closed-this-session. Every gesture
+   (post, open, Later, ✕, suppress, resolve, re-trigger, each action) is recorded
+   in the Logs (req 5).
 
 5. **Settings ▸ Logs section.** Add a separate Logs section in Settings that
    lists every notice that fired, the user action taken on it (or none), plus
@@ -362,8 +373,11 @@ surface (popover, menu, history panel), and is recorded in a new Logs view.
   handlers injectable rather than reaching into AppKit from the core.
 
 ### Open questions to confirm before building
-- Req 1: when a notice is clicked and opened in the popover, is it gone from the
-  menu/history for the session only, or until re-triggered (req 4 semantics)?
+- ~~Req 1: when a notice is clicked and opened, is it gone from the menu/history?~~
+  **Resolved (2026-06-27):** clicking does NOT remove it. "Later" clears only the
+  icon badge (keeps it listed); ✕ removes it from the menu/history; both are
+  re-triggerable per occurrence (not a session-only wipe, not a suppress). See the
+  refined req 1 / req 4 above and `PROGRESS.md` open-question 1.
 - Logs retention: how long do log entries persist, and are they encrypted at rest
   like clips, or plaintext metadata? Is there a clear/export action?
 - Do app log messages and errors come from an existing logger, or does this

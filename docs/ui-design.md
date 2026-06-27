@@ -1068,12 +1068,27 @@ rebuild (spec: `docs/prompts/prompts.md` "Notification rebuild") generalizes it:
   and the history banner too, not just the popover; when space is tight the labels
   truncate (`Disable Screen...`) with the full label in a tooltip, never dropped or
   wrapped.
-- **Click → popover, then leave the compact surfaces.** Clicking a notice in the
-  menu or history opens the popover focused on it and immediately removes it from
-  the menu and history (it lives in the popover inbox + the Logs from then on). The
-  ✕ does the same dismissal WITHOUT suppressing — the same notice returns when its
-  trigger fires again. "Don't show again" stays the advisory-only suppress path.
-- **Settings ▸ Logs.** A new Settings section lists every notice that fired, the
-  action taken, and selected app log messages/errors — metadata only, newest-first,
-  with level/source filters, search, clear, and export. Backed by a metadata-only
-  `LogStore` (feature-16).
+- **Click opens, "Later" snoozes, ✕ closes.** Clicking a notice opens the popover
+  focused on it but does NOT dismiss it: it stays Active, the menu-bar icon badge
+  stays lit, and it stays in the menu and history. **"Later"** clears the icon badge
+  but keeps the notice in the menu and history (it stops nagging the icon without
+  hiding). **✕** removes it from the menu and history (it stays in the popover inbox
+  this session). Both are re-triggerable: the icon re-flags and the notice returns
+  when its trigger fires again. "Don't show again" stays the advisory-only suppress
+  path. The icon badge derives from the Active set only; the menu and history show
+  Active + Snoozed; the popover holds the inbox. Every gesture is logged (feature-16).
+- **Settings ▸ Logs (ui-19, chosen layout: Timeline).** A new Settings section: a
+  newest-first **Timeline** of the important app actions and notices, backed by a
+  metadata-only `LogStore` (feature-16). App rows are one line (timestamp, level
+  badge, category, message): captures and pastes (`Copied 4 bytes from VS Code ·
+  text`, `Detected new screenshot image.png in ~/Desktop`), expiries, security
+  events, behavior-changing settings, and startup with version. A notice row expands
+  inline and stays interactive: the same action buttons as the live notification,
+  with the action already taken disabled (and spelled out) and a lifecycle pill
+  (Active / Snoozed / Closed / Resolved). Filters by level (Info/Warning/Error, plus
+  Debug in DEBUG builds) and source (notice/app), search, Clear all, and Export…
+  (metadata only). Retention is build-keyed: DEBUG keeps more and logs every level
+  (~2,000 / 90 days); RELEASE keeps less and floors at Info (~500 / 30 days). It
+  holds no clipboard content (a capture line names only the source, type, size, and
+  filenames, never the payload), so it needs no screen-capture exclusion. Visual:
+  `ux-design.html` §16; all three layout options in `gallery.html` (`#logs`).

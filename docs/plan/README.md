@@ -53,7 +53,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Planned (start dormant, notify instead of prompting; defer SR detector + gate clipboard reads on consent) | U12, U13 |
 | 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Planned | U8 |
 | 17 | [Inline Move to Secure + filter follow](ui-17-inline-move-to-secure.md) | Planned | U3, U7, F14 |
-| 18 | [Notice rendering across surfaces](ui-18-notice-rendering.md) | Planned (notice rebuild; click-to-popover, truncation, close-vs-retrigger) | F15, U8 |
+| 18 | [Notice rendering across surfaces](ui-18-notice-rendering.md) | Planned (notice rebuild; click→popover without auto-dismiss, truncation, Later-clears-badge vs ✕-removes-from-list) | F15, U8 |
 | 19 | [Settings ▸ Logs section](ui-19-settings-logs.md) | Planned (notice rebuild; metadata-only audit view) | F16, U9 |
 
 ## Fix track (inserted)
