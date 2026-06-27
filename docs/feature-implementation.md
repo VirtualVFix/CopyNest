@@ -137,6 +137,8 @@ What exists today, grouped by area, with the file that owns it.
 | Settings: View tab | Shipped | `Settings/SettingsView.swift` (ui-01) |
 | Settings persistence across launches | Shipped | `Storage/SettingsStore.swift`, UserDefaults JSON (infra-01) |
 | Settings: sidebar nav (variant B) | Shipped | ui-09: `NavigationSplitView` sidebar, `Settings/SettingsView.swift` |
+| Settings: Permissions pane | Shipped | ui-13: `Settings/{PermissionsViewModel,PermissionsTab}.swift`, the `.permissions` case + `selectionDefaultsKey` deep-link seam in `Settings/SettingsView.swift`, `AppDelegate.makePermissionsViewModel`/`openSettings(to:)`. Read-only grant view, four groups by controller, deep-links to System Settings, no new permission. Detail: `docs/components/ui-settings-arch.md` |
+| Settings: Logs view | Shipped | ui-19: see area F "Activity log" below and `docs/components/logging-arch.md` |
 
 ### F. New proposed surfaces
 
@@ -478,8 +480,37 @@ flag-driven) and opens the What's New window; the sync icon state is still a stu
 **Settings: View tab + sidebar nav**: Shipped. The View tab shipped in ui-01; the
 sidebar shipped in ui-09. The chrome moved from a top `TabView` to a
 `NavigationSplitView` sidebar (variant B): a pure `SettingsSection` enum drives the
-sidebar list and the detail pane reuses the six existing tab bodies unchanged. No
-permission. Location: `Settings/SettingsView.swift`.
+sidebar list and the detail pane reuses the existing tab bodies. No permission.
+Location: `Settings/SettingsView.swift`.
+
+**Settings: Permissions pane** (ui-13): Shipped. A `Permissions` section (the enum's
+new `.permissions` case, inserted at index 6 between Keyboard and Logs so `.logs`
+stays last and the first six raw values can't shift) is the single home for every
+grant CopyNest depends on. A headless `PermissionsViewModel` reads the live probes
+(Accessibility, the macOS 15.4+ clipboard `accessBehavior`, the login-item state,
+watched-folder health, and the settings snapshot) and builds four grouped row sets;
+`PermissionsTab` renders them. The groups are split by **who controls the grant**:
+*Managed by CopyNest* (real toggles bound to the existing `$settings.<field>`, plus
+folder-health and ignored-apps rows that jump to Capture), *Managed by macOS*
+(Accessibility + clipboard access, where the OS owns the grant so the pane shows the
+live status and an "Open System Settings…" deep-link, Accessibility adding a one-time
+"Request…"), *Always on* (sandbox, Keychain + Secure Enclave wrap, screen-capture
+exclusion, recording mask, all read-only transparency), and *Not in use yet* (the
+declared-but-inactive iCloud/CloudKit set, off until feature-12). The Accessibility
+grant status moved here out of General. **No new permission and no new entitlement:**
+the app cannot grant a TCC permission in process, so the OS-managed rows reflect and
+deep-link rather than offering a fake in-app grant; the launch-at-login row reads the
+live OS state, not the stored flag; the pane carries metadata only (counts + status
+pips, never a folder name, bundle id, or clipboard content) and keeps the default
+window `sharingType`. It adds no persisted field. Two metadata-only activity-log lines
+(a deep-link open, a detected grant/revoke on refresh; the first read is the baseline);
+app-managed toggle writes are logged by the existing `changeMessages` observer. The
+`SettingsSection.selectionDefaultsKey` deep-link seam (`AppDelegate.openSettings(to:)`)
+lets a future permission notice (ui-12) land on this pane (ui-15). **App Store risk:
+none** beyond the existing Accessibility ask (this is a transparency surface, not a new
+capability). Locations: `Settings/{PermissionsViewModel,PermissionsTab,SettingsView}.swift`,
+`AppDelegate.{makePermissionsViewModel,watchedFolderHealth,openSettings(to:)}`. Detail:
+`docs/components/ui-settings-arch.md`.
 
 Onboarding stays as-is (welcome → pasteboard → accessibility → sync), already
 matching the UX doc.

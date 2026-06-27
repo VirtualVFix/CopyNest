@@ -1,6 +1,6 @@
 # UI 13 · Permissions settings
 
-**Track:** UI  **Order:** 13  **Status:** Planned (2026-06-22)  **Depends on:** U1 (settings foundation), U9 (sidebar sections), U12 (folder-access re-grant flow), and the shipped permission seams (`AccessibilityPermission`, `PasteboardAccess`, `FolderAccess`, `LoginItemController`)
+**Track:** UI  **Order:** 13  **Status:** Done* (2026-06-27; consolidated Permissions pane with 4 groups, live status + System Settings deep-links, headless `PermissionsViewModel`, Accessibility block moved out of General; 691 tests green, reviewed; user live UI pass pending)  **Depends on:** U1 (settings foundation), U9 (sidebar sections), U12 (folder-access re-grant flow), and the shipped permission seams (`AccessibilityPermission`, `PasteboardAccess`, `FolderAccess`, `LoginItemController`)
 
 ## Goal
 

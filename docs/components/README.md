@@ -11,6 +11,7 @@ spec. These component docs are the detail.
 
 > [[notifications-arch]]: the notice engine (actions as data, the Active/Snoozed/Closed/Resolved lifecycle, the slices + Active-only badge, the onLog seam) and the ui-18 cross-surface rendering (the data-driven button loop, slice→surface routing, click→popover)
 > [[logging-arch]]: the metadata-only activity log store (feature-16) and the Settings ▸ Logs Timeline view (ui-19): the `app_log` table + v3 migration, build-keyed retention + level-floor-at-write, the AppLog shim + onLog ingress, the no-content invariant, and the `LogsViewModel`/`LogsTab` read surface (noticeID grouping, the four-state pill, the ui-18 action loop + `actionState` overlay)
+> [[ui-settings-arch]]: the Settings sidebar shell (`SettingsSection` enum + the `selectionDefaultsKey` deep-link seam) and the Permissions pane (ui-13): the headless `PermissionsViewModel` (probes → published → pure section builders), the four permission groups and who controls each grant, the status-pip map, and the two metadata-only log lines
 
 ---
 *Generated: 2026-06-27*
@@ -24,3 +25,7 @@ spec. These component docs are the detail.
 *Updated: 2026-06-27*
 *Based: docs/components/logging-arch.md (ui-19 Settings ▸ Logs view shipped)*
 *Prompt: Note the ui-19 Logs view now covered in logging-arch.*
+
+*Updated: 2026-06-27*
+*Based: docs/components/ui-settings-arch.md (ui-13 Settings ▸ Permissions pane shipped)*
+*Prompt: Add the ui-settings-arch component doc (Settings shell + Permissions pane) to the index.*

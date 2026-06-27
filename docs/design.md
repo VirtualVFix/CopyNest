@@ -374,6 +374,7 @@ Two design points:
 - **Panic hotkey** (default ⌃⌥⌘L): immediately wipes in-memory state, re-locks Touch-ID-gated reveals, and dismisses the panel.
 - **Re-key on demand**: Settings → Security → "Rotate encryption key" generates a new master key, lazily re-encrypts items in the background, and zeroes the prior key.
 - **No plaintext logging, ever.** OSLog messages carry only item IDs, sizes, and category labels — never content. Crash reports go through Apple's first-party reporter (opt-in) and contain no payload data.
+- **Settings ▸ Permissions makes the grant state visible (ui-13).** A read-only Permissions pane shows the live state of every grant the app relies on, grouped by who controls it (app-managed toggles, the OS-managed Accessibility / clipboard-access grants, the always-on guarantees from this section, and the not-in-use iCloud set). The OS owns the TCC grants, so the pane never claims to grant them in process: it reflects the live status and deep-links to System Settings. The launch-at-login row reads the live OS login-item state rather than the stored flag, the pre-15.4 clipboard state reads "Managed by macOS 15.4+" (never "denied"), and the pane carries metadata only (counts and status pips, never a folder name, a bundle id, or clipboard content). No new entitlement. Detail: [[ui-settings-arch]].
 
 ### 6.5 Screen-Capture / Screen-Recording Protection
 
@@ -459,6 +460,7 @@ hard-code `.none`, so the opt-in keeps covering "all UI".
   | `com.apple.security.application-groups` | Cross-process container | Forward-declared for sync |
 
   The four "forward-declared" entitlements back the planned CloudKit sync (`CloudSyncService` is a disabled stub today). They stay in the entitlements file so provisioning is ready, and are documented here and inline in `CopyNest.entitlements`.
+- **Settings ▸ Permissions surfaces this table read-only (ui-13).** A dedicated Permissions pane shows the live state of every grant CopyNest depends on, grouped by who controls it: the app-managed capabilities (real toggles), the OS-managed TCC grants (Accessibility and the macOS 15.4+ clipboard-access choice), the always-on guarantees (sandbox, Keychain + Secure Enclave wrap, screen-capture exclusion, recording mask), and the not-in-use-yet iCloud set above (inactive until feature-12). It adds **no new entitlement and no new permission**: the app cannot grant a TCC permission in process, so the OS-managed rows reflect the live status and deep-link to the right System Settings page rather than offering a fake in-app grant. Detail: [[ui-settings-arch]].
 - `Info.plist`: `LSUIElement = YES`, `NSPasteboardUsageDescription` (key name TBD when Apple finalizes it for macOS 26 — fallback to a generic string until then). No `NSAppleEventsUsageDescription` needed for v1.
 - **App Store Connect submission**: include reviewer notes explaining (a) why pasteboard "always allow" is requested, (b) why Accessibility is requested (synthesized ⌘V for one-key paste), with a 30-second demo video. Frame the app as a productivity utility, not a credential-handling tool, to reduce reviewer friction.
 - **Distribution**: **Mac App Store only.** Updates via the App Store. No Sparkle. No separate signing/notarization pipeline.
@@ -477,7 +479,7 @@ hard-code `.none`, so the opt-in keeps covering "all UI".
 
 - **No telemetry by default.**
 - Local rotating OSLog logs scrubbed of payload content (IDs + sizes only).
-- **In-app activity log (feature-16 shipped; Settings ▸ Logs view = ui-19, planned).**
+- **In-app activity log (feature-16 shipped; Settings ▸ Logs view = ui-19, shipped).**
   A metadata-only `LogStore` in the history DB (the additive `v3` `app_log` table)
   records the important app actions (captures/pastes, skips, expiries, security
   events, behaviour-changing settings, startup with version, plus a DEBUG-only line
@@ -491,8 +493,8 @@ hard-code `.none`, so the opt-in keeps covering "all UI".
   entries / 90 days down to `.debug`; RELEASE keeps ~500 / 30 days and floors at
   Info. Plaintext at rest (no entry is sensitive); SQLCipher (§6 / feature-10)
   covers it for free since it is the same DB. The read-only Settings ▸ Logs Timeline
-  that surfaces it (ui-19) is still planned and reads `LogStore.recent` / `clear` /
-  `export`. Detail: [[logging-arch]].
+  that surfaces it (ui-19, shipped) reads `LogStore.recent` / `clear` / `export`.
+  Detail: [[logging-arch]].
 - Crash reporting: Apple's first-party reporter only, opt-in, no payload symbolication.
 
 ---

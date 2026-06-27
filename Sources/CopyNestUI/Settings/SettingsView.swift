@@ -14,32 +14,41 @@ import KeyboardShortcuts
 /// the order/labels are unit-tested. String-raw so it drives List(selection:) and
 /// @AppStorage; raw values are stable identifiers (renaming a case would reset a
 /// persisted selection to .general, which is safe - see the test).
-enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, view, capture, security, sync, keyboard, logs   // .logs is appended LAST (ui-19)
+public enum SettingsSection: String, CaseIterable, Identifiable {
+    // ui-13 inserts `.permissions` at index 6, between `.keyboard` and `.logs`: `.logs` STAYS last and
+    // the first six keep their raw values, so a persisted selection can't shift (two guard tests).
+    case general, view, capture, security, sync, keyboard, permissions, logs
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
+
+    /// The @AppStorage key for the persisted sidebar selection. Exposed as one constant (and public,
+    /// so the app-module deep-link helper `AppDelegate.openSettings(to:)` and the @AppStorage write the
+    /// SAME string). ui-15 reuses this + `openSettings(to: .permissions)` to land notices on the pane.
+    public static let selectionDefaultsKey = "settings.selectedSection"
 
     var title: String {
         switch self {
-        case .general:  return "General"
-        case .view:     return "View"
-        case .capture:  return "Capture"
-        case .security: return "Security"
-        case .sync:     return "Sync"
-        case .keyboard: return "Keyboard"
-        case .logs:     return "Logs"
+        case .general:     return "General"
+        case .view:        return "View"
+        case .capture:     return "Capture"
+        case .security:    return "Security"
+        case .sync:        return "Sync"
+        case .keyboard:    return "Keyboard"
+        case .permissions: return "Permissions"
+        case .logs:        return "Logs"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .general:  return "gearshape"
-        case .view:     return "slider.horizontal.3"
-        case .capture:  return "doc.on.clipboard"
-        case .security: return "lock"
-        case .sync:     return "icloud"
-        case .keyboard: return "keyboard"
-        case .logs:     return "list.bullet.rectangle"
+        case .general:     return "gearshape"
+        case .view:        return "slider.horizontal.3"
+        case .capture:     return "doc.on.clipboard"
+        case .security:    return "lock"
+        case .sync:        return "icloud"
+        case .keyboard:    return "keyboard"
+        case .permissions: return "checkmark.shield"
+        case .logs:        return "list.bullet.rectangle"
         }
     }
 }
@@ -52,17 +61,23 @@ public struct SettingsView: View {
     // selection writes, so the sidebar highlights a row but the detail snaps back to .general
     // and every tab past General appears to do nothing. @AppStorage is UserDefaults-backed,
     // works in a scene-less host, and still persists the choice across launches.
-    @AppStorage("settings.selectedSection") private var selectedSection: SettingsSection = .general
+    @AppStorage(SettingsSection.selectionDefaultsKey) private var selectedSection: SettingsSection = .general
 
     /// ui-19: builds the Logs view model over the app's real LogStore + live notice center. Returns
     /// nil before bootstrap (the store isn't up yet); Settings can only open after bootstrap, so in
     /// practice it is non-nil. Defaulted so other call sites stay unchanged.
     private let makeLogsViewModel: @MainActor () -> LogsViewModel?
 
+    /// ui-13: builds the Permissions view model over the app's real permission probes. Same
+    /// nil-before-bootstrap shape as makeLogsViewModel; defaulted so other call sites stay unchanged.
+    private let makePermissionsViewModel: @MainActor () -> PermissionsViewModel?
+
     public init(settings: Binding<AppSettings>,
-                makeLogsViewModel: @escaping @MainActor () -> LogsViewModel? = { nil }) {
+                makeLogsViewModel: @escaping @MainActor () -> LogsViewModel? = { nil },
+                makePermissionsViewModel: @escaping @MainActor () -> PermissionsViewModel? = { nil }) {
         self._settings = settings
         self.makeLogsViewModel = makeLogsViewModel
+        self.makePermissionsViewModel = makePermissionsViewModel
     }
 
     public var body: some View {
@@ -90,6 +105,12 @@ public struct SettingsView: View {
         case .security: SecurityTab(settings: $settings)
         case .sync:     SyncTab(settings: $settings)
         case .keyboard: KeyboardTab()
+        case .permissions:
+            if let viewModel = makePermissionsViewModel() {
+                PermissionsTab(settings: $settings, viewModel: viewModel)
+            } else {
+                ContentUnavailableView("Permissions unavailable", systemImage: "checkmark.shield")
+            }
         case .logs:
             if let viewModel = makeLogsViewModel() {
                 LogsTab(viewModel: viewModel)
@@ -197,18 +218,12 @@ private struct GeneralTab: View {
                     Text("Copy to clipboard, I'll press ⌘V").tag(false)
                 }
                 .pickerStyle(.radioGroup)
+                // ui-13 moved the Accessibility GRANT status to Settings ▸ Permissions (single home,
+                // no drift). General keeps only the auto-paste PREFERENCE + a pointer to it.
                 if settings.autoPasteEnabled {
-                    HStack {
-                        Image(systemName: AccessibilityPermission.isGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(AccessibilityPermission.isGranted ? .green : .orange)
-                        Text(AccessibilityPermission.isGranted ? "Accessibility granted." : "Auto-paste requires the Accessibility permission.")
-                        Button("Open System Settings…") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                    }
-                    .font(.callout)
+                    Text("Auto-paste needs Accessibility. See Settings ▸ Permissions for its status.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

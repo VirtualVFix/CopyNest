@@ -48,7 +48,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 10 | [Update notes](ui-10-update-notes.md) | Done (window form; popover/banner deferred; user live pass pending) | U8 |
 | 11 | [Custom About + Acknowledgements](ui-11-about-window.md) | Done (placeholder Website/Source URLs are TODO(ship); user live pass pending) | U8, U10 |
 | 12 | [User notifications](ui-12-user-notifications.md) | Planned (advisory size-cap skip + permission folder-access; popover + panel banner) | U8 |
-| 13 | [Permissions settings](ui-13-permissions-settings.md) | Planned (consolidated grant/revoke section; status + System Settings deep-links) | U1, U9, U12 |
+| 13 | [Permissions settings](ui-13-permissions-settings.md) | Done* (2026-06-27; consolidated pane, 4 groups, live status + System Settings deep-links, headless PermissionsViewModel; live pass pending) | U1, U9, U12 |
 | 14 | [Capture-animation by category](ui-14-capture-animation-by-category.md) | Planned (per-`PrimaryType` icon-pulse toggles under the master animation switch) | U1, U8 |
 | 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Planned (start dormant, notify instead of prompting; defer SR detector + gate clipboard reads on consent) | U12, U13 |
 | 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Planned | U8 |

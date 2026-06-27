@@ -570,18 +570,26 @@ in Settings".
 ## 8. Settings window
 
 **Status: SHIPPED** (`Settings/SettingsView.swift`, sidebar nav as of ui-09).
-A sidebar `NavigationSplitView` (~720 pt wide, non-resizable): a left list of six
+A sidebar `NavigationSplitView` (~720 pt wide, non-resizable): a left list of
 sections drives a detail pane that renders the matching section's grouped `Form`.
-The selected section persists across opens via `@SceneStorage`, defaulting to
+The selected section persists across opens via `@AppStorage` (key
+`SettingsSection.selectionDefaultsKey` = `"settings.selectedSection"`, exposed as
+one constant so the ui-13 deep-link helper writes the same string), defaulting to
 General. Built on a pure `SettingsSection` enum (the testable seam); the section
-bodies are the same six structs the old `TabView` used, reused unchanged.
+bodies reuse the structs the old `TabView` used.
 
-**Reality:** six sections exist — **General, View, Capture, Security, Sync,
-Keyboard** (the View section landed in ui-01). The mockup below predates the
-sidebar and shows the old top toolbar with "Appr." (Appearance) and "About" tabs;
-those are **not built**. The real **Capture** section also includes screenshot
-folder-watch controls and the denied-bundle-ID list (`Settings/WatchedFoldersList.swift`),
-which the mockup below predates.
+**Reality:** eight sections exist — **General, View, Capture, Security, Sync,
+Keyboard, Permissions, Logs**. The View section landed in ui-01, the sidebar in
+ui-09, **Permissions** in ui-13 (§8.5 below), and **Logs** in ui-19 (the
+metadata-only activity-log Timeline, documented in [[logging-arch]]). `.permissions`
+is inserted at index 6 and `.logs` stays last, so the first six sections keep their
+persisted raw values. The mockup below predates the sidebar and shows the old top
+toolbar with "Appr." (Appearance) and "About" tabs; those are **not built**. The
+real **Capture** section also includes screenshot folder-watch controls and the
+denied-bundle-ID list (`Settings/WatchedFoldersList.swift`), which the mockup below
+predates. ui-13 also moved the Accessibility grant status out of General into
+Permissions (General now keeps only the auto-paste preference plus a pointer to the
+new pane).
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -739,6 +747,63 @@ The **Auto-capture screenshots** toggle (`screenshotAutoCaptureEnabled`) is also
 > rebinding controls and the system-wide shortcut registration are PLANNED
 > (`KeyboardShortcuts` is declared but unused). Several in-panel actions in the
 > list (Space preview, ⌘P pin, ⌫ delete, ⌘R reveal) are not yet wired — see §6.
+
+### 8.5 Settings → Permissions
+
+**Status: SHIPPED** (ui-13). The single home for every grant CopyNest depends on,
+grouped by who actually controls it. A headless `PermissionsViewModel` reads the
+live probes and builds four grouped row sets; `PermissionsTab` renders them. The
+pane carries metadata only (a label, a status pip, and a deep-link or a count per
+row), so the window keeps its default `sharingType` (no screen-capture exclusion).
+Detail: [[ui-settings-arch]].
+
+```
+┌──────────────────────────────────────────────────────────┐
+│   Permissions                                            │
+│                                                          │
+│   Managed by CopyNest                                    │
+│   Launch at login                            (●)         │
+│   Auto-paste into the active app             (●)         │
+│   Capture clipboard images                   (●)         │
+│   Watch folders for screenshots   2 · 1 need  [Re-grant…]│
+│   Require Touch ID to reveal secrets         (●)         │
+│   Ignored apps                    3 apps      [ Edit… ]  │
+│                                                          │
+│   Managed by macOS                                       │
+│   ✓ Accessibility            [Request…] [Open Settings…] │
+│   ✓ Clipboard access           [Open Privacy & Security…]│
+│                                                          │
+│   Always on                                              │
+│   ✓ Runs sandboxed                                       │
+│   ✓ History encrypted on this Mac                        │
+│   ✓ Windows hidden from screen capture                   │
+│   ✓ Masks while your screen is recorded                  │
+│                                                          │
+│   Not in use yet                                         │
+│   ⓘ iCloud sync (CloudKit)   off until sync ships (F12)  │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+```
+
+The grouping is the honest part. **Managed by CopyNest** rows are real toggles
+bound to the existing `$settings.<field>` (so a flip flows through the same persist
+path and logs once via `changeMessages`, no new field); the folder-health and
+ignored-apps rows show counts and jump to the Capture section. **Managed by macOS**
+rows are OS-owned grants the app cannot set in process, so each shows the live
+status and an "Open System Settings…" deep-link (Accessibility adds a one-time
+"Request…"); the clipboard row maps `NSPasteboard.accessBehavior` to a pip
+(allow → on, ask → ask, deny → attention) on macOS 15.4+, and reads "Managed by
+macOS 15.4+" as `.unavailable` below 15.4, never as denied. **Always on** rows are
+read-only transparency for the built-in guarantees (no toggle could weaken the
+sandbox, encryption, capture exclusion, or recording mask). **Not in use yet** is
+the declared-but-inactive iCloud entitlement set, off until feature-12.
+
+`launchAtLogin` reads the live OS login-item state, not `settings.launchAtLogin`,
+so it can't claim a registration the OS doesn't have. The pane writes two
+metadata-only activity-log lines (a deep-link open, and a detected grant/revoke on
+refresh; the first read is the baseline and logs nothing). The `selectedSection`
+deep-link seam is shared so a future permission notice (ui-12) lands here via
+`openSettings(to: .permissions)` (ui-15).
 
 ---
 

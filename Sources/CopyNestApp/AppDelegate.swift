@@ -949,6 +949,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         )
     }
 
+    /// ui-13: build the Settings ▸ Permissions view model over the app's real permission probes. The
+    /// probes are READ-ONLY reflections of OS / login-item / folder state; the VM never grants or
+    /// persists anything. The clipboard read uses the VM's 15.4-gated default. `log` routes the two
+    /// metadata-only permission lines into the same activity log every other app-action uses. nil
+    /// before bootstrap, like makeLogsViewModel.
+    func makePermissionsViewModel() -> PermissionsViewModel? {
+        guard let appLog else { return nil }
+        return PermissionsViewModel(
+            accessibilityGranted: { AccessibilityPermission.isGranted },
+            loginItemEnabled: { [weak self] in self?.loginItems.isEnabled ?? false },
+            folderStatuses: { [weak self] in self?.watchedFolderHealth() ?? [] },
+            settingsSnapshot: { [weak self] in self?.settings ?? .default },
+            log: appLog
+        )
+    }
+
+    /// Map each watched folder to whether it is usable right now, for the Permissions folder-health
+    /// summary. A bookmarked folder uses the same `isAccessible` capability test the watcher uses (so
+    /// they can't disagree); a seeded default with no bookmark (Desktop, resolved directly when
+    /// unsandboxed) is treated as accessible. Metadata only (a display name + a bool), never content.
+    private func watchedFolderHealth() -> [WatchedFolderHealth] {
+        settings.watchedFolders.map { folder in
+            let accessible = folder.bookmarkData.map(FolderAccess.isAccessible(bookmark:)) ?? folder.isDefault
+            return WatchedFolderHealth(displayName: folder.displayName, isAccessible: accessible)
+        }
+    }
+
     private var settingsWindow: NSWindow?
 
     /// Restore `.accessory` only when this is the LAST policy-window leaving the screen.
@@ -969,6 +996,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             .filter { $0 !== closing }
         guard !others.contains(where: \.isVisible) else { return }
         NSApp.setActivationPolicy(.accessory)
+    }
+
+    /// ui-13: open Settings landing directly on `section`. Writes the SAME @AppStorage key the sidebar
+    /// reads (via the shared `SettingsSection.selectionDefaultsKey` constant) BEFORE building/showing
+    /// the window, so the deep-link target is selected when the view first appears. The seam a future
+    /// ui-12/ui-15 permission notice calls as `openSettings(to: .permissions)`.
+    func openSettings(to section: SettingsSection) {
+        UserDefaults.standard.set(section.rawValue, forKey: SettingsSection.selectionDefaultsKey)
+        openSettings()
     }
 
     private func openSettings() {

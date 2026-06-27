@@ -19,12 +19,12 @@ import XCTest
 // are the stability guard: a reorder or a rename would reset a user's persisted selection.
 final class SettingsSectionTests: XCTestCase {
 
-    // #1: sidebar order matches the spec (View sits between General and Capture), and ui-19's
-    // `.logs` is appended LAST so the persisted selection of the existing six can't shift.
+    // #1 (P1): sidebar order matches the spec. ui-13 inserts `.permissions` at index 6, between
+    // `.keyboard` and `.logs`, so `.logs` STAYS last and the existing six keep their positions.
     func testAllCasesInSpecOrder() {
         XCTAssertEqual(
             SettingsSection.allCases,
-            [.general, .view, .capture, .security, .sync, .keyboard, .logs]
+            [.general, .view, .capture, .security, .sync, .keyboard, .permissions, .logs]
         )
     }
 
@@ -40,6 +40,7 @@ final class SettingsSectionTests: XCTestCase {
         XCTAssertEqual(SettingsSection.security.title, "Security")
         XCTAssertEqual(SettingsSection.sync.title, "Sync")
         XCTAssertEqual(SettingsSection.keyboard.title, "Keyboard")
+        XCTAssertEqual(SettingsSection.permissions.title, "Permissions")
         XCTAssertEqual(SettingsSection.logs.title, "Logs")
     }
 
@@ -55,6 +56,7 @@ final class SettingsSectionTests: XCTestCase {
         XCTAssertEqual(SettingsSection.security.systemImage, "lock")
         XCTAssertEqual(SettingsSection.sync.systemImage, "icloud")
         XCTAssertEqual(SettingsSection.keyboard.systemImage, "keyboard")
+        XCTAssertEqual(SettingsSection.permissions.systemImage, "checkmark.shield")
         XCTAssertEqual(SettingsSection.logs.systemImage, "list.bullet.rectangle")
     }
 
@@ -70,6 +72,7 @@ final class SettingsSectionTests: XCTestCase {
             .security: "security",
             .sync: "sync",
             .keyboard: "keyboard",
+            .permissions: "permissions",
             .logs: "logs",
         ]
         for section in SettingsSection.allCases {
@@ -105,6 +108,32 @@ final class SettingsSectionTests: XCTestCase {
             "appending .logs must not move or rename the existing six sections"
         )
         XCTAssertEqual(SettingsSection.logs.rawValue, "logs")
+    }
+
+    // P2 (ui-13): the new Permissions section has the spec title + SF Symbol.
+    func testPermissionsHasTitleAndSymbol() {
+        XCTAssertEqual(SettingsSection.permissions.title, "Permissions")
+        XCTAssertEqual(SettingsSection.permissions.systemImage, "checkmark.shield")
+        XCTAssertFalse(SettingsSection.permissions.systemImage.isEmpty)
+    }
+
+    // P3 (ui-13): inserting `.permissions` at index 6 keeps BOTH shipped stability guards: its own
+    // rawValue round-trips, `.logs` is still last, and the first six raw values are untouched.
+    func testPermissionsRawValueStableAndLogsStillLast() {
+        XCTAssertEqual(SettingsSection.permissions.rawValue, "permissions")
+        XCTAssertEqual(SettingsSection(rawValue: "permissions"), .permissions)
+        XCTAssertEqual(SettingsSection.allCases.last, .logs, "the Logs section must stay LAST")
+        XCTAssertEqual(
+            SettingsSection.allCases.prefix(6).map(\.rawValue),
+            ["general", "view", "capture", "security", "sync", "keyboard"],
+            "inserting .permissions must not move or rename the first six sections"
+        )
+    }
+
+    // P4 (ui-13): the @AppStorage selection key is exposed as one constant so the deep-link helper
+    // (AppDelegate.openSettings(to:)) and the SettingsView @AppStorage write the SAME string.
+    func testSelectionDefaultsKeyMatchesAppStorage() {
+        XCTAssertEqual(SettingsSection.selectionDefaultsKey, "settings.selectedSection")
     }
 }
 #endif

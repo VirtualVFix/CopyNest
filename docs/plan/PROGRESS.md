@@ -48,7 +48,7 @@ honoring every cross-track dependency.
 | 25.2 | extra-02 File-name persistence + UTI→extension map | F | none | done† |
 | 25.3 | extra-03 Relative-age display (live boundary refresh) | U | none | done† |
 | 25.4 | extra-04 Folder-access grant verification + notice lifecycle | F | U12 | done† |
-| 26 | ui-13 Permissions settings (consolidated grant/revoke section) | U | U1, U9, U12 | todo |
+| 26 | ui-13 Permissions settings (consolidated grant/revoke section) | U | U1, U9, U12 | done* |
 | 27 | ui-14 Capture-animation by category (per-PrimaryType icon-pulse toggles) | U | U1, U8 | todo |
 | 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | todo |
 | 29 | feature-14 Move to Secure (reclassify a clip as a secret, in place) | F | none (relates F8) | todo |
@@ -57,7 +57,7 @@ honoring every cross-track dependency.
 | 32 | feature-15 Generic notice engine (actions as data) | F | none (rebuilds ui-12 core) | done |
 | 33 | feature-16 Notice + app log store | F | F15 | done |
 | 34 | ui-18 Notice rendering across surfaces (click→popover no auto-dismiss, truncation, Later-clears-badge vs ✕-removes-from-list) | U | F15, U8 | done* |
-| 35 | ui-19 Settings ▸ Logs section (metadata-only audit view) | U | F16, U9 | in progress |
+| 35 | ui-19 Settings ▸ Logs section (metadata-only audit view) | U | F16, U9 | done* |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
 A `*` suffix means code done but a user live UI pass is still pending; a `†` suffix
@@ -1730,6 +1730,53 @@ flipped feature-16 to shipped (ui-19 still planned).
 **607 → 641** tests (+34; no-content, level-floor under both injected policies, retention ring-buffer
 under injected clock, the 8 onLog transition mappings + action-token round-trip, settings every-field
 + the tripwire, reveal-log, clear, export). No commit yet (awaiting go-ahead).
+
+### ui-13 Permissions settings — done* (2026-06-27)
+
+A consolidated **Settings ▸ Permissions** section that lists every capability CopyNest
+uses, shows each one's live status, and either toggles it (app-managed) or deep-links to
+System Settings (system-managed). No new entitlement, no new TCC permission: the pane
+surfaces and consolidates what already exists.
+
+**Shape.** New `SettingsSection.permissions` at **index 6** (between `.keyboard` and
+`.logs` — inserted, not appended, because two guard tests pin `.logs` last and the
+first-six raw values). A headless `@MainActor PermissionsViewModel` mirrors `LogsViewModel`:
+injected probe closures (accessibility via `AXIsProcessTrusted`, clipboard via the
+15.4-gated `PasteboardAccess`, login-item OS state, folder health, settings snapshot,
+request-prompt, openURL, `AppLogging` defaulting to `NoopAppLog()`) feed `@Published` live
+statuses, and pure static builders produce the four grouped row sets so the row/status/
+deep-link logic is unit-testable with no live OS. `PermissionsTab` is the dumb view.
+
+**Four groups.** App-managed (launch at login, watched-folder health, auto-paste, image
+capture, Touch-ID reveal, ignore list); System-managed (Accessibility, clipboard access
+15.4+ — status + "Open System Settings…", no in-app grant); Always-on/informational (App
+Sandbox, Keychain + Secure Enclave, screen-capture protection, screen-recording detection);
+Not-in-use-yet (network/CloudKit/app-groups, inactive until F12). The Accessibility status
+block moved out of `GeneralTab` into here; folder LIST editing stays in Capture (the pane's
+folder row deep-links there).
+
+**Honesty fix (review Medium).** The launch-at-login row's status follows the live OS
+login-item read, not the stored flag, so OS/flag drift (user removes the login item in
+System Settings mid-session) surfaces as toggle-on + an attention pip. Pure-mirror toggle
+rows (auto-paste, image capture, Touch-ID) carry no status pip — a pip now always means a
+live read the toggle doesn't already convey.
+
+**Logging.** Two metadata-only `AppLog.info("permissions", …)` lines (System Settings
+deep-link opened; a detected grant/revoke on status refresh, with the first read a silent
+baseline). App-managed toggles are already logged by the `changeMessages` observer, so no
+double-logging.
+
+**ui-15 depends on:** the deep-link seam `AppDelegate.openSettings(to: .permissions)`, which
+writes `SettingsSection.selectionDefaultsKey` (`"settings.selectedSection"`) then opens the
+window; and the public `SettingsSection.permissions` (rawValue `"permissions"`). Both the
+enum and the key constant are now public for cross-module use.
+
+**Verification.** `swift build` and `swift test` green: **667 → 691** tests (+24; the 4
+section-enum guards P1-P4 and 20 `PermissionsViewModel` tests — group membership, each
+`PasteboardAccess`→status mapping, login-item-reads-OS-truth, the launch-at-login drift
+case, refresh recompute, first-read-silent baseline, grant/revoke/clipboard detect-once,
+deep-link target + open-logs, ignore count, the no-content/no-new-field guard). Reviewed:
+approve, no security findings; the Medium honesty gap and two folder-button nits fixed.
 
 ## Work landed outside the plan loop (direct commits, no plan file)
 
