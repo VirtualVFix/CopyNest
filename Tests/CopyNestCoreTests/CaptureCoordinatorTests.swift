@@ -1128,6 +1128,31 @@ final class CaptureCoordinatorTests: XCTestCase {
                        "both the fresh insert and the dedup-bump report .credential (the mute holds on re-copy)")
     }
 
+    // MARK: - post-insert maintenance failure is not a capture failure
+
+    // A maintenance step that throws AFTER the insert succeeds must NOT be surfaced as a
+    // (non-suppressible) capture failure: the row was stored. It must still fire onCapture so
+    // the open panel + icon refresh for the capture that really happened.
+    func testPostInsertMaintenanceThrowDoesNotReportFailureAndStillSignalsCapture() async {
+        let store = InsertOKPurgeThrowsStore()
+        let captured = CaptureRecorder()
+        let failure = FailureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onFailure: { f, _ in failure.record(f) },
+            onCapture: { captured.record($0) }
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("kept text".utf8)])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(captured.commits, 1, "a stored capture signals the UI even if post-insert purge throws")
+        XCTAssertTrue(failure.failures.isEmpty, "a post-insert maintenance throw is not a capture failure")
+    }
+
     // MARK: - fileName (fix #9): a display name with extension for image clips
 
     func testImageClipFileNameSynthesizedFromUTI() async {
@@ -1283,6 +1308,18 @@ private actor ThrowingStore: ClipStoring {
         ocrAttaches.append((itemID, text))
         return true
     }
+}
+
+/// Insert succeeds, but a post-insert maintenance step (purge) throws. Proves a stored capture
+/// is not reported as a failure and still fires onCapture (the post-insert-throw fix).
+private actor InsertOKPurgeThrowsStore: ClipStoring {
+    private var lastHash: Data?
+    func insert(_ item: ClipItem) async throws { lastHash = item.contentHash }
+    func recentHash() async -> Data? { lastHash }
+    func touchLastSeen(hash: Data) async throws {}
+    func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
+    func purgeExpired(now: Date) async throws -> [UUID] { throw FakeStoreError() }
+    func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }
 }
 
 /// Permits the type-list read (the marker check needs it) but records every CONTENT

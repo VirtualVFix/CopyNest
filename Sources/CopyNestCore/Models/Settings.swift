@@ -91,9 +91,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.pollingIdleHz = try c.decodeIfPresent(Double.self, forKey: .pollingIdleHz) ?? fallback.pollingIdleHz
         self.pollingBoostHz = try c.decodeIfPresent(Double.self, forKey: .pollingBoostHz) ?? fallback.pollingBoostHz
         self.pollingBoostSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .pollingBoostSeconds) ?? fallback.pollingBoostSeconds
-        // Conservative on absence, deliberately NOT `.default` (which now ships Desktop-on for
-        // fresh installs): an upgrading user whose blob predates these fields must not have
-        // screenshot folder-watch silently switched on. Fresh installs get `.default` (no decode).
+        // Folder-watch is opt-in and off on absence, matching `.default`: an upgrading user whose
+        // blob predates these fields must not have screenshot folder-watch silently switched on,
+        // and a fresh install watches nothing either (consent-first; the user enables it explicitly).
         self.screenshotAutoCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotAutoCaptureEnabled) ?? false
         self.watchedFolders = try c.decodeIfPresent([WatchedFolder].self, forKey: .watchedFolders) ?? []
         self.captureClipboardImages = try c.decodeIfPresent(Bool.self, forKey: .captureClipboardImages) ?? fallback.captureClipboardImages
@@ -203,12 +203,13 @@ public struct AppSettings: Codable, Hashable, Sendable {
         pollingIdleHz: 1.0,
         pollingBoostHz: 4.0,
         pollingBoostSeconds: 5.0,
-        // Screenshot folder-watch ships on, watching Desktop (macOS's default screenshot
-        // location). The signed sandbox build needs a one-time Desktop grant; the unbundled
-        // build watches it immediately. A privacy-relevant default, consistent with
-        // captureClipboardImages being opt-out. Disable both here.
-        screenshotAutoCaptureEnabled: true,
-        watchedFolders: [.defaultDesktop],
+        // Folder-watch is OPT-IN (consent-first, CLAUDE.md §1/§6). A fresh install watches
+        // nothing, so launch never probes a TCC-protected directory (~/Desktop) and never trips
+        // a folder permission prompt at startup. The user enables it and picks the folder in
+        // Settings ▸ Capture, where the OS prompt at that moment is the expected consent gesture.
+        // (Clipboard image capture below stays opt-out: it needs no folder/permission grant.)
+        screenshotAutoCaptureEnabled: false,
+        watchedFolders: [],
         // Opt-out, not opt-in: clipboard screenshots are a core use case, so capture is on by
         // default. The user can disable it here or straight from an oversize/failure notice.
         captureClipboardImages: true,

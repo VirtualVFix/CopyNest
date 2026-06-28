@@ -221,7 +221,7 @@ The actions are data (see [[notifications-arch]] for the actions-as-data model).
 | Notice (capability) | Actions (in order) | App-side effect |
 |---|---|---|
 | `clipboardAccessNeeded` (`.clipboard`) | Grant access… · Review permissions… · Later | `grantClipboardAccess` -> `requestClipboardAccessOnce()`; `reviewPermissions` -> `openSettings(to: .permissions)` |
-| `screenRecordingNeeded` (`.screenRecording`) | Open System Settings… · Review permissions… · Later | `openScreenRecordingSettings` -> open the `Privacy_ScreenCapture` pane; `reviewPermissions` -> `openSettings(to: .permissions)` |
+| `screenRecordingNeeded` (`.screenRecording`) | Grant access… · Review permissions… · Later | `openScreenRecordingSettings` -> `requestOrOpenScreenRecording()`: try the in-process grant (`CGRequestScreenCaptureAccess`, which prompts AND registers the app), resolve the notice on success, else fall back to the `Privacy_ScreenCapture` deep-link; `reviewPermissions` -> `openSettings(to: .permissions)` |
 
 The clipboard notice's primary action performs ONE user-initiated pasteboard read so the OS
 prompt appears at a moment the user expects it (they clicked "Grant access…"). This is the
@@ -236,11 +236,21 @@ private func requestClipboardAccessOnce() {
 }
 ```
 
-The screen-recording grant cannot be triggered in process, so its primary action deep-links
-straight to the actionable Screen Recording System Settings pane
-(`PermissionsViewModel.screenRecordingURL`) rather than dead-ending; both notices also offer
-"Review permissions…" to the ui-13 pane. The notice icons are `hand.raised.fill` (clipboard)
-and `record.circle.fill` (screen recording).
+The screen-recording grant IS triggered in process (bug D): the "Grant access…" action calls
+`ScreenRecordingDetector.requestAccess()` -> `CGRequestScreenCaptureAccess()`, which shows the
+system prompt AND registers the app in the Screen Recording TCC list. On success the notice
+resolves and (if a panel is up) the mask detector starts; if the grant can't proceed (already
+denied, so macOS won't re-prompt) it falls back to the `Privacy_ScreenCapture` deep-link, which
+is now useful because the app is listed there. Both notices also offer "Review permissions…" to
+the ui-13 pane. The notice icons are `hand.raised.fill` (clipboard) and `record.circle.fill`
+(screen recording).
+
+The screen-recording notice has two more resolution paths (bug E), so it never lingers after the
+user acts: `applicationDidBecomeActive` re-reads the OS grant on every activation (e.g. returning
+from System Settings) and resolves the notice when granted, and turning the recording mask off in
+Settings clears it (the permission is moot). Once resolved, the Logs thread's remaining action
+buttons go inactive (a resolved notice has no live target), fixing the "other buttons still
+clickable after I acted" symptom.
 
 ```mermaid
 sequenceDiagram

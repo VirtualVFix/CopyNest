@@ -13,18 +13,29 @@ public final class ScreenRecordingDetector: ObservableObject {
     @Published public private(set) var isRecording: Bool = false
     private var timer: Timer?
     private let preflight: () -> Bool
+    private let request: () -> Bool
     private let windowListProvider: () -> [[String: Any]]
 
     public init(
         preflight: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
+        request: @escaping () -> Bool = { CGRequestScreenCaptureAccess() },
         windowListProvider: @escaping () -> [[String: Any]] = { ScreenRecordingDetector.fetchWindowList() }
     ) {
         self.preflight = preflight
+        self.request = request
         self.windowListProvider = windowListProvider
     }
 
     /// Whether Screen Recording is granted, read with NO prompt (CGPreflight never prompts).
     public func isScreenRecordingGranted() -> Bool { preflight() }
+
+    /// Trigger the in-process Screen Recording grant and report whether it's now granted. Unlike the
+    /// preflight, `CGRequestScreenCaptureAccess()` SHOWS the system prompt the first time and
+    /// registers the app in the Screen Recording TCC list, so a "Grant access" click does something
+    /// real (and, after this, the System Settings deep-link actually lists the app). It only prompts
+    /// once per app; later calls just return the current grant. Called in response to a user click.
+    @discardableResult
+    public func requestAccess() -> Bool { request() }
 
     /// Returns whether the detector is now running. Idempotent: a no-op `true` if already running.
     /// When the preflight is DENIED it returns `false` WITHOUT touching the window list (no probe, no

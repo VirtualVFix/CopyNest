@@ -31,11 +31,16 @@ struct PermissionsTab: View {
                 }
             }
         }
-        .onAppear { viewModel.onAppear() }
+        // `.task`, not `.onAppear`: onAppear() calls refresh(), which reassigns the @Published values
+        // that drive `viewModel.sections` (the Form's rows). Running it synchronously during the
+        // grouped Form's first layout mutates the backing NSTableView mid-pass -> the "reentrant
+        // operation in NSTableView delegate" warning. `.task` runs it just after the view installs.
+        .task { viewModel.onAppear() }
         // OS state can change while the window is open; the app regains focus exactly when the user
-        // returns from System Settings, so re-read then. refresh() is the unit-tested seam.
+        // returns from System Settings, so re-read then. Deferred onto a main-actor Task for the same
+        // reentrancy reason: didBecomeActive can land mid table-update. refresh() is the unit seam.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            viewModel.refresh()
+            Task { @MainActor in viewModel.refresh() }
         }
     }
 
@@ -59,7 +64,9 @@ struct PermissionsTab: View {
             // is nothing to re-grant or manage, so the action is hidden and only the health line shows.
             rowWithControls(row) {
                 if summary.total > 0 {
-                    Button("Manage in Capture…") { selectedSection = .capture }
+                    // Defer the sidebar-selection write off this Form row's button action: it mutates
+                    // the sidebar List (a second NSTableView) mid-event otherwise (reentrancy warning).
+                    Button("Manage in Capture…") { Task { @MainActor in selectedSection = .capture } }
                 }
             } overrideDetail: {
                 Text("\(summary.total) folders · \(summary.needingAccess) need access")
@@ -67,7 +74,7 @@ struct PermissionsTab: View {
             }
         case .ignoreCount(let count):
             rowWithControls(row) {
-                Button("Edit…") { selectedSection = .capture }
+                Button("Edit…") { Task { @MainActor in selectedSection = .capture } }
             } overrideDetail: {
                 Text("\(count) apps").font(.callout).foregroundStyle(.secondary)
             }

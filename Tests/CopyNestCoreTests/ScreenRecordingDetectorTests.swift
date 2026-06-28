@@ -87,6 +87,21 @@ final class ScreenRecordingDetectorTests: XCTestCase {
         detector.stop()
     }
 
+    // Bug D: requestAccess() forwards to the injected request closure (CGRequestScreenCaptureAccess
+    // in production, which shows the system prompt + registers the app) and returns its result, so
+    // the "Grant access" notice action can actually trigger the grant, not only deep-link.
+    func testRequestAccessForwardsToInjectedRequestAndReturnsResult() {
+        final class Counter { var calls = 0 }
+        let counter = Counter()
+        let granting = ScreenRecordingDetector(preflight: { false },
+                                               request: { counter.calls += 1; return true })
+        XCTAssertTrue(granting.requestAccess(), "returns the request closure's result")
+        XCTAssertEqual(counter.calls, 1, "the grant request is actually invoked")
+
+        let denying = ScreenRecordingDetector(preflight: { false }, request: { false })
+        XCTAssertFalse(denying.requestAccess(), "a denied grant returns false so the caller can fall back")
+    }
+
     // S3: start() is idempotent while running. A second start() returns true without re-fetching the
     // window list (the timer is already up).
     func testStartIsIdempotentWhenRunning() {

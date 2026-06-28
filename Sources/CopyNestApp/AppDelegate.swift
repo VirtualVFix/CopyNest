@@ -120,6 +120,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         if settings.launchAtLogin != previousLaunchAtLogin {
             loginItems.reconcile(enabled: settings.launchAtLogin)
         }
+        // Turning the recording mask off makes Screen Recording permission moot: clear a pending
+        // screenRecordingNeeded notice rather than leaving a stuck action-needed badge for a
+        // feature the user just disabled. resolvePermissionNotice no-ops if the notice isn't live.
+        if previous.maskWhileRecording && !settings.maskWhileRecording {
+            resolvePermissionNotice(.screenRecordingNeeded, log: "Recording mask off; screen-recording notice cleared")
+        }
+    }
+
+    /// Bug E: a permission the user may have just granted (in our prompt or in System Settings)
+    /// should clear its notice without needing a panel reopen. macOS calls this on every app
+    /// activation, so re-check OS truth and resolve a now-satisfied permission notice here. The
+    /// probe is read-only (no prompt, no content read).
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard noticeCenter?.contains(kind: .screenRecordingNeeded) == true,
+              recordingDetector?.isScreenRecordingGranted() == true else { return }
+        resolveScreenRecordingGranted(log: "Screen recording granted")
+    }
+
+    /// Clear the screen-recording notice now the OS reports it granted, and engage the mask detector
+    /// if a panel is currently visible. We only start the detector's timer when there's a panel to
+    /// mask: starting it with no panel open would leave a timer running with no `onHide` to stop it
+    /// (the panel-open path, attemptStartRecordingDetector, starts it normally otherwise). Idempotent.
+    private func resolveScreenRecordingGranted(log: String) {
+        resolvePermissionNotice(.screenRecordingNeeded, log: log)
+        if panel?.isVisible == true { recordingDetector?.start() }
     }
 
     private func bootstrap() throws {
@@ -460,11 +485,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             requestClipboardAccessOnce()
         case .openScreenRecordingSettings:
             noticeCenter.noteAction(.openScreenRecordingSettings, on: notice)
-            // The app can't trigger the Screen Recording grant in process, so the honest path is the
-            // System Settings deep-link straight to the actionable pane (the ui-13 constant).
-            if let url = URL(string: PermissionsViewModel.screenRecordingURL) {
-                NSWorkspace.shared.open(url)
-            }
+            requestOrOpenScreenRecording()
+        }
+    }
+
+    /// The "Grant access…" action on the screen-recording notice. Trigger the in-process grant
+    /// first: CGRequestScreenCaptureAccess() shows the system prompt AND registers the app in the
+    /// Screen Recording TCC list. If it grants, start the mask detector and resolve the notice at
+    /// once. If it can't (already denied, so macOS won't re-prompt), fall back to the System Settings
+    /// deep-link -- and now the app is listed there, so the toggle is actionable; the
+    /// applicationDidBecomeActive re-check clears the notice when the user returns. Replaces the old
+    /// settings-only deep-link, which neither granted nor surfaced the app (the user's bug report).
+    private func requestOrOpenScreenRecording() {
+        if recordingDetector?.requestAccess() == true {
+            resolveScreenRecordingGranted(log: "Screen recording granted")   // clear the notice, mask if a panel is up
+            return
+        }
+        if let url = URL(string: PermissionsViewModel.screenRecordingURL) {
+            NSWorkspace.shared.open(url)
         }
     }
 

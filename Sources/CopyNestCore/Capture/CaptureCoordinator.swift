@@ -296,7 +296,10 @@ public actor CaptureCoordinator {
         case .drop:
             ttl = 0
         case .storeMasked, .tag:
-            ttl = settings.categoryTTLs[primary]?.ttl()
+            // Key the TTL on the COMMITTED category, not the raw `primary`: a PII clip escalates to
+            // .personalInfo while `primary` stays .text, so keying on `primary` would retain it under
+            // the .text TTL instead of its own category's. (Credentials take the .shortTTL branch.)
+            ttl = settings.categoryTTLs[committedType]?.ttl()
         }
 
         let item = ClipItem(
@@ -314,40 +317,9 @@ public actor CaptureCoordinator {
             fileName: Self.displayName(suggestedName: suggestedName, primary: primary, refs: refs)
         )
 
+        // ONLY the insert may raise a capture failure: a throw here means the copy was lost.
         do {
             try await store.insert(item)
-            // Index AFTER the insert succeeds (a failed insert must not leave a ghost
-            // entry) and BEFORE the eviction forwarding (so a maxItems edge that evicts
-            // the brand-new row also removes its entry). The gate is the SAME predicate
-            // the preview/paste/detail reads use; a secret never reaches the index, and
-            // the raw `text` captured above is reused, so indexing adds no decrypt.
-            if let indexer, let text,
-               !HistoryQuery.shouldMaskPreview(
-                   primaryType: item.primaryType,
-                   redacted: item.redacted,
-                   labels: item.classifierLabels
-               ),
-               let normalized = SearchIndex.normalizedEntryText(text) {
-                await indexer.add(id: item.id, text: normalized)
-            }
-            // Purge before capacity: an expired row must not occupy a slot and evict a
-            // live row. Capture is the high-frequency purge cadence; panel-open is the other.
-            let purged = try await store.purgeExpired(now: Date())
-            let evicted = try await store.enforceCapacity(maxItems: settings.maxItems)
-            await indexer?.remove(ids: purged + evicted)
-            // Post-insert, after the same-tick purge/eviction so the attach's liveness
-            // check sees the truth: an opt-in background OCR of an image-only clip. The
-            // capture above already succeeded and is never affected by what follows.
-            if let ocr, let imageData = Self.ocrCandidate(item: item, hasPlainText: hasPlainText, ocrEnabled: settings.ocrImageText) {
-                scheduleOCR(ocr: ocr, item: item, imageData: imageData)
-            }
-            // Metadata-only activity line (feature-16): the SHAPE of the copy (source app, type,
-            // byte size, filename), built from `item` and `sourceAppName`, never from `text` or any
-            // payload. A credential's byte size is a length, not the token (the no-content invariant).
-            appLog?.info("capture", LogMessage.stored(item: item, sourceAppName: sourceAppName))
-            // Row is inserted and the store is consistent (purge/evict done): signal the UI to
-            // refresh the open panel and pulse the icon. Last so a refresh sees the final state.
-            onCapture?(committedType)
         } catch {
             // A store write failed (disk full, read-only, crypto/key trouble): a copy is
             // silently lost otherwise. Log the error TYPE only, never `localizedDescription`
@@ -357,7 +329,49 @@ public actor CaptureCoordinator {
             // A copy was accepted then lost to an infrastructure failure: surface it (req-4)
             // so the user isn't left thinking it was captured. Types only, never content.
             noteFailure(.storeWriteFailed, snapshot.types())
+            return
         }
+
+        // Past this point the row IS stored. Everything below is best-effort housekeeping on a
+        // committed row: a throw must NOT post a (non-suppressible) capture-failed notice and must
+        // NOT skip the onCapture refresh, or a capture the user really made would look failed/lost.
+
+        // Index AFTER the insert succeeds (a failed insert must not leave a ghost entry) and BEFORE
+        // the eviction forwarding (so a maxItems edge that evicts the brand-new row also removes its
+        // entry). The gate is the SAME predicate the preview/paste/detail reads use; a secret never
+        // reaches the index, and the raw `text` captured above is reused, so indexing adds no decrypt.
+        if let indexer, let text,
+           !HistoryQuery.shouldMaskPreview(
+               primaryType: item.primaryType,
+               redacted: item.redacted,
+               labels: item.classifierLabels
+           ),
+           let normalized = SearchIndex.normalizedEntryText(text) {
+            await indexer.add(id: item.id, text: normalized)
+        }
+        // Purge before capacity: an expired row must not occupy a slot and evict a live row.
+        // Capture is the high-frequency purge cadence; panel-open is the other. Best-effort: a
+        // maintenance throw leaves expired ciphertext for the next purge, never a false failure.
+        do {
+            let purged = try await store.purgeExpired(now: Date())
+            let evicted = try await store.enforceCapacity(maxItems: settings.maxItems)
+            await indexer?.remove(ids: purged + evicted)
+        } catch {
+            Self.log.error("post-insert maintenance failed: \(String(describing: type(of: error)), privacy: .public)")
+        }
+        // Post-insert, after the same-tick purge/eviction so the attach's liveness check sees the
+        // truth: an opt-in background OCR of an image-only clip. The capture above already succeeded
+        // and is never affected by what follows.
+        if let ocr, let imageData = Self.ocrCandidate(item: item, hasPlainText: hasPlainText, ocrEnabled: settings.ocrImageText) {
+            scheduleOCR(ocr: ocr, item: item, imageData: imageData)
+        }
+        // Metadata-only activity line (feature-16): the SHAPE of the copy (source app, type, byte
+        // size, filename), built from `item` and `sourceAppName`, never from `text` or any payload.
+        // A credential's byte size is a length, not the token (the no-content invariant).
+        appLog?.info("capture", LogMessage.stored(item: item, sourceAppName: sourceAppName))
+        // Row is inserted and the store is consistent (purge/evict done): signal the UI to refresh
+        // the open panel and pulse the icon. Last so a refresh sees the final state.
+        onCapture?(committedType)
     }
 
     /// Log a skip (reason + UTI types only, never content, per CLAUDE.md §6 telemetry) and

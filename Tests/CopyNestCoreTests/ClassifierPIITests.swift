@@ -146,6 +146,34 @@ final class ClassifierPIITests: XCTestCase {
         XCTAssertGreaterThan(expiry, after, "the row outlives capture, nothing auto-dropped")
     }
 
+    // MARK: 6b. A PII row's TTL follows its ESCALATED category, not the raw .text TTL
+
+    // A PII clip is escalated to .personalInfo (committedType) but the raw classifier `primary`
+    // stays .text. The stored row's TTL must follow the .personalInfo category, not .text. With
+    // distinct TTLs (text: forever, personalInfo: 1h) the bug is visible: keying on the raw .text
+    // would give the row a never-expiry; the escalated category must win.
+    func testPIIRowFollowsPersonalInfoTTLNotTextTTL() async throws {
+        var settings = AppSettings.default
+        settings.categoryTTLs[.text] = .forever          // raw .text never expires
+        settings.categoryTTLs[.personalInfo] = .hours(1)
+        let store = FakeStore()
+        let coordinator = makeCoordinator(
+            store: store,
+            classifier: Classifier(pii: StubPIITagger(returns: [.phoneNumber])),
+            settings: settings
+        )
+        await coordinator.handle(snapshot: plainTextSnapshot("call the office number"),
+                                 sourceBundleID: nil, sourceAppName: nil)
+        let primaryType = await store.lastPrimaryType
+        XCTAssertEqual(primaryType, .personalInfo)
+        let recorded = await store.lastExpiresAt
+        guard let expiry = recorded, let expiry else {
+            return XCTFail("a PII row must expire under the .personalInfo TTL, not inherit the forever text TTL")
+        }
+        XCTAssertEqual(expiry.timeIntervalSinceNow, 3600, accuracy: 5,
+                       "the PII row's TTL is the .personalInfo category (1h), not the raw .text TTL")
+    }
+
     // MARK: 7. The 8 KB scan cap bounds the text handed to the tagger
 
     func testPIIScanCapAppliesToLongText() {
@@ -174,9 +202,10 @@ final class ClassifierPIITests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeCoordinator(store: ClipStoring, classifier: ClassifierProtocol) -> CaptureCoordinator {
+    private func makeCoordinator(store: ClipStoring, classifier: ClassifierProtocol,
+                                 settings: AppSettings = .default) -> CaptureCoordinator {
         CaptureCoordinator(
-            settings: .default,
+            settings: settings,
             store: store,
             classifier: classifier,
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())

@@ -123,10 +123,12 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
                     .init(id: .reviewPermissions, title: "Review permissions…", role: .standard),
                 ]
             case .screenRecording:
-                // The screen-recording grant can't be triggered in process, so the primary action
-                // deep-links straight to the actionable System Settings pane (never a dead end).
+                // Primary action triggers the in-process grant (CGRequestScreenCaptureAccess shows the
+                // system prompt + registers the app), falling back to the System Settings deep-link if
+                // the prompt can't grant. The action id stays `.openScreenRecordingSettings` (its
+                // on-disk log token), but the behavior is now "grant, then settings" (see AppDelegate).
                 list = [
-                    .init(id: .openScreenRecordingSettings, title: "Open System Settings…", role: .primary),
+                    .init(id: .openScreenRecordingSettings, title: "Grant access…", role: .primary),
                     .init(id: .reviewPermissions, title: "Review permissions…", role: .standard),
                 ]
             }

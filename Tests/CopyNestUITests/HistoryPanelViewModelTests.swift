@@ -142,13 +142,15 @@ final class HistoryPanelViewModelTests: XCTestCase {
         return item.id
     }
 
-    /// Inserts an image item so a filter test has a non-text `primaryType` to select.
+    /// Inserts an image item so a filter test has a non-text `primaryType` to select. `bytes`
+    /// defaults to random filler (fine for a filter test); pass real PNG bytes when the test needs
+    /// `thumbnail(for:)` to actually decode and cache.
     @discardableResult
     private func insertImageItem(
         into store: ClipStore,
-        crypto: CryptoBox
+        crypto: CryptoBox,
+        bytes: Data = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
     ) async throws -> UUID {
-        let bytes = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
         let item = ClipItem(
             contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(bytes), byteSize: bytes.count)],
             primaryType: .image,
@@ -158,6 +160,21 @@ final class HistoryPanelViewModelTests: XCTestCase {
         )
         try await store.insert(item)
         return item.id
+    }
+
+    /// Real, decodable PNG bytes (a small solid swatch) so `thumbnail(for:)` produces and caches a
+    /// thumbnail. Random filler can't be decoded by ImageIO, so the cache would stay empty.
+    private static func realPNGBytes() -> Data {
+        let image = NSImage(size: NSSize(width: 4, height: 4))
+        image.lockFocus()
+        NSColor.red.drawSwatch(in: NSRect(x: 0, y: 0, width: 4, height: 4))
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else {
+            return Data()
+        }
+        return png
     }
 
     // Regression: a single category-pill click must apply the filter on the FIRST click,
@@ -967,6 +984,25 @@ final class HistoryPanelViewModelTests: XCTestCase {
         vm.moveToSecure(rowID: id)
 
         XCTAssertNil(vm.revealedContent[id], "moving to secure re-masks the revealed row at once")
+    }
+
+    // 13a. SECURITY (review fix): moving an image to Secure must evict its decoded thumbnail from the
+    // in-memory cache at once. The cache holds decoded plaintext keyed by row id; after the row
+    // becomes a secret, `thumbnail(for:)` won't serve it (it gates on isSecretShaped), but the
+    // decoded bytes would otherwise linger in the cache until lock/eviction. Drop them on the move.
+    func testMoveToSecureEvictsThumbnailFromCache() async throws {
+        let (vm, store, _, crypto) = try makeViewModelWithStore()
+        let id = try await insertImageItem(into: store, crypto: crypto, bytes: Self.realPNGBytes())
+        await vm.reload()
+        let row = try XCTUnwrap(vm.rows.first(where: { $0.id == id }), "the image row is loaded")
+        let thumb = await vm.thumbnail(for: row)
+        XCTAssertNotNil(thumb, "precondition: the image decoded and was cached")
+        XCTAssertNotNil(vm.cachedThumbnail(for: id), "precondition: the thumbnail is in the cache")
+
+        vm.moveToSecure(rowID: id)
+
+        XCTAssertNil(vm.cachedThumbnail(for: id),
+                     "securing an image evicts its decoded thumbnail from the in-memory cache")
     }
 
     // 13b. SECURITY (feature-14 regression): with the preview pane on and the row's detail showing,

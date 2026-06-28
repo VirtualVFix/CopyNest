@@ -123,7 +123,15 @@ public final class LogsViewModel: ObservableObject {
     /// notice (real detail/UUID), never a reconstructed historical one.
     public func dispatch(_ action: NoticeAction, on liveNotice: UserNotice) {
         onNoticeAction(action, liveNotice)
-        load()
+        // dispatch runs inside a List row's button action (the NSTableView delegate). load() flips
+        // isLoading synchronously, swapping the List out -> mutating the table during its own event
+        // ("reentrant operation in NSTableView delegate"). Schedule the reload as a Task so its state
+        // mutations (isLoading, entries) land after the table finishes the current event. loadTask is
+        // assigned synchronously, so callers/tests can still `await loadTask?.value`.
+        loadTask = Task { [weak self] in
+            self?.isLoading = true
+            await self?.fetch()
+        }
     }
 
     /// The per-action overlay the Logs feed `NoticeActionButtons.actionState`: a used action is

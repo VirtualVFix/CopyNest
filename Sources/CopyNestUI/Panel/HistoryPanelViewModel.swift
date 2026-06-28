@@ -476,6 +476,10 @@ public final class HistoryPanelViewModel: ObservableObject {
               row.primaryType != .credential
         else { return }
         revealedContent[rowID] = nil
+        // Drop the row's decoded thumbnail too: it's plaintext keyed by id, and once the row is a
+        // secret `thumbnail(for:)` won't serve it, so the cached bytes would just linger until lock.
+        // Symmetric with the revealed/detail cleanup below (CLAUDE.md §6: no plaintext cache for secrets).
+        imageThumbnailCache.removeObject(forKey: rowID as NSUUID)
         if selectedID == rowID || peekedID == rowID {
             detailTask?.cancel()
             detailTask = nil
@@ -662,6 +666,13 @@ public final class HistoryPanelViewModel: ObservableObject {
               let thumb = NSImage(data: thumbData) else { return nil }
         imageThumbnailCache.setObject(thumb, forKey: row.id as NSUUID)
         return thumb
+    }
+
+    /// Test seam: the decoded thumbnail currently cached for `id`, or nil. Internal (not public)
+    /// so the eviction tests can prove a secured image's decoded bytes are dropped from the cache,
+    /// without exposing the cache to app callers (they go through the gated `thumbnail(for:)`).
+    func cachedThumbnail(for id: UUID) -> NSImage? {
+        imageThumbnailCache.object(forKey: id as NSUUID)
     }
 
     /// Decode and downscale to a thumbnail OFF the main actor (a nonisolated async function runs

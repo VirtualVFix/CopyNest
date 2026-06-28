@@ -112,12 +112,13 @@ final class NoticeActionsTests: XCTestCase {
         ])
     }
 
-    // N2 (ui-15): the screen-recording permission notice offers Open System Settings… (primary,
-    // straight to the actionable pane) · Review permissions… (standard) · Later.
+    // N2 (ui-15 / bug D): the screen-recording permission notice offers Grant access… (primary,
+    // triggers the in-process grant then falls back to Settings) · Review permissions… (standard) ·
+    // Later.
     func testScreenRecordingNeededActionsAreData() {
         let notice = UserNotice.screenRecordingNeeded()
         XCTAssertEqual(notice.actions, [
-            .init(id: .openScreenRecordingSettings, title: "Open System Settings…", role: .primary),
+            .init(id: .openScreenRecordingSettings, title: "Grant access…", role: .primary),
             .init(id: .reviewPermissions, title: "Review permissions…", role: .standard),
             .init(id: .later, title: "Later", role: .cancel),
         ])
