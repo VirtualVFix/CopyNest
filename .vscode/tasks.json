@@ -87,13 +87,13 @@
     //   "args": ["project"],
     //   "problemMatcher": []
     // },
-    // {
-    //   "type": "shell",
-    //   "label": "make: clean",
-    //   "detail": "make clean -- remove .build and the generated Xcode project",
-    //   "command": "make",
-    //   "args": ["clean"],
-    //   "problemMatcher": []
-    // }
+    {
+      "type": "shell",
+      "label": "make: clean",
+      "detail": "make clean -- remove .build and the generated Xcode project",
+      "command": "make",
+      "args": ["clean"],
+      "problemMatcher": []
+    }
   ]
 }

@@ -43,3 +43,8 @@ build/
 
 # Claude
 .claude/skills/*-workspace
+
+# graphify: knowledge-graph artifacts are rebuilt locally on commit (post-commit
+# hook, AST-only, no LLM). ~10MB regenerated per commit, so we don't version them;
+# each clone rebuilds via `graphify update .`. Drop this line to share the graph.
+graphify-out/

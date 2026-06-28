@@ -431,10 +431,7 @@ Fix the following issues in CopyNest. These are bug reports and design correctio
     ```
     This usually means a delegate/data-source method is mutating the table (reload, insert, model change) during a callback. Find the reentrant call and defer the mutation.
 
----
-
-Two things I'd pin down before handing this off:
-- **Item 6**: which toggle is "the menu checkbox" exactly (clipboard-image capture `captureClipboardImages`, or the folder-watch `screenshotAutoCaptureEnabled`)? They behave differently and the fix depends on it.
-- **Item 8**: "refer to design" needs a specific file. Which `docs/ui/` mockup or section is the source of truth?
-
-Want me to start working through these, or just keep this as the polished prompt?
+# New issue
+1. Logs settings layouts wrong
+2. Notification heven open popover window
+3. Notification in menu never grang permission
