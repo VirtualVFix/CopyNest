@@ -56,6 +56,7 @@ final class AppSettingsChangeMessagesTests: XCTestCase {
         assertOneLine({ $0.captureAnimationCategories.remove(.text) }, "captureAnimationCategories")
         assertOneLine({ $0.ocrImageText.toggle() }, "ocrImageText")
         assertOneLine({ $0.showUpdateNotesOnLaunch.toggle() }, "showUpdateNotesOnLaunch")
+        assertOneLine({ $0.menuRecentItemCount = 10 }, "menuRecentItemCount")
     }
 
     // Tripwire that makes the "every field is logged" guarantee self-defending. The coverage test
@@ -68,7 +69,7 @@ final class AppSettingsChangeMessagesTests: XCTestCase {
     // (feature-16, metadata only).
     func testAppSettingsFieldCountTripwireForChangeLogging() {
         let fieldCount = Mirror(reflecting: AppSettings.default).children.count
-        XCTAssertEqual(fieldCount, 30, "AppSettings stored-property count changed; see the comment above")
+        XCTAssertEqual(fieldCount, 31, "AppSettings stored-property count changed; see the comment above")
     }
 
     // suppressedNotices is deliberately NOT emitted here (the notice trail records the suppress).

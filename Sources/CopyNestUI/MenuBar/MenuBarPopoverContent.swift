@@ -8,11 +8,12 @@ import SwiftUI
 import CopyNestCore
 
 /// What the popover renders, assembled by AppDelegate from already-gated data: the most
-/// recent visible row (its `preview` is already empty for a secret, the feature-01 gate),
+/// recent visible rows (their `preview` is already empty for a secret, the feature-01 gate),
 /// the live recording-mask flag, and the menu-bar state. The popover decrypts NOTHING; it
 /// only renders this value and sends actions up through onAction.
 struct MenuBarPopoverModel: Equatable {
-    var lastClip: HistoryRow?       // nil = empty history / fresh launch -> hide the last-clip block
+    // Newest first, capped at AppSettings.menuRecentItemCount (0...25). Empty = hide the block.
+    var recentClips: [HistoryRow] = []
     var isMaskedForRecording: Bool = false
     var paused: Bool = false
     // The master "screenshot/image capture is on" state for the popover switch (bug G): fed as
@@ -56,8 +57,10 @@ struct MenuBarPopoverContent: View {
                 }
                 Divider()
             }
-            if let row = model.lastClip {
-                lastClipRow(row)            // masked via maskedDisplay; one-tap Paste
+            if !model.recentClips.isEmpty {
+                ForEach(model.recentClips) { row in
+                    recentClipRow(row)      // masked via maskedDisplay; click the row to paste it
+                }
                 Divider()
             }
             quickRow                        // Pause · Lock · Settings (only here)
@@ -84,24 +87,26 @@ struct MenuBarPopoverContent: View {
         .frame(width: 300)
     }
 
-    /// The last clip, masked-aware. The preview routes through the SHARED `maskedDisplay`
-    /// gate (never a local if), so a credential/redacted last clip shows `▓` blocks (and a
-    /// recording masks every clip) exactly like a panel row -- no plaintext leak on this new
-    /// surface. The Paste button still works for a secret; it gates app-side (decision 3).
-    @ViewBuilder private func lastClipRow(_ row: HistoryRow) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: row.primaryType.iconName)
-                .foregroundStyle(row.primaryType.indicatorColor)
-                .font(.system(size: 13))
-            lastClipPreview(row)
-            Spacer(minLength: 8)
-            Button("Paste") { onAction(.pasteLastClip) }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+    /// One recent clip as a click-to-paste row: type icon + masked-aware preview, the whole row is
+    /// the hit target. The preview routes through the SHARED `maskedDisplay` gate (never a local if),
+    /// so a credential/redacted clip shows `▓` blocks (and a recording masks every clip) exactly like
+    /// a panel row -- no plaintext leak on this surface. Pasting routes the row's id up through
+    /// `.pasteClip`, so AppDelegate re-gates it on a fresh snapshot before any secret is delivered.
+    @ViewBuilder private func recentClipRow(_ row: HistoryRow) -> some View {
+        Button { onAction(.pasteClip(row.id)) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: row.primaryType.iconName)
+                    .foregroundStyle(row.primaryType.indicatorColor)
+                    .font(.system(size: 13))
+                clipPreview(row)
+                Spacer(minLength: 8)
+            }
+            .contentShape(Rectangle())   // the whole row is the click target, not just the text
         }
+        .buttonStyle(.plain)
     }
 
-    @ViewBuilder private func lastClipPreview(_ row: HistoryRow) -> some View {
+    @ViewBuilder private func clipPreview(_ row: HistoryRow) -> some View {
         switch maskedDisplay(for: row, isMasked: model.isMaskedForRecording) {
         case .masked(let count):
             MaskedBlocks(count: count, fontSize: 12)

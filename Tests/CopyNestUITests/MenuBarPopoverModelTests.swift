@@ -23,10 +23,10 @@ import CryptoKit
 ///     `pasteLastClip()` resolves the newest visible row and calls exactly this path, so
 ///     the VM-level proof is the popover's paste guarantee.
 ///
-/// The popover renders `maskedDisplay(for: model.lastClip, isMasked:
-/// model.isMaskedForRecording)` in `lastClipPreview`, so these assert that same call --
-/// the model + the shared shim ARE the masking decision; the SwiftUI body is a thin
-/// consumer (review/live-verified). NOT unit-reachable here, so review/live-verified:
+/// The popover renders `maskedDisplay(for:isMasked: model.isMaskedForRecording)` per recent
+/// clip in `clipPreview`, so these assert that same call -- the model + the shared shim ARE
+/// the masking decision; the SwiftUI body is a thin consumer (review/live-verified). NOT
+/// unit-reachable here, so review/live-verified:
 ///   - the paste-target remember at popover-open (AppDelegate wires
 ///     `MenuBarController.onPopoverWillShow` to `refreshMenuBarCount` + `rememberActiveApp`,
 ///     which fires before the popover's Paste). AppDelegate is an NSApplicationDelegate
@@ -54,10 +54,17 @@ final class MenuBarPopoverModelTests: XCTestCase {
     }
 
     /// The masking decision the popover makes for its current model, byte-identical to
-    /// `MenuBarPopoverContent.lastClipPreview`.
+    /// `MenuBarPopoverContent.clipPreview`.
     private func display(for model: MenuBarPopoverModel) -> RowDisplayText? {
-        guard let row = model.lastClip else { return nil }
+        guard let row = model.recentClips.first else { return nil }
         return maskedDisplay(for: row, isMasked: model.isMaskedForRecording)
+    }
+
+    /// The masking decision the popover makes for EVERY recent row, in order. The `ForEach`
+    /// in `clipPreview` runs `maskedDisplay` per row, so this mirrors the whole list, not just
+    /// the head row -- a secret at any position must mask.
+    private func displays(for model: MenuBarPopoverModel) -> [RowDisplayText] {
+        model.recentClips.map { maskedDisplay(for: $0, isMasked: model.isMaskedForRecording) }
     }
 
     // MARK: - Last-clip masking (the shared gate, no fork)
@@ -65,7 +72,7 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // 1. A plain text last clip shows its preview (the popover renders content for a
     // non-secret, exactly like a row).
     func testTextLastClipShowsPreview() {
-        let model = MenuBarPopoverModel(lastClip: makeRow(preview: "a copied note"))
+        let model = MenuBarPopoverModel(recentClips: [makeRow(preview: "a copied note")])
         XCTAssertEqual(display(for: model), .text("a copied note"),
                        "a plain last clip renders its preview text")
     }
@@ -74,7 +81,7 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // the same gate as a panel row (a credential's preview is already empty, so the gate
     // masks it regardless).
     func testCredentialLastClipIsMasked() {
-        let model = MenuBarPopoverModel(lastClip: makeRow(primaryType: .credential, preview: ""))
+        let model = MenuBarPopoverModel(recentClips: [makeRow(primaryType: .credential, preview: "")])
         guard case .masked = display(for: model) else {
             return XCTFail("a credential last clip must mask, never show plaintext")
         }
@@ -83,17 +90,35 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // 2b. A redacted last clip masks too (the storeMasked / synced-row shape), through the
     // same gate.
     func testRedactedLastClipIsMasked() {
-        let model = MenuBarPopoverModel(lastClip: makeRow(redacted: true, preview: ""))
+        let model = MenuBarPopoverModel(recentClips: [makeRow(redacted: true, preview: "")])
         guard case .masked = display(for: model) else {
             return XCTFail("a redacted last clip must mask")
         }
+    }
+
+    // 2c. A credential anywhere in the list masks, not just the head row: the popover renders
+    // each recent clip through the same per-row gate, so a secret at position 2 is masked while
+    // the plain rows around it still show their preview.
+    func testCredentialMasksAtAnyPositionInList() {
+        let model = MenuBarPopoverModel(recentClips: [
+            makeRow(preview: "first note"),
+            makeRow(primaryType: .credential, preview: ""),
+            makeRow(preview: "third note")
+        ])
+        let shown = displays(for: model)
+        XCTAssertEqual(shown.count, 3)
+        XCTAssertEqual(shown[0], .text("first note"), "a plain row before the secret still shows its preview")
+        guard case .masked = shown[1] else {
+            return XCTFail("a credential at position 2 must mask, never show plaintext")
+        }
+        XCTAssertEqual(shown[2], .text("third note"), "a plain row after the secret still shows its preview")
     }
 
     // 3. A live recording masks EVERY last clip, even a plain one: the menu-bar surface
     // hides on-air exactly like the panel (`isMaskedForRecording` flows into the gate).
     func testRecordingMasksEveryLastClip() {
         let model = MenuBarPopoverModel(
-            lastClip: makeRow(preview: "ordinary text"),
+            recentClips: [makeRow(preview: "ordinary text")],
             isMaskedForRecording: true
         )
         guard case .masked = display(for: model) else {
@@ -104,9 +129,9 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // 4. Empty history / fresh launch: lastClip == nil hides the last-clip block (the
     // popover shows only the quick row + commands; `if let row = model.lastClip` gates it).
     func testEmptyHistoryHidesLastClipBlock() {
-        let model = MenuBarPopoverModel(lastClip: nil)
-        XCTAssertNil(model.lastClip, "no last clip -> the model carries none to render")
-        XCTAssertNil(display(for: model), "the last-clip block is absent when there is no clip")
+        let model = MenuBarPopoverModel(recentClips: [])
+        XCTAssertTrue(model.recentClips.isEmpty, "no recent clips -> the model carries none to render")
+        XCTAssertNil(display(for: model), "the recent-clips block is absent when there is no clip")
     }
 
     // MARK: - Quick-row + header state reflection (live, not stale)
@@ -114,8 +139,8 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // 5. The quick row reflects the live paused label: paused -> the Pause control reads
     // "Resume" (the popover is rebuilt from the current `paused` on every open).
     func testQuickRowReflectsPausedLabel() {
-        let paused = MenuBarPopoverModel(lastClip: nil, paused: true)
-        let running = MenuBarPopoverModel(lastClip: nil, paused: false)
+        let paused = MenuBarPopoverModel(recentClips: [], paused: true)
+        let running = MenuBarPopoverModel(recentClips: [], paused: false)
         XCTAssertTrue(paused.paused, "paused state flows into the model that titles the quick-row button")
         XCTAssertFalse(running.paused)
     }
@@ -123,14 +148,14 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // 6. The locked state flows into the model (it drives the icon's lock badge via
     // updateState and any lock affordance in the popover).
     func testLockedStateInModel() {
-        let locked = MenuBarPopoverModel(lastClip: nil, isLocked: true)
+        let locked = MenuBarPopoverModel(recentClips: [], isLocked: true)
         XCTAssertTrue(locked.isLocked, "isLocked flows into the model the icon reads for its lock badge")
     }
 
     // 7. The header count and the iCloud line render from the model: itemCount is carried
     // verbatim; cloudStatusText is the "Synced" stub (feature-12 not built).
     func testCountAndCloudStatusRender() {
-        let model = MenuBarPopoverModel(lastClip: nil, itemCount: 42, cloudStatusText: "Synced")
+        let model = MenuBarPopoverModel(recentClips: [], itemCount: 42, cloudStatusText: "Synced")
         XCTAssertEqual(model.itemCount, 42, "the header shows the fed count")
         XCTAssertEqual(model.cloudStatusText, "Synced", "the iCloud line renders the stub status")
     }
@@ -145,7 +170,7 @@ final class MenuBarPopoverModelTests: XCTestCase {
         let snoozed = NoticeEntry(notice: .captureFailed(reason: .unreadable), state: .snoozed)
         let closed = NoticeEntry(
             notice: .watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A"), state: .closed)
-        let model = MenuBarPopoverModel(lastClip: nil, inbox: [active, snoozed, closed])
+        let model = MenuBarPopoverModel(recentClips: [], inbox: [active, snoozed, closed])
 
         XCTAssertEqual(model.inbox.map(\.state), [.active, .snoozed, .closed],
                        "the popover carries each inbox entry's state so snoozed/closed render distinctly")
@@ -156,14 +181,14 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // highlight that entry on appear (opening changes no lifecycle state, which is Core-tested).
     func testPopoverModelCarriesFocusedID() {
         let entry = NoticeEntry(notice: .oversizedImage(limitBytes: 10 * 1024 * 1024), state: .active)
-        let model = MenuBarPopoverModel(lastClip: nil, inbox: [entry], focusedNoticeID: entry.id)
+        let model = MenuBarPopoverModel(recentClips: [], inbox: [entry], focusedNoticeID: entry.id)
         XCTAssertEqual(model.focusedNoticeID, entry.id,
                        "the focus id is carried so the inbox scrolls/highlights the clicked notice")
     }
 
     // The empty Inbox carries no entries, so the popover hides the notice block entirely.
     func testEmptyInboxHidesNoticeBlock() {
-        let model = MenuBarPopoverModel(lastClip: nil)
+        let model = MenuBarPopoverModel(recentClips: [])
         XCTAssertTrue(model.inbox.isEmpty, "no notices -> the popover renders no inbox block")
         XCTAssertNil(model.focusedNoticeID)
     }
@@ -324,8 +349,8 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // model is rebuilt from settings on every popover open (refreshMenuBarCount -> updateState), so
     // this is the per-open reflection the quick-row Pause/Resume label also gets.
     func testScreenshotSwitchReflectsSetting() {
-        let on = MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: true)
-        let off = MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: false)
+        let on = MenuBarPopoverModel(recentClips: [], screenshotCaptureEnabled: true)
+        let off = MenuBarPopoverModel(recentClips: [], screenshotCaptureEnabled: false)
         XCTAssertTrue(on.screenshotCaptureEnabled, "screenshotAutoCaptureEnabled flows into the model the switch reads")
         XCTAssertFalse(off.screenshotCaptureEnabled)
     }
@@ -334,9 +359,9 @@ final class MenuBarPopoverModelTests: XCTestCase {
     // shows the fresh position (the content is rebuilt per open, exactly like the Pause label).
     func testScreenshotSwitchBindingReadsModel() {
         let enabled = MenuBarPopoverContent(
-            model: MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: true), onAction: { _ in })
+            model: MenuBarPopoverModel(recentClips: [], screenshotCaptureEnabled: true), onAction: { _ in })
         let disabled = MenuBarPopoverContent(
-            model: MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: false), onAction: { _ in })
+            model: MenuBarPopoverModel(recentClips: [], screenshotCaptureEnabled: false), onAction: { _ in })
         XCTAssertTrue(enabled.screenshotCaptureBinding.wrappedValue, "an on setting shows the switch on")
         XCTAssertFalse(disabled.screenshotCaptureBinding.wrappedValue, "an off setting shows the switch off")
     }
@@ -347,7 +372,7 @@ final class MenuBarPopoverModelTests: XCTestCase {
     func testScreenshotSwitchFlipEmitsToggleAction() {
         var actions: [MenuBarController.Action] = []
         let content = MenuBarPopoverContent(
-            model: MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: true),
+            model: MenuBarPopoverModel(recentClips: [], screenshotCaptureEnabled: true),
             onAction: { actions.append($0) })
 
         content.screenshotCaptureBinding.wrappedValue = false   // the user flips the switch off

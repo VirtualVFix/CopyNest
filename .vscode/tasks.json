@@ -42,24 +42,24 @@
       "group": "build",
       "problemMatcher": ["$swiftc"]
     },
-    // {
-    //   "type": "shell",
-    //   "label": "make: build-signed",
-    //   "detail": "make build-signed -- swift build + sign with DEV_SIGN_ID (stable identity, debuggable). preLaunchTask for the debugger",
-    //   "command": "make",
-    //   "args": ["build-signed"],
-    //   "group": "build",
-    //   "problemMatcher": ["$swiftc"]
-    // },
-    // {
-    //   "type": "shell",
-    //   "label": "make: run-signed",
-    //   "detail": "make run-signed -- codesigned unbundled run (stable dev identity; stops the Keychain re-prompt). Needs a self-signed cert named DEV_SIGN_ID",
-    //   "command": "make",
-    //   "args": ["run-signed"],
-    //   "problemMatcher": ["$swiftc"],
-    //   "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
-    // },
+    {
+      "type": "shell",
+      "label": "make: build-signed",
+      "detail": "make build-signed -- swift build + sign with DEV_SIGN_ID (stable identity, debuggable). preLaunchTask for the debugger",
+      "command": "make",
+      "args": ["build-signed"],
+      "group": "build",
+      "problemMatcher": ["$swiftc"]
+    },
+    {
+      "type": "shell",
+      "label": "make: run-signed",
+      "detail": "make run-signed -- codesigned unbundled run (stable dev identity; stops the Keychain re-prompt). Needs a self-signed cert named DEV_SIGN_ID",
+      "command": "make",
+      "args": ["run-signed"],
+      "problemMatcher": ["$swiftc"],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
     // {
     //   "type": "shell",
     //   "label": "make: dev-cert",
@@ -85,24 +85,24 @@
       "group": { "kind": "test", "isDefault": true },
       "problemMatcher": ["$swiftc"]
     },
-    {
-      "type": "shell",
-      "label": "make: run",
-      "detail": "make run -- unbundled smoke run (honors .env)",
-      "command": "make",
-      "args": ["run"],
-      "problemMatcher": ["$swiftc"],
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
-    },
-    {
-      "type": "shell",
-      "label": "make: run-capture",
-      "detail": "make run-capture -- run with --debug-allow-screen-capture (DEBUG only)",
-      "command": "make",
-      "args": ["run-capture"],
-      "problemMatcher": ["$swiftc"],
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
-    },
+    // {
+    //   "type": "shell",
+    //   "label": "make: run",
+    //   "detail": "make run -- unbundled smoke run (honors .env)",
+    //   "command": "make",
+    //   "args": ["run"],
+    //   "problemMatcher": ["$swiftc"],
+    //   "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    // },
+    // {
+    //   "type": "shell",
+    //   "label": "make: run-capture",
+    //   "detail": "make run-capture -- run with --debug-allow-screen-capture (DEBUG only)",
+    //   "command": "make",
+    //   "args": ["run-capture"],
+    //   "problemMatcher": ["$swiftc"],
+    //   "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    // },
     // {
     //   "type": "shell",
     //   "label": "make: app (.app debug)",

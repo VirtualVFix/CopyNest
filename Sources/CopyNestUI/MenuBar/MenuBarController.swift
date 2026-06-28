@@ -19,7 +19,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         case openSettings
         case quit
         case about
-        case pasteLastClip
+        case pasteClip(UUID)           // paste a specific recent clip by id (re-gated app-side)
         case whatsNew
     }
 
@@ -49,7 +49,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     /// notice can still surface in the menu/popover without lighting the icon badge.
     private var badgeSeverity: NoticeSeverity?
     private let popover = NSPopover()
-    private var popoverModel = MenuBarPopoverModel(lastClip: nil)
+    private var popoverModel = MenuBarPopoverModel(recentClips: [])
 
     public private(set) var paused: Bool = false
     public private(set) var itemCount: Int = 0
@@ -82,7 +82,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         paused: Bool,
         syncStatus: String,
         isLocked: Bool,
-        lastClip: HistoryRow?,
+        recentClips: [HistoryRow] = [],
         isMaskedForRecording: Bool,
         screenshotCaptureEnabled: Bool = false,   // ui-16: the live folder-watch gate the popover switch shows
         cloudStatusText: String,
@@ -103,7 +103,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         self.inbox = inbox
         self.badgeSeverity = badgeSeverity
         self.popoverModel = MenuBarPopoverModel(
-            lastClip: lastClip,
+            recentClips: recentClips,
             isMaskedForRecording: isMaskedForRecording,
             paused: paused,
             screenshotCaptureEnabled: screenshotCaptureEnabled,

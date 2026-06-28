@@ -64,6 +64,11 @@ public struct AppSettings: Codable, Hashable, Sendable {
     // until the current notes are viewed regardless of this flag. Default true; see `.default`.
     public var showUpdateNotesOnLaunch: Bool
 
+    // Menu bar: how many recent clips the menu-bar popover lists (click-to-paste). A user setting
+    // (General ▸ Menu bar), not a build constant. Range 0...25: 0 hides the recent list, 25 is the
+    // floor of `maxItems`. Default 5; clamped on decode so a stale/hand-edited blob can't exceed it.
+    public var menuRecentItemCount: Int
+
     public static let defaultDeniedBundleIDs: Set<String> = [
         "com.agilebits.onepassword7",
         "com.agilebits.onepassword-osx-helper",
@@ -72,6 +77,13 @@ public struct AppSettings: Codable, Hashable, Sendable {
         "org.keepassxc.keepassxc",
         "com.apple.Passwords"
     ]
+
+    /// Allowed ranges/steps for the numeric settings, defined once and shared by the decode clamps
+    /// (this file) and the Settings controls (SettingsView), so a bound can't drift between them.
+    /// These are value bounds; the Settings window's LAYOUT dimensions live in `SettingsLayout`.
+    public static let maxItemsRange: ClosedRange<Int> = 25...5000
+    public static let maxItemsStep: Int = 25
+    public static let menuRecentItemRange: ClosedRange<Int> = 0...25
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -111,6 +123,11 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.ocrImageText = try c.decodeIfPresent(Bool.self, forKey: .ocrImageText) ?? fallback.ocrImageText
         self.suppressedNotices = try c.decodeIfPresent(Set<String>.self, forKey: .suppressedNotices) ?? fallback.suppressedNotices
         self.showUpdateNotesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .showUpdateNotesOnLaunch) ?? fallback.showUpdateNotesOnLaunch
+        // Clamp to `menuRecentItemRange` on load: 0 hides the menu's recent list, 25 is the smallest
+        // history cap. A hand-edited or out-of-range blob is pulled back into range rather than trusted.
+        let decodedRecent = try c.decodeIfPresent(Int.self, forKey: .menuRecentItemCount) ?? fallback.menuRecentItemCount
+        self.menuRecentItemCount = min(Self.menuRecentItemRange.upperBound,
+                                       max(Self.menuRecentItemRange.lowerBound, decodedRecent))
     }
 
     public init(
@@ -143,7 +160,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         captureAnimationCategories: Set<PrimaryType> = Set(PrimaryType.allCases),
         ocrImageText: Bool = false,
         suppressedNotices: Set<String> = [],
-        showUpdateNotesOnLaunch: Bool = true
+        showUpdateNotesOnLaunch: Bool = true,
+        menuRecentItemCount: Int = 5
     ) {
         self.maxItems = maxItems
         self.maxImageBytes = maxImageBytes
@@ -175,6 +193,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.ocrImageText = ocrImageText
         self.suppressedNotices = suppressedNotices
         self.showUpdateNotesOnLaunch = showUpdateNotesOnLaunch
+        self.menuRecentItemCount = menuRecentItemCount
     }
 
     public static let `default` = AppSettings(
@@ -233,7 +252,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
         suppressedNotices: [],
         // The notes pop on an upgrade by default; opt out in General settings. Defaulting
         // to true on absence is safe (unlike a capture toggle): it only shows a changelog.
-        showUpdateNotesOnLaunch: true
+        showUpdateNotesOnLaunch: true,
+        // 5 recent clips in the menu by default; user-tunable 0...25 in General ▸ Menu bar.
+        menuRecentItemCount: 5
     )
 }
 
@@ -337,6 +358,9 @@ public extension AppSettings {
         }
         bool("OCR image text", old.ocrImageText, ocrImageText)
         bool("Show update notes on launch", old.showUpdateNotesOnLaunch, showUpdateNotesOnLaunch)
+        if old.menuRecentItemCount != menuRecentItemCount {
+            note("Menu recent items \(old.menuRecentItemCount) to \(menuRecentItemCount)")
+        }
 
         return messages
     }

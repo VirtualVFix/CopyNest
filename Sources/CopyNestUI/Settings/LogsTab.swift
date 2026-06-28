@@ -36,8 +36,14 @@ struct LogsTab: View {
 
     // MARK: Toolbar (search + source + level)
 
+    // Two rows: a full-width search field on top, the two segmented filters below. The Settings
+    // detail pane is only ~490-630pt wide (820pt window minus the 190pt sidebar), but the search
+    // field plus the two `.fixedSize()` segmented pickers (Level has up to five segments) don't fit
+    // one non-shrinkable HStack — on one row they overflowed the pane and clipped "Warn"/"Error" AND
+    // dragged the List rows past the right edge. Stacking keeps every segment visible at any window
+    // width in range.
     private var toolbar: some View {
-        HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search messages…", text: $viewModel.searchText)
@@ -45,29 +51,27 @@ struct LogsTab: View {
             }
             .padding(.horizontal, 6).padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
-            // A real MINIMUM (not just a max) plus layout priority, so the two fixed-size segmented
-            // pickers beside it can't squeeze the search field down to ~0 width (it had no min, so it
-            // collapsed and looked like a non-working button). It now keeps a usable width.
-            .frame(minWidth: 170, maxWidth: 260)
-            .layoutPriority(1)
+            .frame(maxWidth: .infinity)
 
-            Picker("Source", selection: $viewModel.sourceFilter) {
-                Text("All").tag(LogSource?.none)
-                Text("Notices").tag(LogSource?.some(.notice))
-                Text("App").tag(LogSource?.some(.app))
+            HStack(spacing: 10) {
+                Picker("Source", selection: $viewModel.sourceFilter) {
+                    Text("All").tag(LogSource?.none)
+                    Text("Notices").tag(LogSource?.some(.notice))
+                    Text("App").tag(LogSource?.some(.app))
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+
+                Picker("Level", selection: $viewModel.levelFilter) {
+                    Text("All").tag(LogLevel?.none)
+                    if viewModel.showsDebugLevel { Text("Debug").tag(LogLevel?.some(.debug)) }
+                    Text("Info").tag(LogLevel?.some(.info))
+                    Text("Warn").tag(LogLevel?.some(.warning))
+                    Text("Error").tag(LogLevel?.some(.error))
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+
+                Spacer(minLength: 0)
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-
-            Picker("Level", selection: $viewModel.levelFilter) {
-                Text("All").tag(LogLevel?.none)
-                if viewModel.showsDebugLevel { Text("Debug").tag(LogLevel?.some(.debug)) }
-                Text("Info").tag(LogLevel?.some(.info))
-                Text("Warn").tag(LogLevel?.some(.warning))
-                Text("Error").tag(LogLevel?.some(.error))
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
     }
@@ -75,7 +79,10 @@ struct LogsTab: View {
     // MARK: Content (loading / empty / list)
 
     @ViewBuilder private var content: some View {
-        if viewModel.isLoading {
+        // Only the FIRST load (nothing to show yet) gets the full-screen spinner. A reload while the
+        // List is already up (clear, a notice dispatch) refreshes in place instead of swapping the List
+        // out for a spinner and back, which both flickers and adds table-update churn.
+        if viewModel.isLoading && viewModel.timeline.isEmpty {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if viewModel.timeline.isEmpty {
             placeholder
@@ -128,6 +135,8 @@ struct LogsTab: View {
                 .background(Capsule().fill(.quaternary))
             Text(viewModel.retentionText)
                 .font(.callout).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.tail)
+                .layoutPriority(-1)   // truncate the retention line before pushing Export/Clear off
             Spacer(minLength: 8)
             Button("Export…") { presentExportPanel() }
             Button("Clear All…", role: .destructive) { confirmingClear = true }

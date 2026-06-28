@@ -382,7 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             case .openSettings: self.openSettings()
             case .about: self.showAbout()
             case .quit: NSApp.terminate(nil)
-            case .pasteLastClip: self.pasteLastClip()
+            case .pasteClip(let id): self.pasteClip(id: id)
             case .whatsNew: self.showWhatsNew()
             }
         }
@@ -415,17 +415,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// and on popover-open. The capturing pulse is fired separately by the capture-commit hook.
     private func refreshMenuBarCount() {
         guard let query = historyQuery else { return }
+        let recentLimit = settings.menuRecentItemCount   // read on the actor before the detached reads
         Task { [weak self] in
             let now = Date()
             let count = (try? await query.count(now: now)) ?? 0
-            let last = (try? await query.recent(limit: 1, now: now))?.first
+            // A 0 limit (the user hid the menu's recent list) is a cheap SQL LIMIT 0 -> [], no guard.
+            let recent = (try? await query.recent(limit: recentLimit, now: now)) ?? []
             guard let self else { return }
             self.menuBar?.updateState(
                 itemCount: count,
                 paused: self.paused,
                 syncStatus: self.paused ? "Paused" : "Up to date",
                 isLocked: self.panelVM?.isLocked ?? self.mustAuthenticateOnOpen,
-                lastClip: last,
+                recentClips: recent,
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
                 // Bug G: the popover switch reflects whether ANY screenshot capture is active.
                 screenshotCaptureEnabled: self.settings.captureClipboardImages || self.settings.screenshotAutoCaptureEnabled,
@@ -635,16 +637,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// revealed this session pastes without a second prompt, a nil gate fails closed. The VM is
     /// built + reloaded first (without showing the panel) so `deliverGated`'s secret-shape
     /// check sees the row even on a fresh launch, reusing the one VM (decision 3).
-    private func pasteLastClip() {
+    private func pasteClip(id: UUID) {
         buildPanelIfNeeded()                     // sets self.panelVM if it wasn't built yet (only when the query is ready)
         guard let vm = panelVM else { return }
         // A locked VM no-ops every action (including paste); don't quietly bypass it.
         guard !vm.isLocked else { return }
         Task {
-            await vm.reload()   // refresh allRows so deliverGated classifies the row correctly
-            // Resolve the last clip from the SAME snapshot reload() just built (not a second
-            // recent() read): a credential captured in the gap can't slip its paste past the gate.
-            guard let id = vm.newestRowID else { return }
+            await vm.reload()   // refresh allRows so deliverGated re-classifies the row before paste
+            // Paste through the SAME gated funnel a panel row uses: reload first so a credential
+            // captured (or expired) in the gap is re-classified, then pasteRow re-gates by id. A row
+            // that vanished between the popover render and the click simply no-ops (no decrypt).
             vm.pasteRow(id: id, asPlainText: false)
         }
     }
@@ -1186,9 +1188,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             return
         }
 
-        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsRoot(delegate: self)))
+        let hosting = NSHostingController(rootView: SettingsRoot(delegate: self))
+        // Drive the window's resize bounds from SettingsView's .frame(minWidth…maxWidth) instead of
+        // the NavigationSplitView's unreliable fitting size. Without this the window opened too small,
+        // so the content overflowed it: the sidebar was pushed off the left edge and the detail pane
+        // clipped on the right (most visible on the wide Logs tab).
+        hosting.sizingOptions = [.minSize, .maxSize]
+        let window = NSWindow(contentViewController: hosting)
         window.title = "CopyNest Settings"
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        // .resizable so the min/ideal/max frame is actually usable; open at the ideal within bounds.
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.setContentSize(NSSize(width: SettingsLayout.windowIdealWidth, height: SettingsLayout.windowIdealHeight))
         window.isReleasedWhenClosed = false
         window.center()
         self.settingsWindow = window

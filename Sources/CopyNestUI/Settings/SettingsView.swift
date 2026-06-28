@@ -91,14 +91,18 @@ public struct SettingsView: View {
             // split view reflow the sidebar when a detail pane (e.g. Logs, with fixed-size toolbar
             // pickers) demanded more width, so switching tabs visibly resized the left panel. A fixed
             // width keeps it identical for every section.
-            .navigationSplitViewColumnWidth(190)
+            .navigationSplitViewColumnWidth(SettingsLayout.sidebarWidth)
         } detail: {
             detail(for: selectedSection)
                 .formStyle(.grouped)   // grouped-box look for every section (ux #11)
                 .navigationTitle(selectedSection.title)
         }
-        .frame(minWidth: 680, idealWidth: 720, maxWidth: 820,
-               minHeight: 460, idealHeight: 480, maxHeight: 700)
+        .frame(minWidth: SettingsLayout.windowMinWidth,
+               idealWidth: SettingsLayout.windowIdealWidth,
+               maxWidth: SettingsLayout.windowMaxWidth,
+               minHeight: SettingsLayout.windowMinHeight,
+               idealHeight: SettingsLayout.windowIdealHeight,
+               maxHeight: SettingsLayout.windowMaxHeight)
     }
 
     @MainActor @ViewBuilder
@@ -222,6 +226,14 @@ private struct GeneralTab: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            Section("Menu bar") {
+                Stepper(value: $settings.menuRecentItemCount, in: AppSettings.menuRecentItemRange) {
+                    Text("Recent items in menu: \(settings.menuRecentItemCount)")
+                }
+                Text("How many recent clips the menu-bar popover lists, newest first. 0 hides the list; use Open history for the rest.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             Section {
                 Toggle("Show menu-bar icon", isOn: .constant(true))
                 Toggle("Start panel in search-focused mode", isOn: .constant(true))
@@ -258,7 +270,8 @@ struct CaptureTab: View {
         Form {
             Section("History size") {
                 Slider(value: Binding(get: { Double(settings.maxItems) }, set: { settings.maxItems = Int($0) }),
-                       in: 25...5000, step: 25)
+                       in: Double(AppSettings.maxItemsRange.lowerBound)...Double(AppSettings.maxItemsRange.upperBound),
+                       step: Double(AppSettings.maxItemsStep))
                 Text("\(settings.maxItems) items. Pinned items don't count toward this limit.")
                     .foregroundStyle(.secondary).font(.callout)
             }
@@ -397,7 +410,7 @@ private struct CategoryTTLRow: View {
     @Binding var binding: TTLOption
     var body: some View {
         HStack {
-            Text(label).frame(width: 140, alignment: .leading)
+            Text(label).frame(width: SettingsLayout.ttlLabelColumnWidth, alignment: .leading)
             Picker("", selection: $binding) {
                 Text("60 seconds").tag(TTLOption.seconds(60))
                 Text("5 minutes").tag(TTLOption.minutes(5))
@@ -432,11 +445,11 @@ private struct KeyboardTab: View {
         Form {
             Section("Global shortcuts") {
                 HStack {
-                    Text("Open history panel").frame(width: 200, alignment: .leading)
+                    Text("Open history panel").frame(width: SettingsLayout.shortcutLabelColumnWidth, alignment: .leading)
                     KeyboardShortcuts.Recorder(for: .showHistory)
                 }
                 HStack {
-                    Text("Lock now (panic)").frame(width: 200, alignment: .leading)
+                    Text("Lock now (panic)").frame(width: SettingsLayout.shortcutLabelColumnWidth, alignment: .leading)
                     KeyboardShortcuts.Recorder(for: .panicLock)
                 }
                 LabeledRow("Toggle plain-text mode", value: "⌥⌘T")

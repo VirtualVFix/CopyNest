@@ -39,15 +39,19 @@ test: ## Run the full test suite (swift test)
 
 # --- Unbundled smoke run: debug, no Info.plist / entitlements / LSUIElement ---
 
-run: ## Run CopyNestApp unbundled. Honors .env (e.g. COPYNEST_DEBUG_ALLOW_SCREEN_CAPTURE)
-	swift run CopyNestApp
+run: ## Run CopyNestApp unbundled; signs with DEV_SIGN_ID when that cert exists (else ad-hoc). Honors .env
+	swift build
+	@$(SIGN_IF_PRESENT)
+	"$(DEV_BIN)"
 
 # The history panel is screenshot-excluded by default (security, design 6.5). This
 # passes the DEBUG-only opt-in flag explicitly so UI automation can capture it; the
 # same is achieved by COPYNEST_DEBUG_ALLOW_SCREEN_CAPTURE=1 in .env (then `make run`).
 # A release build ignores the flag entirely.
-run-capture: ## Run with the history panel made screenshot-able (DEBUG only)
-	swift run CopyNestApp --debug-allow-screen-capture
+run-capture: ## Run with the history panel made screenshot-able (DEBUG only); signs when DEV_SIGN_ID exists
+	swift build
+	@$(SIGN_IF_PRESENT)
+	"$(DEV_BIN)" --debug-allow-screen-capture
 
 # The plain `make run` binary is ad-hoc signed, so its code hash changes on every
 # build. The master key (ai.copynest.MasterKey) lives in the login keychain with an
@@ -63,6 +67,18 @@ run-capture: ## Run with the history panel made screenshot-able (DEBUG only)
 DEV_SIGN_ID ?= CopyNest Dev
 DEV_BIN := .build/debug/CopyNestApp
 DEV_ENTITLEMENTS := scripts/dev-codesign.entitlements
+
+# The one codesign invocation shared by every signed path (SIGN_IF_PRESENT and build-signed), so the
+# flags / entitlements stay in one place.
+CODESIGN_DEV = codesign --force --sign "$(DEV_SIGN_ID)" --entitlements "$(DEV_ENTITLEMENTS)" "$(DEV_BIN)"
+
+# Sign the just-built DEV_BIN with the stable dev identity IF that cert exists; otherwise run
+# ad-hoc and warn that the master-key Keychain prompt may return. Keeps every run path quiet for
+# devs who ran `make dev-cert`, without breaking a fresh checkout or CI with no cert. Shared by
+# `run` and `run-capture`; build-signed / run-signed hard-require the cert instead.
+SIGN_IF_PRESENT = security find-identity -p codesigning | grep -qF "$(DEV_SIGN_ID)" \
+	&& $(CODESIGN_DEV) \
+	|| echo "note: no '$(DEV_SIGN_ID)' code signing cert; running ad-hoc -- the master-key Keychain prompt may return. Run 'make dev-cert' to silence it."
 
 # IMPORTANT: the SwiftPM/linker stamps a FRESH ad-hoc signature on every relink, and
 # an ad-hoc signature's designated requirement is a per-build cdhash -- so the login-
@@ -80,7 +96,7 @@ build-signed: ## swift build + sign with DEV_SIGN_ID (stable identity, debuggabl
 		echo "Run 'make dev-cert' to create it (or set DEV_SIGN_ID in .env to one you have)."; \
 		exit 1; }
 	swift build
-	codesign --force --sign "$(DEV_SIGN_ID)" --entitlements "$(DEV_ENTITLEMENTS)" "$(DEV_BIN)"
+	$(CODESIGN_DEV)
 
 run-signed: build-signed ## Build, sign, and run unbundled so the Keychain stops re-prompting (dev only)
 	"$(DEV_BIN)"
@@ -88,11 +104,14 @@ run-signed: build-signed ## Build, sign, and run unbundled so the Keychain stops
 dev-cert: ## One-time: create the self-signed DEV_SIGN_ID code signing cert for run-signed
 	./scripts/make-dev-cert.sh
 
-dev-cert-remove: ## Remove (revoke) the self-signed DEV_SIGN_ID cert + key created by dev-cert
+dev-cert-remove: ## Remove (revoke) the self-signed DEV_SIGN_ID cert + key + trust setting created by dev-cert
 	@security find-identity -p codesigning | grep -qF "$(DEV_SIGN_ID)" || { \
 		echo "No '$(DEV_SIGN_ID)' code signing identity found. Nothing to remove."; exit 0; }
+	@# Drop the code-signing trust setting first (best-effort; needs the cert file before delete).
+	-@f=$$(mktemp); security find-certificate -c "$(DEV_SIGN_ID)" -p > "$$f" 2>/dev/null \
+		&& security remove-trusted-cert "$$f" 2>/dev/null; rm -f "$$f"
 	security delete-identity -c "$(DEV_SIGN_ID)" "$$HOME/Library/Keychains/login.keychain-db"
-	@echo "Removed code signing identity '$(DEV_SIGN_ID)'. Next 'make run' reverts to ad-hoc signing."
+	@echo "Removed code signing identity + trust for '$(DEV_SIGN_ID)'. Next 'make run' reverts to ad-hoc signing."
 
 # --- Signed .app via the generated Xcode project -----------------------------
 

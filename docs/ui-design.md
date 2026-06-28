@@ -54,7 +54,7 @@ For permissions and full build requirements per row, see
 |---|---|---|---|---|
 | 0 | View settings (preview, density, indicator, inline/strip, paste-on-select) | View tab + panel popover | **SHIPPED** (preview-pane + paste-on-select toggles enable with ui-05) | `Settings/SettingsView.swift`, `Panel/HistoryPanelView.swift` |
 | 1 | Menu-bar icon state overlays | (automatic) | **SHIPPED (partial)** (ui-08): idle / capturing pulse / locked wired; sync-busy + update sparkle modeled but never set (feature-12 / ui-10 stubs) | `MenuBar/MenuBarIconState.swift`, `MenuBar/MenuBarController.swift` |
-| 1 | Rich popover (last clip + quick row) | Left-click menu-bar icon | **SHIPPED** (ui-08): replaces the `NSMenu`; right-click keeps a minimal fallback menu | `MenuBar/MenuBarPopoverContent.swift`, `MenuBar/MenuBarController.swift` |
+| 1 | Rich popover (recent clips + quick row) | Left-click menu-bar icon | **SHIPPED** (ui-08): replaces the `NSMenu`; right-click keeps a minimal fallback menu | `MenuBar/MenuBarPopoverContent.swift`, `MenuBar/MenuBarController.swift` |
 | 2 | History panel — default view | ⌥⌘V | **SHIPPED** | `Panel/HistoryPanelView.swift`, `Panel/PanelWindow.swift`, `Panel/HistoryPanelViewModel.swift`, `Panel/HistoryRowView.swift` |
 | 2 | Category pills + filtering | (in panel) | **SHIPPED** | `Components/CategoryPill.swift`, `Panel/HistoryPanelViewModel.swift` |
 | 2 | Paste on select (preview off) | Click a row | **SHIPPED** (logic; the toggle enables with ui-05) | `Panel/HistoryPanelViewModel.swift` (`tapAction`) |
@@ -192,15 +192,17 @@ firing fix-01 removed. The popover is rebuilt from the live `paused`/`isLocked` 
 every open, so the quick-row label and lock state are never stale. The panel
 itself still uses ⌥⌘V.
 
-**Security:** the popover shows the last clip (clipboard content on a new
+**Security:** the popover lists the most recent clips (clipboard content on a new
 on-screen surface), so its backing window is screen-capture-excluded exactly like
 the panel: `popoverDidShow` sets `sharingType` from
 `ScreenCapturePolicy.allowsCaptureOfProtectedWindows` (release `.none`, the only
-flip is the `#if DEBUG` automation opt-in), never a hard-coded literal. The
-last-clip preview routes through the shared `maskedDisplay` gate (a credential or a
-live recording masks to `▓`, no new decrypt path). One-tap **Paste** drives the
-panel VM's gated `pasteRow` (deliverGated → onPaste → PasteCoordinator), so a
-credential demands Touch ID and re-places ConcealedType; Paste closes the popover.
+flip is the `#if DEBUG` automation opt-in), never a hard-coded literal. Each row's
+preview routes through the shared `maskedDisplay` gate (a credential or a live
+recording masks to `▓`, no new decrypt path). Clicking a row drives the panel VM's
+gated `pasteRow` by id (`.pasteClip(id)` → reload → deliverGated → onPaste →
+PasteCoordinator), so a credential demands Touch ID and re-places ConcealedType; a
+paste closes the popover. How many rows show is the `menuRecentItemCount` user
+setting (General ▸ Menu bar, range 0-25, default 5; 0 hides the list).
 
 **Count is live:** the "CopyNest · N items" header is fed by the metadata-only
 `HistoryQuery.count(now:)` (carries `notExpiredCondition`, no decrypt) on launch,
@@ -216,7 +218,9 @@ surface and a `lastSeenVersion`.
 
 ```
 ┌────────────────────────────────────────┐
-│  [icon] last clip preview…   [ Paste ] │  ← masked ▓ if credential / recording
+│  [icon] most recent clip…              │  ← newest first; click a row to paste
+│  [icon] previous clip…                 │  ← masked ▓ if credential / recording
+│  [icon] older clip…                    │  ← list size: General ▸ Menu bar (0-25)
 │  ────────────────────────────────────  │
 │  [⏸ Pause] [🔒 Lock] [⚙ Settings]      │  ← quick row: full-width, icon-over-label, tall
 │  📷 Capture screenshots            (●)  │  ← master switch (off = no screenshot capture)

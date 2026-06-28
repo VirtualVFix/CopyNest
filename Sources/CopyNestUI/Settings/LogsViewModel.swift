@@ -79,9 +79,20 @@ public final class LogsViewModel: ObservableObject {
 
     public func onAppear() { load() }
 
-    func load() {
-        isLoading = true
-        loadTask = Task { [weak self] in await self?.fetch() }
+    func load() { scheduleReload() }
+
+    /// Schedule a reload off the current event loop. Both the isLoading flip and the fetch must land
+    /// AFTER the table finishes its event: load()/clear()/dispatch() all fire from inside a List row or
+    /// button action (the NSTableView delegate), so a synchronous `isLoading = true` swaps the content
+    /// mid-event -> "reentrant operation in NSTableView delegate". `before` runs between the flag flip
+    /// and the fetch (clear() empties the store there). loadTask is assigned synchronously, so
+    /// callers/tests can still `await loadTask?.value`.
+    private func scheduleReload(before: @escaping () async -> Void = {}) {
+        loadTask = Task { [weak self] in
+            self?.isLoading = true
+            await before()
+            await self?.fetch()
+        }
     }
 
     private func fetch() async {
@@ -108,11 +119,7 @@ public final class LogsViewModel: ObservableObject {
 
     /// Clear all (no undo): empty the store, then reload to the now-empty feed.
     public func clear() {
-        isLoading = true
-        loadTask = Task { [weak self] in
-            await self?.store.clear()
-            await self?.fetch()
-        }
+        scheduleReload { [weak self] in await self?.store.clear() }
     }
 
     /// Export... the metadata-only JSON. The store builds it; the view writes it to the chosen URL.
@@ -123,15 +130,7 @@ public final class LogsViewModel: ObservableObject {
     /// notice (real detail/UUID), never a reconstructed historical one.
     public func dispatch(_ action: NoticeAction, on liveNotice: UserNotice) {
         onNoticeAction(action, liveNotice)
-        // dispatch runs inside a List row's button action (the NSTableView delegate). load() flips
-        // isLoading synchronously, swapping the List out -> mutating the table during its own event
-        // ("reentrant operation in NSTableView delegate"). Schedule the reload as a Task so its state
-        // mutations (isLoading, entries) land after the table finishes the current event. loadTask is
-        // assigned synchronously, so callers/tests can still `await loadTask?.value`.
-        loadTask = Task { [weak self] in
-            self?.isLoading = true
-            await self?.fetch()
-        }
+        scheduleReload()
     }
 
     /// The per-action overlay the Logs feed `NoticeActionButtons.actionState`: a used action is
