@@ -259,6 +259,7 @@ struct NoticeBanner: View {
     var density: NoticeSurfaceDensity = .compact
     var onOpen: (() -> Void)? = nil
     let onAction: (NoticeAction, UserNotice) -> Void
+    @State private var showCard = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -273,9 +274,16 @@ struct NoticeBanner: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            // The title/message region is the open target; the buttons + ✕ keep their own hits.
+            // The title/message region is the open target; the buttons + ✕ keep their own hits. A tap
+            // logs the open (onOpen) and shows the full notice card in a popover anchored HERE, inside
+            // the panel. Not the menu-bar popover, which opens at the status item away from the panel
+            // and dismisses the floating panel.
             .contentShape(Rectangle())
-            .onTapGesture { onOpen?() }
+            .onTapGesture { onOpen?(); showCard = true }
+            .popover(isPresented: $showCard, arrowEdge: .top) {
+                UserNoticeView(notice: notice, density: .popover, onAction: onAction)
+                    .frame(width: 320)
+            }
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 NoticeActionButtons(notice: notice, density: density, onAction: onAction)

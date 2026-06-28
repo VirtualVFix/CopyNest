@@ -780,7 +780,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // keeps `listedNotices` live after.
         vm.listedNotices = noticeCenter?.listed ?? []
         vm.onNoticeAction = { [weak self] action, notice in self?.handleNoticeAction(action, on: notice) }
-        vm.onNoticeOpen = { [weak self] notice in self?.handleNoticeOpen(notice) }
+        // The panel surfaces the notice card itself (NoticeBanner's own .popover), so a banner tap
+        // only LOGS the open here. It must NOT call handleNoticeOpen, which opens the menu-bar popover
+        // anchored at the status item -- away from the panel, and it would dismiss the floating panel.
+        // The menu-bar icon + right-click fallback keep handleNoticeOpen (menuBar?.onNoticeOpen).
+        vm.onNoticeOpen = { [weak self] notice in self?.noticeCenter?.noteOpened(notice) }
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))
         self.panel = window
         // Every hide path funnels through PanelWindow.hide() (including the resignKey
@@ -1089,6 +1093,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// unit-tested `AppSettings.togglingScreenshotMaster()`.
     private func toggleScreenshotCapture() {
         update(settings: settings.togglingScreenshotMaster())
+        // The popover stays open on this toggle (unlike the other commands), so re-feed the menu-bar
+        // model: it rebuilds the open popover's content with the new master state, so the switch
+        // reflects the flip in place instead of only on the next open.
+        refreshMenuBarCount()
     }
 
     /// ui-19: build the Settings ▸ Logs view model over the app's real LogStore + the live notice

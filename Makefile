@@ -17,7 +17,7 @@ export
 SIGN := $(if $(strip $(DEVELOPMENT_TEAM)),CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=$(strip $(DEVELOPMENT_TEAM)),CODE_SIGNING_ALLOWED=NO)
 XCODEBUILD := xcodebuild -project CopyNest.xcodeproj -scheme CopyNest
 
-.PHONY: help build build-release build-tests test run run-capture run-signed dev-cert dev-cert-remove project open app app-release xcbuild clean
+.PHONY: help build build-release build-tests test run run-capture build-signed run-signed dev-cert dev-cert-remove project open app app-release xcbuild clean
 
 help: ## List the available targets
 	@echo "CopyNest build targets (see env.example for the .env variables):"
@@ -62,8 +62,17 @@ run-capture: ## Run with the history panel made screenshot-able (DEBUG only)
 # Override the name with DEV_SIGN_ID in .env if you used a different one.
 DEV_SIGN_ID ?= CopyNest Dev
 DEV_BIN := .build/debug/CopyNestApp
+DEV_ENTITLEMENTS := scripts/dev-codesign.entitlements
 
-run-signed: ## Run unbundled, codesigned with DEV_SIGN_ID so the Keychain stops re-prompting (dev only)
+# IMPORTANT: the SwiftPM/linker stamps a FRESH ad-hoc signature on every relink, and
+# an ad-hoc signature's designated requirement is a per-build cdhash -- so the login-
+# keychain ACL on the master key never matches twice and macOS re-prompts each build.
+# Signing with the fixed DEV_SIGN_ID cert gives a STABLE `identifier + leaf cert` DR, so
+# the ACL keeps matching. This must be the LAST step before launch on EVERY run path
+# (plain `make run`, `swift run`, the bare binary, and a Cmd+B build all revert it to
+# ad-hoc). build-signed is shared by run-signed AND the VS Code debugger preLaunchTask.
+# get-task-allow (DEV_ENTITLEMENTS) keeps LLDB able to attach after the re-sign.
+build-signed: ## swift build + sign with DEV_SIGN_ID (stable identity, debuggable). Used by run-signed and the debugger
 	@# No -v: a self-signed cert is untrusted (CSSMERR_TP_NOT_TRUSTED) so -v hides it, but
 	@# codesign signs with it fine (trust gates verification, not signing).
 	@security find-identity -p codesigning | grep -qF "$(DEV_SIGN_ID)" || { \
@@ -71,7 +80,9 @@ run-signed: ## Run unbundled, codesigned with DEV_SIGN_ID so the Keychain stops 
 		echo "Run 'make dev-cert' to create it (or set DEV_SIGN_ID in .env to one you have)."; \
 		exit 1; }
 	swift build
-	codesign --force --sign "$(DEV_SIGN_ID)" "$(DEV_BIN)"
+	codesign --force --sign "$(DEV_SIGN_ID)" --entitlements "$(DEV_ENTITLEMENTS)" "$(DEV_BIN)"
+
+run-signed: build-signed ## Build, sign, and run unbundled so the Keychain stops re-prompting (dev only)
 	"$(DEV_BIN)"
 
 dev-cert: ## One-time: create the self-signed DEV_SIGN_ID code signing cert for run-signed

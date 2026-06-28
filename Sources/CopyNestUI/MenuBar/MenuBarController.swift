@@ -149,6 +149,10 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         onPopoverWillShow?()        // app refreshes the count + model just-in-time
         popover.contentViewController = makeContentController()
         guard let button = statusItem.button else { return }
+        // LSUIElement (.accessory) apps stay inactive when their status item is clicked, so the
+        // popover never takes key focus and AppKit's transient monitor doesn't reliably dismiss it
+        // on an outside click. Activate first so the popover opens focused and closes like a menu.
+        NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
@@ -170,8 +174,15 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             rootView: MenuBarPopoverContent(
                 model: popoverModel,
                 onAction: { [weak self] action in
-                    self?.popover.performClose(nil)        // a chosen command closes the popover
-                    self?.onAction(action)
+                    guard let self else { return }
+                    // The capture switch flips in place: the popover stays open and AppDelegate
+                    // re-feeds it live, so the switch shows the new state without drift. Every other
+                    // command dismisses the popover first.
+                    switch action {
+                    case .toggleScreenshotCapture: break
+                    default: self.popover.performClose(nil)
+                    }
+                    self.onAction(action)
                 },
                 // A notice action does NOT close the popover: the inbox is the home the notice
                 // persists in, so a Later/✕/suppress restyles the entry in place (the $entries
@@ -189,8 +200,12 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     /// panel, through the SAME ScreenCapturePolicy (release = .none, debug opt-in = .readOnly).
     /// Never hard-code .none here: the debug automation path must be able to screenshot it.
     public func popoverDidShow(_ notification: Notification) {
-        popover.contentViewController?.view.window?.sharingType =
+        let window = popover.contentViewController?.view.window
+        window?.sharingType =
             ScreenCapturePolicy.allowsCaptureOfProtectedWindows ? .readOnly : .none
+        // Make the popover key now that its window exists: gives keyboard focus on open and lets
+        // the transient behavior dismiss it on an outside click (see showPopover's activate call).
+        window?.makeKey()
     }
 
     /// Drop the click->popover focus when the popover closes so a later open doesn't resurrect a

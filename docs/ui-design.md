@@ -219,7 +219,7 @@ surface and a `lastSeenVersion`.
 │  [icon] last clip preview…   [ Paste ] │  ← masked ▓ if credential / recording
 │  ────────────────────────────────────  │
 │  [⏸ Pause] [🔒 Lock] [⚙ Settings]      │  ← quick row: full-width, icon-over-label, tall
-│  📷 Capture screenshots & images   (●)  │  ← master switch (off = no screenshot capture)
+│  📷 Capture screenshots            (●)  │  ← master switch (off = no screenshot capture)
 │  ────────────────────────────────────  │
 │  CopyNest · 25 items                   │  ← live count (notExpiredCondition)
 │  Open history…                         │
@@ -1187,10 +1187,14 @@ Timeline that reads it. Engine detail: [[notifications-arch]]; store + Logs-view
   this session; both re-trigger to Active when their trigger fires again; "Don't show again"
   stays the advisory-only `suppress`. The icon badge derives from the Active slice only; the
   menu and history show Active + Snoozed; the popover holds the inbox. ui-18 wired the click
-  that opens the popover focused on a notice without dismissing it (the `.opened` transition,
-  fired by `NoticeCenter.noteOpened`), the per-notice dispatch (so two listed notices act on
-  their own folder/state), and the inbox UI. Every gesture fires the metadata-only `onLog`
-  event the log store (feature-16) will record.
+  that opens a notice without dismissing it (the `.opened` transition, fired by
+  `NoticeCenter.noteOpened`), the per-notice dispatch (so two listed notices act on their own
+  folder/state), and the inbox UI. What the click opens splits by surface (fix-08): from the
+  **history-panel banner** it now shows the notice card in a local popover anchored to the
+  banner (it rides the panel's child window, so the floating panel stays put), and the panel's
+  open callback only logs the open; from the **fallback-menu row** or the **menu-bar icon
+  popover** the click still opens the menu-bar popover focused on the notice. Every gesture
+  fires the metadata-only `onLog` event the log store (feature-16) will record.
 - **Settings ▸ Logs (ui-19, shipped; layout: Timeline).** A new Settings section,
   last in the sidebar: a newest-first **Timeline** of the important app actions and
   notices, backed by the metadata-only `LogStore` (feature-16, the single `app_log`

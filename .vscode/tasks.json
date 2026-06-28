@@ -44,6 +44,15 @@
     },
     // {
     //   "type": "shell",
+    //   "label": "make: build-signed",
+    //   "detail": "make build-signed -- swift build + sign with DEV_SIGN_ID (stable identity, debuggable). preLaunchTask for the debugger",
+    //   "command": "make",
+    //   "args": ["build-signed"],
+    //   "group": "build",
+    //   "problemMatcher": ["$swiftc"]
+    // },
+    // {
+    //   "type": "shell",
     //   "label": "make: run-signed",
     //   "detail": "make run-signed -- codesigned unbundled run (stable dev identity; stops the Keychain re-prompt). Needs a self-signed cert named DEV_SIGN_ID",
     //   "command": "make",

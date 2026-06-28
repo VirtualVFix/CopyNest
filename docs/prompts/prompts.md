@@ -435,5 +435,9 @@ Fix the following issues in CopyNest. These are bug reports and design correctio
 1. Logs settings layouts wrong
 2. Notification heven open popover window
 3. Notification in menu never grang permission
-4. Capture swtich close menu
-   - capture wtich don't follow mac os style (missing blue colors)
+5. Secrets issues:
+   - ugly hide pattern (need follow macos style ******)
+   - protect and show buttons in different positions
+   - show button requires pwd which close history and never show secret
+6. Lock brolen at all
+7. Pause capture cannot be resumed

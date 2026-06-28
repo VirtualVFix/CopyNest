@@ -200,8 +200,13 @@ Access…) read the notice's `detail`. The folder actions read the `folderID` of
 notice, which fixed a latent two-folders-lost bug (the removed `currentFolderNotice()` had
 resolved to the last listed folder notice, so with two folders down both buttons hit one
 folder). `handleNoticeOpen(_:)` fires `noticeCenter.noteOpened(notice)` then
-`menuBar.openPopover(focusing: notice.id)`. Both handlers are shared: the menu-bar popover,
-the fallback menu, and the panel banner all wire `onNoticeAction` / `onNoticeOpen` to them.
+`menuBar.openPopover(focusing: notice.id)`; the menu-bar icon popover and the right-click
+fallback menu wire `onNoticeOpen` to it (`menuBar.onNoticeOpen`). The history-panel banner is
+the exception (fix-08): `buildPanelIfNeeded` wires its `onNoticeOpen` LOG-ONLY to
+`noticeCenter.noteOpened(notice)`, with no `handleNoticeOpen`, because the banner shows its own
+notice card locally and must not open the menu-bar popover (see Rendering across surfaces).
+`onNoticeAction` is still shared by all three surfaces and routes to
+`handleNoticeAction(_:on:)`.
 
 ## Rendering across surfaces (ui-18)
 feature-15 landed the data and the slices; ui-18 is the rendering consumer that ships them
@@ -271,14 +276,29 @@ flowchart TD
 ```
 
 ### Click to popover (the `.opened` transition)
-A tap on a notice's BODY (the title/message region, not its buttons or ✕) on a menu-row
-title or a panel banner fires `onOpen`, which `AppDelegate.handleNoticeOpen` routes to
-`noticeCenter.noteOpened(notice)` then `menuBar.openPopover(focusing: notice.id)`.
-`noteOpened` emits the `.opened` event (the feature-15 case that nothing fired until now) and
-touches no entry, so opening is never a dismissal: the notice stays Active, the badge stays
-lit, and it stays listed. The popover renders its Inbox in a `ScrollViewReader` and
-`scrollTo(focusedNoticeID)` on appear, so the clicked notice scrolls into view. Inbox entries
-pass `onOpen == nil` (they are already inside the popover), so their body tap is inert.
+A tap on a notice's BODY (the title/message region, not its buttons or ✕) fires `onOpen`, but
+what opens splits by surface (fix-08):
+
+- **History-panel banner**: the tap presents the full notice card LOCALLY, in the banner's own
+  SwiftUI `.popover(arrowEdge: .top)` anchored to the banner, reusing `UserNoticeView` at
+  `.popover` density (width 320). The card's action buttons dispatch through the banner's
+  `onAction` → `handleNoticeAction`, the same path as the inline banner buttons, and the card
+  body is inert (`onOpen == nil`), like the popover Inbox entries. The card rides
+  `PanelWindow.keyWindowBelongsToPanel` (the same child-window mechanism the view-options
+  popover uses), so it does NOT dismiss the floating panel. The panel's `onNoticeOpen` is
+  LOG-ONLY here: `buildPanelIfNeeded` wires it to `noticeCenter.noteOpened(notice)` and nothing
+  else, so a banner tap logs the open but does not open the menu-bar popover (the old bug: that
+  popover anchored at the status item, away from the panel, and dismissed the floating panel).
+- **Fallback-menu row and menu-bar icon popover**: the tap routes through `onNoticeOpen` →
+  `AppDelegate.handleNoticeOpen`, which fires `noticeCenter.noteOpened(notice)` then
+  `menuBar.openPopover(focusing: notice.id)`. That popover renders its Inbox in a
+  `ScrollViewReader` and `scrollTo(focusedNoticeID)` on appear, so the clicked notice scrolls
+  into view. This stays correct: it is anchored at the status item, with no floating panel to
+  detach. Inbox entries inside the popover pass `onOpen == nil`, so their body tap is inert.
+
+Either way `noteOpened` emits the `.opened` event (the feature-15 case that nothing fired until
+ui-18) and touches no entry, so opening is never a dismissal: the notice stays Active, the badge
+stays lit, and it stays listed.
 
 ### The popover Inbox and lifecycle styling
 `MenuBarPopoverContent` renders the Inbox slice (`[NoticeEntry]`) as one `UserNoticeView` per
@@ -352,3 +372,7 @@ forwards.
 *Updated: 2026-06-27*
 *Based: Sources/CopyNestUI/Notifications/UserNoticeView.swift, Sources/CopyNestUI/MenuBar/{MenuBarController,MenuBarPopoverContent}.swift, Sources/CopyNestUI/Panel/{HistoryPanelView,HistoryPanelViewModel}.swift, Sources/CopyNestCore/Notifications/NoticeCenter.swift (noteOpened), Sources/CopyNestApp/AppDelegate.swift, docs/plan/ui-18-notice-rendering-detailed.md, Tests/CopyNestUITests/{NoticeActionStyleTests,MenuBarPopoverModelTests,HistoryPanelViewModelTests}.swift*
 *Prompt: Flip ui-18 from planned to shipped and add the "Rendering across surfaces" section: the data-driven ForEach(notice.actions) loop, the role→style map table, compact truncation + tooltip, the slice→surface routing table + mermaid, click→popover via noteOpened/.opened, the popover Inbox lifecycle styling, and the per-notice (NoticeAction, UserNotice) dispatch.*
+
+*Updated: 2026-06-28*
+*Based: Sources/CopyNestUI/Notifications/UserNoticeView.swift (NoticeBanner local card popover), Sources/CopyNestApp/AppDelegate.swift (buildPanelIfNeeded onNoticeOpen log-only vs handleNoticeOpen)*
+*Prompt: fix-08. The history-panel banner tap now shows the notice card in a local popover anchored to the banner (riding PanelWindow.keyWindowBelongsToPanel, so the panel stays put) and its onNoticeOpen is log-only; the menu-bar icon popover and right-click fallback menu still open the menu-bar popover via handleNoticeOpen. Updated the Wiring and Click-to-popover sections.*

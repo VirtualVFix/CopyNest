@@ -152,21 +152,24 @@ struct MenuBarPopoverContent: View {
     /// default green-on is the standard macOS switch color.
     private var screenshotCaptureRow: some View {
         Toggle(isOn: screenshotCaptureBinding) {
-            Label("Capture screenshots & images", systemImage: "camera.viewfinder")
+            Label("Capture screenshots", systemImage: "camera.viewfinder")
                 .font(.system(size: 12))
+                // The .switch style only shoves the control to the trailing edge when the LABEL
+                // claims the width. Expanding the label (not the Toggle) is what right-aligns the
+                // switch box while the icon+text stay leading, the macOS settings-row layout.
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
-        .frame(maxWidth: .infinity)   // pushes the switch to the trailing edge (the design's flex:1 label)
     }
 
-    /// The switch's value. Get reads the live model (rebuilt per popover open); set routes the flip up
-    /// through `onAction` so AppDelegate toggles the persisted capture settings via the same
-    /// `update(settings:)` path (persist + watcher/coordinator re-feed + one settings log line per
-    /// changed field, so clearing both gates at once logs two lines). The
-    /// new bool is ignored: AppDelegate flips the persisted master, which the next open re-reads, so
-    /// the switch can't drift. The popover never writes the setting itself. No-drift depends on
-    /// `.toggleScreenshotCapture` closing the popover (the `onAction` wrapper does); keep this action
-    /// on the popover-closing route. Exposed for the model test (the SwiftUI body is review-verified).
+    /// The switch's value. Get reads the live model (rebuilt per popover open and on every live
+    /// re-feed); set routes the flip up through `onAction` so AppDelegate toggles the persisted
+    /// capture settings via the same `update(settings:)` path (persist + watcher/coordinator re-feed
+    /// + one settings log line per changed field, so clearing both gates at once logs two lines). The
+    /// new bool is ignored: AppDelegate flips the persisted master and then re-feeds the open popover
+    /// (`refreshMenuBarCount`), which rebuilds this content with the fresh state, so the switch can't
+    /// drift even though the popover stays open. The popover never writes the setting itself. Exposed
+    /// for the model test (the SwiftUI body is review-verified).
     var screenshotCaptureBinding: Binding<Bool> {
         Binding(
             get: { model.screenshotCaptureEnabled },

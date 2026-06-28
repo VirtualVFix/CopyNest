@@ -17,7 +17,10 @@
       "program": "${workspaceFolder}/.build/debug/CopyNestApp",
       "args": [],
       "cwd": "${workspaceFolder}",
-      "preLaunchTask": "swift: Build Debug"
+      // build-signed (not the stock swift build) so the binary carries the stable
+      // DEV_SIGN_ID identity -- otherwise each rebuild is ad-hoc and the master-key
+      // keychain prompt returns on every launch. get-task-allow keeps LLDB attaching.
+      "preLaunchTask": "make: build-signed"
     },
     {
       "type": "swift",
