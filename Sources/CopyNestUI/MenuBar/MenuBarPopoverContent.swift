@@ -15,6 +15,9 @@ struct MenuBarPopoverModel: Equatable {
     var lastClip: HistoryRow?       // nil = empty history / fresh launch -> hide the last-clip block
     var isMaskedForRecording: Bool = false
     var paused: Bool = false
+    // ui-16: the live `screenshotAutoCaptureEnabled` folder-watch gate, fed on every popover open
+    // (refreshMenuBarCount -> updateState) so the switch reflects the current setting, not a stale one.
+    var screenshotCaptureEnabled: Bool = false
     var isLocked: Bool = false
     var itemCount: Int = 0
     var cloudStatusText: String = "Synced"  // stub today (feature-12 not built)
@@ -57,6 +60,7 @@ struct MenuBarPopoverContent: View {
                 Divider()
             }
             quickRow                        // Pause · Lock · Settings (only here)
+            screenshotCaptureRow            // ui-16: the folder-watch screenshot switch, one set with the quick row
             Divider()
             Text("CopyNest · \(model.itemCount) items")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -123,6 +127,31 @@ struct MenuBarPopoverContent: View {
             Button("Settings") { onAction(.openSettings) }
         }
         .controlSize(.small)
+    }
+
+    /// ui-16: pause/resume folder-watch screenshot capture without opening Settings. A labeled
+    /// `.switch` (gallery variant B), so it reads as a state toggle, not a one-shot command.
+    private var screenshotCaptureRow: some View {
+        Toggle("Capture screenshots from folders", isOn: screenshotCaptureBinding)
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .font(.system(size: 12))
+    }
+
+    /// The switch's value. Get reads the live model (rebuilt per popover open); set routes a flip
+    /// up through `onAction` so AppDelegate flips `screenshotAutoCaptureEnabled` via the same
+    /// `update(settings:)` path the quick row uses (persist + watcher start/stop + the one settings
+    /// log line). The new bool is ignored: AppDelegate toggles the persisted value, which the next
+    /// open re-reads, so the switch can't drift. The popover never writes the setting itself.
+    /// No-drift depends on `.toggleScreenshotCapture` closing the popover (the `onAction` wrapper
+    /// does); a future non-closing path would leave the switch on the old position until reopened,
+    /// so keep this action on the popover-closing route.
+    /// Exposed for the model test, the unit seam for the otherwise review-verified SwiftUI body.
+    var screenshotCaptureBinding: Binding<Bool> {
+        Binding(
+            get: { model.screenshotCaptureEnabled },
+            set: { _ in onAction(.toggleScreenshotCapture) }
+        )
     }
 
     private func commandRow(_ title: String, systemImage: String, action: MenuBarController.Action) -> some View {

@@ -353,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             case .openHistory: self.showOrToggleStrip()
             case .lockNow: self.lockNow(reason: .menu)
             case .togglePause: self.togglePause()
+            case .toggleScreenshotCapture: self.toggleScreenshotCapture()
             case .openSettings: self.openSettings()
             case .about: self.showAbout()
             case .quit: NSApp.terminate(nil)
@@ -401,6 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 isLocked: self.panelVM?.isLocked ?? self.mustAuthenticateOnOpen,
                 lastClip: last,
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
+                screenshotCaptureEnabled: self.settings.screenshotAutoCaptureEnabled,
                 cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced",
                 updateAvailable: self.hasUnseenUpdateNotes,
                 listedNotices: self.noticeCenter?.listed ?? [],   // fallback-menu rows
@@ -1036,6 +1038,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // Refresh with the REAL count (and the live last clip) so pausing no longer zeroes
         // the header; the quick row's Pause/Resume label flips from the fed `paused`.
         refreshMenuBarCount()
+    }
+
+    /// ui-16: flip the folder-watch screenshot capture gate from the popover switch. It goes through
+    /// the SAME update(settings:) path the Settings ▸ Capture toggle uses, so it persists, reaches
+    /// ScreenshotWatcher (start/stop), and is logged once by the settings observer. No new capture
+    /// path, no new log line: this only toggles the already-shipped `screenshotAutoCaptureEnabled`.
+    private func toggleScreenshotCapture() {
+        var updated = settings
+        updated.screenshotAutoCaptureEnabled.toggle()
+        update(settings: updated)
     }
 
     /// ui-19: build the Settings ▸ Logs view model over the app's real LogStore + the live notice

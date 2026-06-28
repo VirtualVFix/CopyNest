@@ -51,7 +51,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 13 | [Permissions settings](ui-13-permissions-settings.md) | Done* (2026-06-27; consolidated pane, 4 groups, live status + System Settings deep-links, headless PermissionsViewModel; live pass pending) | U1, U9, U12 |
 | 14 | [Capture-animation by category](ui-14-capture-animation-by-category.md) | Done* (2026-06-28; per-`PrimaryType` toggles under the master switch, same-visual rule, escalated-type seam; default all-on; live pass pending) | U1, U8 |
 | 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Done* (2026-06-28; no TCC dialog at launch — SR detector preflights + starts on panel open, clipboard reads gated on consent; OnboardingView removed; live pass pending) | U12, U13 |
-| 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Planned | U8 |
+| 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Done* (2026-06-28; popover switch over the shipped screenshotAutoCaptureEnabled, refreshed per open; live pass pending) | U8 |
 | 17 | [Inline Move to Secure + filter follow](ui-17-inline-move-to-secure.md) | Done* (2026-06-28; inline shield + menu entry gated to non-secret rows, Secrets-filter follow; thin layer over F14, no store/crypto path; live pass pending) | U3, U7, F14 |
 | 18 | [Notice rendering across surfaces](ui-18-notice-rendering.md) | Done* (2026-06-27; data-driven buttons, per-notice dispatch, slice→surface routing, click→popover; live pass pending) | F15, U8 |
 | 19 | [Settings ▸ Logs section](ui-19-settings-logs.md) | Planned (notice rebuild; metadata-only audit view) | F16, U9 |

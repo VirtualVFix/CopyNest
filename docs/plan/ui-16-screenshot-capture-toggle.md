@@ -1,6 +1,6 @@
 # UI 16 · Screenshot auto-capture toggle in the popover
 
-**Track:** UI  **Order:** 16  **Status:** Planned  **Depends on:** U8 (rich popover)
+**Track:** UI  **Order:** 16  **Status:** Done* (2026-06-28; `.switch` row in the popover bound to the shipped `screenshotAutoCaptureEnabled`, mirroring Pause/Resume, refreshed on open via `updateState`; 761 tests green, reviewed approve; user live UI pass pending)  **Depends on:** U8 (rich popover)
 
 ## Goal
 

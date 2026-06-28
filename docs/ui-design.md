@@ -212,14 +212,14 @@ is still a no-op placeholder (`CloudSyncService`), so it is cosmetic. **What's N
 is intentionally absent (hidden, not disabled) until ui-10 ships the update-notes
 surface and a `lastSeenVersion`.
 
-**Screenshot auto-capture switch (ui-16).** A toggle row sits just below the quick row, bound to `AppSettings.screenshotAutoCaptureEnabled` — the same flag as Settings → Capture (§8.1). Flipping it writes through the settings plumbing (publish → persist → live `ScreenshotWatcher` start/stop), so the user can pause folder-watch screenshot capture from the menu bar without opening Settings. It reflects the current on/off state on every popover open, like the quick-row labels.
+**Screenshot auto-capture switch (ui-16).** A labeled `.switch` row sits just below the quick row, bound to `AppSettings.screenshotAutoCaptureEnabled`, the same flag as Settings → Capture (§8.1). It mirrors the quick row's Pause/Resume control: flipping it routes a `.toggleScreenshotCapture` action up through `AppDelegate`'s `update(settings:)` path (persist → live `ScreenshotWatcher` start/stop → one settings log line), so the user can pause folder-watch screenshot capture from the menu bar without opening Settings. The popover never writes the setting itself; it re-reads the live value and reflects the current on/off state on every popover open, like the quick-row labels.
 
 ```
 ┌────────────────────────────────────────┐
 │  [icon] last clip preview…   [ Paste ] │  ← masked ▓ if credential / recording
 │  ────────────────────────────────────  │
 │  [Pause]  [Lock]  [Settings]           │  ← quick row (these live ONLY here)
-│  Auto-capture screenshots         (●)  │  ← switch (mirrors Settings → Capture)
+│  Capture screenshots from folders (●)  │  ← switch (mirrors Settings → Capture)
 │  ────────────────────────────────────  │
 │  CopyNest · 25 items                   │  ← live count (notExpiredCondition)
 │  Open history…                         │
@@ -685,7 +685,7 @@ seam.
 └──────────────────────────────────────────────────────────┘
 ```
 
-The **Auto-capture screenshots** toggle (`screenshotAutoCaptureEnabled`) is also surfaced as a switch in the menu-bar popover (§5.2, ui-16); both bind to the same setting.
+The **Auto-capture screenshots** toggle (`screenshotAutoCaptureEnabled`) is also surfaced as a switch in the menu-bar popover (§5.2, ui-16), refreshed on every popover open; both bind to the same setting, so a flip in either place tracks the other.
 
 ### 8.2 Settings → Security
 

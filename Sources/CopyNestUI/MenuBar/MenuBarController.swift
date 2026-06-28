@@ -15,6 +15,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         case openHistory
         case lockNow
         case togglePause
+        case toggleScreenshotCapture   // ui-16: flip the folder-watch screenshot capture gate
         case openSettings
         case quit
         case about
@@ -83,6 +84,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         isLocked: Bool,
         lastClip: HistoryRow?,
         isMaskedForRecording: Bool,
+        screenshotCaptureEnabled: Bool = false,   // ui-16: the live folder-watch gate the popover switch shows
         cloudStatusText: String,
         updateAvailable: Bool,         // ui-10: unseen-notes flag (was a hard-coded-false stub)
         listedNotices: [UserNotice] = [],   // ui-18: Active ∪ Snoozed -> the fallback-menu rows
@@ -104,6 +106,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             lastClip: lastClip,
             isMaskedForRecording: isMaskedForRecording,
             paused: paused,
+            screenshotCaptureEnabled: screenshotCaptureEnabled,
             isLocked: isLocked,
             itemCount: itemCount,
             cloudStatusText: cloudStatusText,

@@ -52,7 +52,7 @@ honoring every cross-track dependency.
 | 27 | ui-14 Capture-animation by category (per-PrimaryType icon-pulse toggles) | U | U1, U8 | done* |
 | 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | done* |
 | 29 | feature-14 Move to Secure (reclassify a clip as a secret, in place) | F | none (relates F8) | done |
-| 30 | ui-16 Screenshot auto-capture toggle in the popover | U | U8 | todo |
+| 30 | ui-16 Screenshot auto-capture toggle in the popover | U | U8 | done* |
 | 31 | ui-17 Inline Move to Secure shield + Secrets-filter follow | U | U3, U7, F14 | done* |
 | 32 | feature-15 Generic notice engine (actions as data) | F | none (rebuilds ui-12 core) | done |
 | 33 | feature-16 Notice + app log store | F | F15 | done |
@@ -1941,6 +1941,28 @@ escalated-type on both commit paths, the fixed-visual pin, back-compat all-on, r
 changeMessages coverage + tripwire, the sub-toggle-disabled-when-master-off UI predicate).
 Reviewed: approve, no security or correctness findings; the same-visual rule and the
 no-re-copied-credential-leak both confirmed.
+
+### ui-16 Screenshot capture toggle in the popover — done* (2026-06-28)
+
+Surfaces the already-shipped `AppSettings.screenshotAutoCaptureEnabled` (folder-watch
+screenshot capture) as a switch in the menu-bar popover, so the user can pause/resume it
+without opening Settings. The detail step was folded into the build (the light plan was
+concrete and the Pause/Resume control was an exact template).
+
+**Shape.** A labeled `.switch` row in `MenuBarPopoverContent` beneath the quick row,
+mirroring Pause/Resume: a new `onAction` case `.toggleScreenshotCapture`, a model field
+`screenshotCaptureEnabled` fed on every popover open via `updateState(...)`, and a binding
+whose `set` ignores its bool and emits the toggle action (AppDelegate flips the persisted
+value; the next open re-reads it, so the switch can't drift). `AppDelegate.toggleScreenshotCapture()`
+routes through the existing `update(settings:)` choke point (persist + `ScreenshotWatcher`
+start/stop + the one settings-observer log line). No new setting, permission, store, or log
+line. A clarifying comment (review nit) records that the no-drift property depends on the
+action closing the popover.
+
+**Verification.** `swift build` and `swift test` green: **758 → 761** tests (+3; the model
+reflects the setting, the binding reads the model per-open, and a flip emits exactly one
+`.toggleScreenshotCapture`). Reviewed: approve, no security findings; the cross-surface
+re-read is review-verified like Pause/`maskedDisplay`.
 
 ## Work landed outside the plan loop (direct commits, no plan file)
 

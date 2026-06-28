@@ -5,6 +5,7 @@
 
 #if canImport(SwiftUI)
 import XCTest
+import SwiftUI
 import Combine
 import GRDB
 import CryptoKit
@@ -310,6 +311,50 @@ final class MenuBarPopoverModelTests: XCTestCase {
         XCTAssertNil(vm.pasteGateTask, "a revealed row needs no second gate for the one-tap Paste")
         XCTAssertTrue(pasted, "the revealed grant lets the one-tap Paste fire")
         XCTAssertEqual(gate.reasons.count, 1, "still one prompt total: the reveal covered the paste")
+    }
+
+    // MARK: - ui-16: the screenshot folder-watch switch
+
+    // The switch is a thin SwiftUI Toggle over `MenuBarPopoverContent.screenshotCaptureBinding`;
+    // the body is review/live-verified, so the binding IS the on/off + action decision and is the
+    // unit seam (the same role `maskedDisplay` plays for the last clip). This toggle only flips the
+    // already-shipped `screenshotAutoCaptureEnabled` folder-watch gate, never any new capture path.
+
+    // 15. The switch reflects the live setting: an on model reads on, an off model reads off. The
+    // model is rebuilt from settings on every popover open (refreshMenuBarCount -> updateState), so
+    // this is the per-open reflection the quick-row Pause/Resume label also gets.
+    func testScreenshotSwitchReflectsSetting() {
+        let on = MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: true)
+        let off = MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: false)
+        XCTAssertTrue(on.screenshotCaptureEnabled, "screenshotAutoCaptureEnabled flows into the model the switch reads")
+        XCTAssertFalse(off.screenshotCaptureEnabled)
+    }
+
+    // 16. The switch's binding reads the current model, so a popover open after the setting changed
+    // shows the fresh position (the content is rebuilt per open, exactly like the Pause label).
+    func testScreenshotSwitchBindingReadsModel() {
+        let enabled = MenuBarPopoverContent(
+            model: MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: true), onAction: { _ in })
+        let disabled = MenuBarPopoverContent(
+            model: MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: false), onAction: { _ in })
+        XCTAssertTrue(enabled.screenshotCaptureBinding.wrappedValue, "an on setting shows the switch on")
+        XCTAssertFalse(disabled.screenshotCaptureBinding.wrappedValue, "an off setting shows the switch off")
+    }
+
+    // 17. Flipping the switch emits exactly one .toggleScreenshotCapture and nothing else: the
+    // popover never writes the setting itself, it routes through AppDelegate's update(settings:) like
+    // the quick row, so the watcher reacts live and the change is logged once by the settings observer.
+    func testScreenshotSwitchFlipEmitsToggleAction() {
+        var actions: [MenuBarController.Action] = []
+        let content = MenuBarPopoverContent(
+            model: MenuBarPopoverModel(lastClip: nil, screenshotCaptureEnabled: true),
+            onAction: { actions.append($0) })
+
+        content.screenshotCaptureBinding.wrappedValue = false   // the user flips the switch off
+
+        guard actions.count == 1, case .toggleScreenshotCapture = actions[0] else {
+            return XCTFail("flipping the switch emits exactly one .toggleScreenshotCapture action")
+        }
     }
 }
 #endif
