@@ -427,7 +427,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 isLocked: self.panelVM?.isLocked ?? self.mustAuthenticateOnOpen,
                 lastClip: last,
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
-                screenshotCaptureEnabled: self.settings.screenshotAutoCaptureEnabled,
+                // Bug G: the popover switch reflects whether ANY screenshot capture is active.
+                screenshotCaptureEnabled: self.settings.captureClipboardImages || self.settings.screenshotAutoCaptureEnabled,
                 cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced",
                 updateAvailable: self.hasUnseenUpdateNotes,
                 listedNotices: self.noticeCenter?.listed ?? [],   // fallback-menu rows
@@ -1078,14 +1079,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         refreshMenuBarCount()
     }
 
-    /// ui-16: flip the folder-watch screenshot capture gate from the popover switch. It goes through
-    /// the SAME update(settings:) path the Settings ▸ Capture toggle uses, so it persists, reaches
-    /// ScreenshotWatcher (start/stop), and is logged once by the settings observer. No new capture
-    /// path, no new log line: this only toggles the already-shipped `screenshotAutoCaptureEnabled`.
+    /// Bug G: the popover switch is a MASTER for all screenshot/image capture, not just the folder
+    /// path. Turning it OFF stops capture entirely (clipboard images AND folder-watch). Turning it ON
+    /// re-enables only the permissionless clipboard image path; folder-watch stays user-controlled in
+    /// Settings ▸ Capture (it needs an explicit folder grant, so we never silently switch it on here).
+    /// Routes through the same update(settings:) path, so it persists, re-feeds the coordinator +
+    /// watcher, and is logged by the settings observer (one metadata line per changed field, so an
+    /// any-on -> off flip that clears both gates emits two lines). The master decision is the pure,
+    /// unit-tested `AppSettings.togglingScreenshotMaster()`.
     private func toggleScreenshotCapture() {
-        var updated = settings
-        updated.screenshotAutoCaptureEnabled.toggle()
-        update(settings: updated)
+        update(settings: settings.togglingScreenshotMaster())
     }
 
     /// ui-19: build the Settings ▸ Logs view model over the app's real LogStore + the live notice

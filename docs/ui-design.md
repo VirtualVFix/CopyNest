@@ -212,14 +212,14 @@ is still a no-op placeholder (`CloudSyncService`), so it is cosmetic. **What's N
 is intentionally absent (hidden, not disabled) until ui-10 ships the update-notes
 surface and a `lastSeenVersion`.
 
-**Screenshot auto-capture switch (ui-16).** A labeled `.switch` row sits just below the quick row, bound to `AppSettings.screenshotAutoCaptureEnabled`, the same flag as Settings → Capture (§8.1). It mirrors the quick row's Pause/Resume control: flipping it routes a `.toggleScreenshotCapture` action up through `AppDelegate`'s `update(settings:)` path (persist → live `ScreenshotWatcher` start/stop → one settings log line), so the user can pause folder-watch screenshot capture from the menu bar without opening Settings. The popover never writes the setting itself; it re-reads the live value and reflects the current on/off state on every popover open, like the quick-row labels.
+**Screenshot/image capture switch (ui-16, bug G).** A labeled `.switch` row sits just below the quick row and is the MASTER for screenshot/image capture. Turning it off stops capture entirely: both clipboard images (`AppSettings.captureClipboardImages`) and folder-watch (`screenshotAutoCaptureEnabled`). Turning it on re-enables only the permissionless clipboard-image path; folder-watch stays opt-in in Settings → Capture, since it needs an explicit folder grant (so the switch never silently turns it on). Flipping it routes a `.toggleScreenshotCapture` action up through `AppDelegate`'s `update(settings:)` path (persist → live `CaptureCoordinator`/`ScreenshotWatcher` re-feed → one settings log line per changed field, so turning the master off when both gates were on logs two lines). The master decision itself is the pure, unit-tested `AppSettings.togglingScreenshotMaster()`. The popover never writes the setting itself; it re-reads the live value and reflects whether ANY screenshot capture is active on every open. Laid out per the design: a leading icon, the label on the left, the switch on the right (full-width row), the standard green-on macOS switch.
 
 ```
 ┌────────────────────────────────────────┐
 │  [icon] last clip preview…   [ Paste ] │  ← masked ▓ if credential / recording
 │  ────────────────────────────────────  │
-│  [Pause]  [Lock]  [Settings]           │  ← quick row (these live ONLY here)
-│  Capture screenshots from folders (●)  │  ← switch (mirrors Settings → Capture)
+│  [⏸ Pause] [🔒 Lock] [⚙ Settings]      │  ← quick row: full-width, icon-over-label, tall
+│  📷 Capture screenshots & images   (●)  │  ← master switch (off = no screenshot capture)
 │  ────────────────────────────────────  │
 │  CopyNest · 25 items                   │  ← live count (notExpiredCondition)
 │  Open history…                         │
@@ -685,7 +685,7 @@ seam.
 └──────────────────────────────────────────────────────────┘
 ```
 
-The **Auto-capture screenshots** toggle (`screenshotAutoCaptureEnabled`) is also surfaced as a switch in the menu-bar popover (§5.2, ui-16), refreshed on every popover open; both bind to the same setting, so a flip in either place tracks the other.
+The Capture tab has two independent screenshot controls: **Capture screenshots & images copied to the clipboard** (`captureClipboardImages`, opt-out, no permission) and **Auto-capture screenshots saved to disk** (`screenshotAutoCaptureEnabled`, opt-in, needs a watched folder + grant; **off by default** so launch never probes a TCC-protected folder, see consent-first in CLAUDE.md §6). The menu-bar popover switch (§5.2, ui-16/bug G) is a MASTER over BOTH: it shows on when either is active, off turns both off, on re-enables only the clipboard-image path. The **Never capture from these apps** section lists ignored bundle IDs (friendly names when the app is installed) with an empty-state hint and an **Add app…** picker, plus the per-row "Never capture from X" menu action.
 
 ### 8.2 Settings → Security
 

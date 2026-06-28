@@ -245,6 +245,25 @@ public extension AppSettings {
         captureAnimationEnabled && captureAnimationCategories.contains(category)
     }
 
+    /// The menu-bar "capture screenshots & images" master toggle (ui-16, bug G), as a pure decision so
+    /// it is unit-tested without an AppDelegate. If ANY capture is on (clipboard images OR folder-watch)
+    /// it clears both; otherwise it turns on only the permissionless clipboard-image path.
+    ///
+    /// SECURITY INVARIANT: the result's `screenshotAutoCaptureEnabled` is ALWAYS false. The popover
+    /// master can never silently arm folder-watch, which needs its own folder grant in Settings ▸
+    /// Capture; turning the master back on re-enables only the clipboard-image path.
+    func togglingScreenshotMaster() -> AppSettings {
+        var updated = self
+        let anyOn = captureClipboardImages || screenshotAutoCaptureEnabled
+        if anyOn {
+            updated.captureClipboardImages = false
+            updated.screenshotAutoCaptureEnabled = false
+        } else {
+            updated.captureClipboardImages = true
+        }
+        return updated
+    }
+
     /// One metadata-only "Setting changed: …" line per field that differs from `old`. Pure, so the
     /// feature-16 settings observer can emit it from the single `update(settings:)` choke point and
     /// the "every field is covered" guard is a unit test. Settings hold no clipboard content, so

@@ -6,6 +6,7 @@
 #if canImport(SwiftUI) && canImport(AppKit)
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import CopyNestCore
 import KeyboardShortcuts
 
@@ -86,7 +87,11 @@ public struct SettingsView: View {
                 Label(section.title, systemImage: section.systemImage)
                     .tag(section)
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
+            // Pin the sidebar to a single width (min == ideal == max). A min..max range let the
+            // split view reflow the sidebar when a detail pane (e.g. Logs, with fixed-size toolbar
+            // pickers) demanded more width, so switching tabs visibly resized the left panel. A fixed
+            // width keeps it identical for every section.
+            .navigationSplitViewColumnWidth(190)
         } detail: {
             detail(for: selectedSection)
                 .formStyle(.grouped)   // grouped-box look for every section (ux #11)
@@ -244,7 +249,9 @@ private struct GeneralTab: View {
     }
 }
 
-private struct CaptureTab: View {
+// Internal (not file-private) so the pure `appDisplayName(forBundleID:lookup:)` fallback can be
+// unit-tested via @testable import; the SwiftUI body itself stays review-/live-verified.
+struct CaptureTab: View {
     @Binding var settings: AppSettings
 
     var body: some View {
@@ -290,19 +297,60 @@ private struct CaptureTab: View {
             }
 
             Section("Never capture from these apps") {
-                ForEach(Array(settings.deniedBundleIDs).sorted(), id: \.self) { bundle in
-                    HStack {
-                        Image(systemName: "key.fill").foregroundStyle(.orange)
-                        Text(bundle)
-                        Spacer()
-                        Button {
-                            settings.deniedBundleIDs.remove(bundle)
-                        } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
+                if settings.deniedBundleIDs.isEmpty {
+                    Text("No apps ignored yet. Add one to stop capturing anything copied from it. Password managers are usually added here.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(settings.deniedBundleIDs).sorted(), id: \.self) { bundle in
+                        HStack {
+                            Image(systemName: "nosign").foregroundStyle(.orange)
+                            Text(Self.appDisplayName(forBundleID: bundle))
+                            Spacer()
+                            Button {
+                                settings.deniedBundleIDs.remove(bundle)
+                            } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless)
+                                .help("Stop ignoring \(Self.appDisplayName(forBundleID: bundle))")
+                        }
                     }
+                }
+                Button {
+                    addDeniedApp()
+                } label: {
+                    Label("Add app…", systemImage: "plus")
                 }
             }
         }
+    }
+
+    /// Pick an app to add to the deny list. Reads the chosen bundle's identifier (the key the capture
+    /// path matches on); a bundle with no identifier is ignored. The menu's per-row "Never capture
+    /// from X" is the other entry point; this is the Settings-side manual add the design calls for.
+    private func addDeniedApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Add"
+        panel.message = "Choose an app CopyNest should never capture from."
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bundleID = Bundle(url: url)?.bundleIdentifier else { return }
+        settings.deniedBundleIDs.insert(bundleID)
+    }
+
+    /// A friendly name for a denied bundle id when the app is installed, else the bundle id itself
+    /// (e.g. a default-list app the user hasn't installed). Metadata only; touches no clipboard data.
+    /// `lookup` is injectable so the fallback branch is unit-testable without NSWorkspace; the call
+    /// sites pass nothing and get the real resolver.
+    static func appDisplayName(
+        forBundleID bundleID: String,
+        lookup: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    ) -> String {
+        guard let url = lookup(bundleID) else { return bundleID }
+        return FileManager.default.displayName(atPath: url.path)
     }
 }
 

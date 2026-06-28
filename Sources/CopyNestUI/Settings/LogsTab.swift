@@ -45,7 +45,11 @@ struct LogsTab: View {
             }
             .padding(.horizontal, 6).padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
-            .frame(maxWidth: 220)
+            // A real MINIMUM (not just a max) plus layout priority, so the two fixed-size segmented
+            // pickers beside it can't squeeze the search field down to ~0 width (it had no min, so it
+            // collapsed and looked like a non-working button). It now keeps a usable width.
+            .frame(minWidth: 170, maxWidth: 260)
+            .layoutPriority(1)
 
             Picker("Source", selection: $viewModel.sourceFilter) {
                 Text("All").tag(LogSource?.none)
