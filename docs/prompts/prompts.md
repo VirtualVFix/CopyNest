@@ -435,3 +435,5 @@ Fix the following issues in CopyNest. These are bug reports and design correctio
 1. Logs settings layouts wrong
 2. Notification heven open popover window
 3. Notification in menu never grang permission
+4. Capture swtich close menu
+   - capture wtich don't follow mac os style (missing blue colors)
