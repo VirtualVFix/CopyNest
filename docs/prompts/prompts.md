@@ -382,3 +382,59 @@ surface (popover, menu, history panel), and is recorded in a new Logs view.
   like clips, or plaintext metadata? Is there a clear/export action?
 - Do app log messages and errors come from an existing logger, or does this
   introduce one? Define the severity levels shown.
+
+# Issues fix
+
+- App on start request permissions, but should not request anything and requries permissions should be requests by notification.
+- Warnin in terminal: `2026-06-28 14:41:32.614 CopyNestApp[94741:41246381] WARNING: Application performed a reentrant operation in its NSTableView delegate. This warning will become an assert in the future.`
+- Logs in settings add offset for left panel, left panel should not change it's size in any options.
+- Grand permission for screen capture don't really grand permission and didn't show window when permission may be granded as call it from logs.
+- Notification in logs never update. e.g. User disable screen capture (logs mark this astin as user select), but notification still extists and user grand permission in logs. Here 2 questions (need to figure out why notification not disapear after user select somthing): 
+   1. Why this notification still active.
+   2. Why user may click to other button if logs marked it as user selected.
+- Search button in logs settings do nothing, not search area at all.
+- Checkbox in menu disable insoccect function: Should disables screen capture at all, but it disable only screen capture from folder
+   - Checkbox not follow OS design: Missing blue colors on enable and should be alight to right when text to left
+- Wrong design of `pause`, `lock` and `settings` buttons, it should take all space and ther hight should 3 time more (refer to design).
+- Never capture settings broken. Nothing display there.
+
+# Issues fix details
+
+Fix the following issues in CopyNest. These are bug reports and design corrections, not new features. Investigate root causes before patching, especially the notification-state items.
+
+### Permissions
+1. **Don't request permissions at launch.** The app currently prompts for permissions on startup. It should request nothing on launch. Each permission should be requested on demand, triggered by a notification (the in-app `NoticeCenter` action), at the moment the feature actually needs it.
+2. **"Grant permission" for screen capture is broken.** When triggered from the Logs view, the Grant Permission button doesn't actually grant the permission and never shows the macOS system permission dialog. It should surface the real system prompt (or open the correct Settings pane) so the permission can be granted.
+
+### Logs view (in Settings)
+3. **Left panel must have a fixed width.** Opening the Logs section adds a horizontal offset to the sidebar / left panel. The left panel should keep a constant width across every Settings option and never resize.
+4. **Notifications in Logs never update.** When the user makes a choice (e.g. disables screen capture, which logs record as a user selection), the notification doesn't clear and the Grant Permission action stays clickable. Investigate and answer two things, then fix:
+   - Why does the notification stay active after the user has already made a selection?
+   - Why is the other action button still clickable when logs already mark the choice as made? (The notification and its actions should reflect the resolved state.)
+5. **Search does nothing.** The search button in Logs settings has no effect, and there's no search field / search area rendered at all. It should filter the log entries.
+
+### Menu bar
+6. **Checkbox disables the wrong thing.** The menu checkbox is meant to disable screen capture entirely, but it only disables screen capture *from the watched folder*. It should turn off all screen capture. (Note: confirm whether this is the clipboard-image capture toggle vs. the folder-watch toggle, since CopyNest has both.)
+7. **Checkbox doesn't match macOS styling.** It's missing the blue fill when enabled, and when the label is on the left the checkbox should be right-aligned.
+
+### Buttons and layout
+8. **Pause / Lock / Settings buttons have the wrong layout.** They should span the full available width and be about 3x taller. Match the approved design (please point me to which mockup in `docs/ui/` so I match the right one).
+
+### Settings
+9. **"Never Capture" settings panel is broken.** Nothing renders in it. It should show its content.
+
+### Terminal warning
+10. **Reentrant NSTableView delegate warning.** Fix:
+    ```
+    WARNING: Application performed a reentrant operation in its NSTableView delegate.
+    This warning will become an assert in the future.
+    ```
+    This usually means a delegate/data-source method is mutating the table (reload, insert, model change) during a callback. Find the reentrant call and defer the mutation.
+
+---
+
+Two things I'd pin down before handing this off:
+- **Item 6**: which toggle is "the menu checkbox" exactly (clipboard-image capture `captureClipboardImages`, or the folder-watch `screenshotAutoCaptureEnabled`)? They behave differently and the fix depends on it.
+- **Item 8**: "refer to design" needs a specific file. Which `docs/ui/` mockup or section is the source of truth?
+
+Want me to start working through these, or just keep this as the polished prompt?

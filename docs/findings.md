@@ -257,3 +257,29 @@ Security: this is the at-rest encryption of ALL metadata (schema, indexes, the d
 HMAC, PII/PrimaryType labels, timestamps, source app). The silent-no-op trap is the
 dangerous part: without the ciphertext test you could ship believing the DB is encrypted
 when it is plaintext.
+
+### The Logs "newest row" tiebreak is a random UUID, so synchronous back-to-back events can order wrong (2026-06-28)
+
+`LogStore` orders by `timestamp DESC, id DESC` (and `LogsViewModel.buildTimeline` /
+`newestEntry` tiebreak on `id.uuidString`), where `LogEntry.id` is a random `UUID()`.
+There is no monotonic insertion-order column on `app_log`. This was harmless until
+fix-06: a disable notice action now emits `.action` then `.resolved` SYNCHRONOUSLY back
+to back, each stamped with a fresh `Date()`. Two `Date()` calls microseconds apart almost
+always differ, but if both round to the same stored `timeIntervalSince1970` Double the
+tiebreak is random and the Logs pill can read Active instead of Resolved, the exact thing
+fix-06 fixes. Rare, but it means any feature that emits two same-thread log events in one
+synchronous call can't rely on their order. The migration-free fix is to tiebreak on the
+SQLite `rowid` (insertion order); tracked as fix-07
+(`docs/plan/fix-07-logstore-deterministic-order.md`). Don't assume `Date()`-stamped log
+rows preserve emit order at sub-microsecond spacing.
+
+### A secret's decoded thumbnail can be re-cached by an in-flight decode after Move to Secure (2026-06-28)
+
+`HistoryPanelViewModel.moveToSecure` evicts the row's decoded thumbnail from the in-memory
+`NSCache` (fix-04). But `thumbnail(for:)` decodes off the main actor and isn't held in a
+cancellable handle here (unlike `wipeInMemoryPlaintext`, which cancels first), so a decode
+that was mid-flight when the row became secret can `setObject` the plaintext thumbnail back
+AFTER the eviction. It can never be SERVED, the `isSecretShaped` gate blocks every future
+read, and it clears on the next lock/wipe, so it is not a leak as shipped, only
+defense-in-depth that isn't airtight. If you want it airtight, track the decode task and
+re-evict (or cancel) after `moveToSecure`. Flagged by the fix-04 review.

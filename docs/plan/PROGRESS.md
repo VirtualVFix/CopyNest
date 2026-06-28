@@ -58,6 +58,10 @@ honoring every cross-track dependency.
 | 33 | feature-16 Notice + app log store | F | F15 | done |
 | 34 | ui-18 Notice rendering across surfaces (click→popover no auto-dismiss, truncation, Later-clears-badge vs ✕-removes-from-list) | U | F15, U8 | done* |
 | 35 | ui-19 Settings ▸ Logs section (metadata-only audit view) | U | F16, U9 | done* |
+| 36 | fix-04 Launch perms / screen-capture grant / reentrancy (+ capture/PII/thumbnail bugs) | X | ui-15, ui-13, ui-16, F15/F16 | done (8acef59) |
+| 37 | fix-05 Menu-bar + Settings UI corrections (sidebar width, Logs search, master capture toggle, switch style, quick buttons, Never Capture) | X | fix-04, U8/U16, U9, U19, U7 | done (fad1a5f) |
+| 38 | fix-06 Notice resolution on a disable action (Logs pill updates) | X | fix-04, F15, F16, U19 | done (d2e4694) |
+| 39 | fix-07 Deterministic LogStore ordering (rowid tiebreak) | X | fix-06, F16, U19 | next (surfaced by the fix-06 review) |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
 A `*` suffix means code done but a user live UI pass is still pending; a `†` suffix
@@ -75,6 +79,44 @@ shipping it requires forking GRDB (in-tree vendored fork / your own GitHub fork 
 a vetted third-party fork). That supply-chain choice for the crypto layer is the user's
 to make, so it's skipped per the Loop rule with the full proven recipe captured in
 `feature-10-sqlcipher-detailed.md`. Recommended: your own GitHub fork (option B).
+
+## Issues-fix batch (2026-06-28) — fix-04 / fix-05 / fix-06
+
+The ten "Issues fix details" items in `docs/prompts/prompts.md`. A concurrent **review
+agent** implemented nine of them directly in the working tree while these plans were
+being written; the work is **uncommitted** (`HEAD` = `c8be4d5`, 22 dirty files,
+`swift build` + `swift test` green at **765 tests**). `fix-04`/`fix-05` adopt that
+batch — they do NOT re-implement it; they add the missing coverage, run the
+`copynest-review-changes` security pass, and commit it in focused commits. `fix-06` is
+the only item the agent did not address.
+
+Issue → plan → state:
+
+| # | Issue | Plan | State in working tree |
+|---|---|---|---|
+| 1 | No permissions at launch | fix-04 | Done — folder-watch now opt-in (`screenshotAutoCaptureEnabled: false`, `watchedFolders: []`), launch never probes `~/Desktop` |
+| 2 | Grant screen capture | fix-04 | Done — `ScreenRecordingDetector.requestAccess()` + `requestOrOpenScreenRecording()` + `applicationDidBecomeActive` re-check + "Grant access…" retitle |
+| 10 | Reentrant NSTableView warning | fix-04 | Done — deferred reload in `LogsViewModel.dispatch`, `.task` + deferred refresh in `PermissionsTab` |
+| (extra) | False "capture failed" on a maintenance throw; PII clip under wrong TTL; secured-image thumbnail eviction | fix-04 | Done — found and fixed in the same pass |
+| 3 | Sidebar resizes on Logs | fix-05 | Done — `.navigationSplitViewColumnWidth(190)` (pinned) |
+| 5 | Logs search does nothing | fix-05 | Done — search field `minWidth: 170` + `layoutPriority(1)` (was wired, just collapsed) |
+| 6 | Menu checkbox disables wrong thing | fix-05 | Done — master toggle: off stops clipboard-image AND folder-watch; on re-enables only the permissionless clipboard path |
+| 7 | Checkbox styling | fix-05 | Done — native `.switch`, label leading + switch trailing |
+| 8 | Pause/Lock/Settings layout | fix-05 | Done — full-width icon-over-label `quickButton`, per `ux-design.html` #s1 |
+| 9 | Never Capture pane empty | fix-05 | Done — empty-state line + "Add app…" (NSOpenPanel) + friendly app names |
+| 4 | Notice in Logs never updates | fix-06 | **Done** — grant path resolves (fix-04); fix-06 makes the disable actions emit `.resolved` so the Logs pill reads Resolved. (Residual rare ordering gap → fix-07.) |
+
+**Resolved spec open questions** (the prompt flagged two):
+- *Item 6 — which toggle?* The popover switch bound to `screenshotAutoCaptureEnabled`
+  (folder-watch only). Resolved as a MASTER: off turns off BOTH `captureClipboardImages`
+  and `screenshotAutoCaptureEnabled`; on re-enables only `captureClipboardImages` (the
+  permissionless path), leaving folder-watch user-controlled in Settings ▸ Capture.
+- *Item 8 — which mockup?* `docs/ui/ux-design.html` section `#s1` "Menu bar & menu"
+  (`.qbtn { flex:1; flex-direction:column; padding:9px 4px }`).
+
+**Build order:** fix-04 (commits the shared base + security core) → fix-05 (UI batch)
+→ fix-06 (the one new behaviour, TDD). One at a time, on `dev`. Commits gated on the
+user's go-ahead.
 
 ## Per-plan log
 
@@ -1963,6 +2005,63 @@ action closing the popover.
 reflects the setting, the binding reads the model per-open, and a flip emits exactly one
 `.toggleScreenshotCapture`). Reviewed: approve, no security findings; the cross-surface
 re-read is review-verified like Pause/`maskedDisplay`.
+
+### fix-04 / fix-05 / fix-06 Issues-fix batch — done (2026-06-28)
+
+The ten "Issues fix details" items. A concurrent review agent implemented nine of them
+(+three extra bugs) directly in the working tree while these plans were being written;
+this loop ADOPTED that batch (added the missing coverage, ran the security review,
+committed it) rather than re-implementing it. The build started green and stayed green
+(761 → 772 → 777 tests).
+
+**fix-04 (8acef59) — security core.** Items 1, 2, 10 + three bugs.
+- Item 1: folder-watch is now opt-in (`AppSettings.default` ships
+  `screenshotAutoCaptureEnabled: false`, `watchedFolders: []`; decode keeps `?? false`/`?? []`
+  so an upgrader who saved folders keeps them). A fresh launch never probes `~/Desktop`, so
+  no TCC prompt at startup. This REPLACES the original fix-04 plan idea (defer the folder
+  probe via a notice) with the simpler consent-first default.
+- Item 2: `ScreenRecordingDetector.requestAccess()` wraps `CGRequestScreenCaptureAccess()`;
+  the notice action requests in process first (real dialog + registers the app), falls back
+  to the Settings deep-link only when already denied; `applicationDidBecomeActive` and
+  mask-off resolve the notice; the detector starts only when a panel is visible.
+- Item 10: `LogsViewModel.dispatch` defers the reload onto a Task and `PermissionsTab` uses
+  `.task`/deferred refresh, so neither mutates the backing NSTableView mid-callback; the live
+  notice is still dispatched synchronously.
+- Bugs: capture-failed notice now raised only by `store.insert` (a maintenance throw no
+  longer reports a stored copy as failed; the search-index mask gate + purge-before-capacity
+  are unchanged); TTL keyed on the committed category; secured-image thumbnail evicted.
+- Reviewed SHIP, no findings. Two Low residuals: the in-flight thumbnail re-cache (findings.md)
+  and rapid-dispatch double-fetch (pre-existing pattern).
+
+**fix-05 (fad1a5f) — UI surfaces.** Items 3, 5, 6, 7, 8, 9.
+- Item 6 (resolved the spec's open question): the popover switch is a MASTER. The decision is
+  the pure `AppSettings.togglingScreenshotMaster()` — off turns off both capture gates, on
+  re-enables only the permissionless `captureClipboardImages`, never folder-watch. A 6-case
+  truth-table test pins the invariant (no state arms folder-watch). This was the one HIGH
+  review gap, closed before commit.
+- Items 3/5: sidebar pinned to `.navigationSplitViewColumnWidth(190)`; Logs search field given
+  a real min-width + layout priority (filtering was already wired). Item 8: full-width
+  icon-over-label quick buttons per `ux-design.html` #s1. Item 7: native trailing switch.
+  Item 9: Never-Capture empty-state + "Add app…" (stores only the bundle id).
+- Reviewed approve. Doc nit fixed: "logged once" → "one line per changed field".
+
+**fix-06 (d2e4694) — notice resolution on disable.** Item 4a, test-first (red→green).
+`NoticeCenter.removeResolveAndLog(where:action:)` emits `.action` then `.resolved` per
+removed entry; the two disable methods use it, so the Logs pill reads Resolved instead of
+Active. `suppress()` still uses the unchanged `removeAndLog`, so a permission kind can never
+be muted by this path (pinned by test). Reviewed SHIP.
+
+**fix-07 (next) — surfaced by the fix-06 review.** The Logs "newest row" tiebreak is a random
+UUID and `app_log` has no insertion-order column, so two synchronous same-thread events
+(`.action`/`.resolved`) can rarely order wrong and leave the pill Active. Migration-free fix:
+tiebreak on the SQLite `rowid`. See `fix-07-logstore-deterministic-order.md` and findings.md.
+
+**What later work should know.** Folder-watch is opt-in now (don't assume Desktop is watched
+on a fresh install). The screen-recording grant is a real in-process request, so the app
+registers in Privacy ▸ Screen Recording after the first "Grant access…". The master capture
+switch lives in `AppSettings.togglingScreenshotMaster()` (reuse it; don't re-derive the
+on/off logic). Disable notice actions now resolve; any new terminal action that clears a
+condition should emit `.resolved` too.
 
 ## Work landed outside the plan loop (direct commits, no plan file)
 

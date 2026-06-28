@@ -63,3 +63,15 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 7.6 | [Panel show / hotkey / paste / capture](fix-01-panel-show-paste-capture.md) | Implemented (user live pass pending) | U6, I2 |
 | 7.7 | [TTL enforcement / recording mask / doc sync](fix-02-expiry-mask-doc-sync.md) | Implemented (user live pass of the mask pending) | none |
 | 7.8 | [Expired-row UX in open panel + purge logging](fix-03-expired-row-ux.md) | Done | fix-02 |
+| 36 | [Launch perms / screen-capture grant / reentrancy](fix-04-launch-perms-grant-reentrancy.md) | Done (8acef59; reviewed SHIP) | ui-15, ui-13, ui-16, F15/F16, extra-04 |
+| 37 | [Menu-bar + Settings UI corrections](fix-05-menubar-settings-ui-corrections.md) | Done (fad1a5f; reviewed approve) | fix-04, U8/U16, U9, U19, U7 |
+| 38 | [Notice resolution on a disable action](fix-06-notice-resolution-on-disable.md) | Done (d2e4694; test-first, reviewed SHIP) | fix-04, F15, F16, U19 |
+| 39 | [Deterministic LogStore ordering (rowid tiebreak)](fix-07-logstore-deterministic-order.md) | Next (surfaced by the fix-06 review) | fix-06, F16, U19 |
+
+**Issues-fix batch (2026-06-28).** `fix-04`/`fix-05`/`fix-06` cover the ten "Issues
+fix details" items in `docs/prompts/prompts.md` (all ten now fixed). A concurrent review
+agent implemented nine of them (1,2,3,5,6,7,8,9,10) plus three extra bugs directly in the
+working tree; `fix-04`/`fix-05` adopted, reviewed, and committed that batch in focused
+commits; `fix-06` added the one behaviour the agent did not touch (item 4a: disable notice
+actions emit `.resolved` so the Logs pill updates). `fix-07` is a rare ordering residual the
+fix-06 review surfaced, not one of the original ten. See PROGRESS.md.
