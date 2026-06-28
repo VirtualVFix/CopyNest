@@ -1006,7 +1006,7 @@ final class CaptureCoordinatorTests: XCTestCase {
             store: FakeStore(),
             classifier: Classifier(),
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
-            onCapture: { captured.record() }
+            onCapture: { captured.record($0) }
         )
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
         XCTAssertEqual(captured.commits, 1, "a fresh insert signals one capture")
@@ -1023,7 +1023,7 @@ final class CaptureCoordinatorTests: XCTestCase {
             store: store,
             classifier: Classifier(),
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
-            onCapture: { captured.record() }
+            onCapture: { captured.record($0) }
         )
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
@@ -1043,10 +1043,89 @@ final class CaptureCoordinatorTests: XCTestCase {
             store: FakeStore(),
             classifier: Classifier(),
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
-            onCapture: { captured.record() }
+            onCapture: { captured.record($0) }
         )
         await coordinator.handle(snapshot: concealed, sourceBundleID: nil, sourceAppName: nil)
         XCTAssertEqual(captured.commits, 0, "a skipped item is not a committed capture")
+    }
+
+    // ui-14, test 11: a plain-text fresh insert carries the .text category to the gate.
+    func testOnCaptureCarriesTextForPlainTextClip() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("hello world".utf8)])
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onCapture: { captured.record($0) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(captured.categories, [.text], "a plain-text capture carries .text")
+    }
+
+    // ui-14, test 12: an image clip carries the .image category.
+    func testOnCaptureCarriesImageForImageClip() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onCapture: { captured.record($0) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(captured.categories, [.image], "an image capture carries .image")
+    }
+
+    // ui-14, test 3 (SECURITY): a credential-shaped fresh insert carries the ESCALATED .credential,
+    // NOT the raw .text, so the gate can mute the pulse for a copied password.
+    func testOnCaptureCarriesCredentialOnFreshInsertNotRawType() async {
+        let token = "ghp_" + String(repeating: "A", count: 40)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onCapture: { captured.record($0) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(captured.last, .credential,
+                       "a credential fresh insert must report as .credential, not the raw .text")
+    }
+
+    // ui-14, test 4 (SECURITY): re-copying the same credential fires the dedup-bump onCapture with
+    // the escalated .credential, not .text. The §3 correction: a muted credential must not pulse on
+    // re-copy. Passing the raw `primary` at the dedup-bump (the light plan's wording) would leak.
+    func testOnCaptureCarriesCredentialOnDedupBumpNotRawType() async {
+        let token = "ghp_" + String(repeating: "B", count: 40)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onCapture: { captured.record($0) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the second identical credential dedupes, not re-inserts")
+        XCTAssertEqual(captured.categories, [.credential, .credential],
+                       "both the fresh insert and the dedup-bump report .credential (the mute holds on re-copy)")
     }
 
     // MARK: - fileName (fix #9): a display name with extension for image clips

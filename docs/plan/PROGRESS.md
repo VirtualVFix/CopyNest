@@ -49,7 +49,7 @@ honoring every cross-track dependency.
 | 25.3 | extra-03 Relative-age display (live boundary refresh) | U | none | done† |
 | 25.4 | extra-04 Folder-access grant verification + notice lifecycle | F | U12 | done† |
 | 26 | ui-13 Permissions settings (consolidated grant/revoke section) | U | U1, U9, U12 | done* |
-| 27 | ui-14 Capture-animation by category (per-PrimaryType icon-pulse toggles) | U | U1, U8 | todo |
+| 27 | ui-14 Capture-animation by category (per-PrimaryType icon-pulse toggles) | U | U1, U8 | done* |
 | 28 | ui-15 Defer first-launch permission prompts (start dormant, notify instead of prompting) | U | U12, U13 | done* |
 | 29 | feature-14 Move to Secure (reclassify a clip as a secret, in place) | F | none (relates F8) | done |
 | 30 | ui-16 Screenshot auto-capture toggle in the popover | U | U8 | todo |
@@ -1903,6 +1903,44 @@ category, All/Secrets left alone, and the no-op-no-follow guard placement). Revi
 approve, no findings — no new store/crypto/log path, trigger gated one-way, filter-follow
 can't leak masked content. Docs (feature-implementation, ui-design, move-to-secure-arch)
 synced; a stale "Paste with transform is hidden" doc count was corrected in passing.
+
+### ui-14 Capture-animation by category — done* (2026-06-28)
+
+Per-`PrimaryType` toggles under the existing master "animate on capture" switch, so the user
+can mute the menu-bar capturing pulse for categories they don't care about (or, privacy-wise,
+mute it for credentials so a password copy produces no pulse).
+
+**Model.** New `AppSettings.captureAnimationCategories: Set<PrimaryType>` (default all nine
+cases), additive/back-compat decode copying the `syncedCategories` pattern — a pre-feature
+blob loads all-on, so out-of-the-box behavior is byte-for-byte today's. The master stays
+`captureAnimationEnabled`. A pure `AppSettings.shouldAnimateCapture(for:) = master &&
+categories.contains(type)` (Core, UI-free, the testable decision).
+
+**Seam (security).** `CaptureCoordinator.CaptureHandler` is now `@Sendable (PrimaryType) ->
+Void`. The ESCALATED committed type (credential if any token is credential-shaped, else
+personalInfo if PII, else the raw type) is computed ONCE before the dedup check and is the
+single source of truth: it feeds both `onCapture` sites (fresh insert AND dedup-bump) and the
+stored row's `primaryType`. So a re-copied password reports `.credential`, not `.text` — the
+light plan's "pass raw `primary` at the dedup bump" would have leaked past a `.credential`
+mute. The seam carries ONLY the category enum, never content/preview/bytes.
+
+**Same-visual rule (security).** The pulse looks IDENTICAL for every category. The category is
+consumed at the `AppDelegate.handleCaptureCommitted` gate and never reaches `MenuBarController`
+(`pulseCapture()` stays parameterless; `MenuBarIconState.capturing` takes no category), so a
+distinct "credential captured" pulse a shoulder-surfer could read is structurally impossible.
+
+**UI + logging.** Per-category checklist in Settings ▸ General under the master, greyed when
+the master is off. A shared `CaptureAnimationCategoryList.settingsLabel(for:)` de-triplicates
+the category labels (also adopted by the TTL and Sync lists; the Sync list now reads
+"Personal Info" instead of "Personalinfo"). The new field rides the existing `changeMessages`
+observer (count form), field-count tripwire 29 → 30; no new capture-time log line.
+
+**Verification.** `swift build` and `swift test` green: **742 → 758** tests (+16; the predicate
+matrix over every PrimaryType, master-off-never-pulses, credential-muted-no-pulse, the
+escalated-type on both commit paths, the fixed-visual pin, back-compat all-on, round-trip,
+changeMessages coverage + tripwire, the sub-toggle-disabled-when-master-off UI predicate).
+Reviewed: approve, no security or correctness findings; the same-visual rule and the
+no-re-copied-credential-leak both confirmed.
 
 ## Work landed outside the plan loop (direct commits, no plan file)
 

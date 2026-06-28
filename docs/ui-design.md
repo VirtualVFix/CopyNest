@@ -141,8 +141,19 @@ nobody notices. Driven by an EXPLICIT capture-commit signal: `CaptureCoordinator
 from every path (poll, clipboard image, folder-watch screenshot); `AppDelegate`'s
 `handleCaptureCommitted` pulses the icon. This replaced the older "count grew between
 feeds" heuristic, which missed folder-watch captures and dedup-bumps. A skipped/dropped
-copy does not pulse. The user can mute the pulse with the "Animate menu-bar icon on copy"
-setting (General); the count + open panel still refresh. The filled glyph is the one
+copy does not pulse. Two gates decide whether the pulse fires (ui-14): the master "Animate
+menu-bar icon on copy" toggle (General, `captureAnimationEnabled`) and a per-category checklist
+under it (`captureAnimationCategories`, every category on by default). The pure
+`AppSettings.shouldAnimateCapture(for:)` predicate is the rule (master on AND the captured
+category still checked); muting a category, or the master, stops the pulse for those copies
+while the count + open panel still refresh. **SECURITY: the pulse is ONE fixed visual for every
+category.** The captured category is consumed at the `AppDelegate` gate and never reaches
+`MenuBarController` (`pulseCapture()` takes no argument, and `MenuBarIconState.capturing` has no
+category input), so a distinct "credential captured" pulse that a shoulder-surfer could read is
+structurally impossible: ui-14 changes only WHETHER the pulse fires, never HOW it looks. The
+category that drives the gate is the ESCALATED committed type, the same value the stored row gets,
+so a re-copied password counts as `.credential`, not `.text`, and the per-category mute is honest
+on both the fresh-insert and dedup-bump paths. The filled glyph is the one
 deliberate break from the otherwise-stable base, since a corner dot alone was too easy to
 miss), **locked** (a gray lock badge from the
 fed `isLocked`), and **updateAvailable** (ui-10: an indigo sparkle when there are
@@ -606,6 +617,16 @@ predates. ui-13 also moved the Accessibility grant status out of General into
 Permissions (General now keeps only the auto-paste preference plus a pointer to the
 new pane).
 
+The General section also holds the capture-animation controls (ui-14): the master "Animate
+menu-bar icon on copy" toggle and, under it, a "Pulse for these categories" checklist (one
+Toggle per `PrimaryType`, every category on by default). The whole checklist greys out when the
+master is off (`CaptureAnimationCategoryList.controlsEnabled`), but the checked state still reads
+set membership directly so the user's choices stay visible while greyed. Muting a category only
+stops the icon pulse for that kind; the clip is still captured, counted, and shown. The pulse
+itself looks identical for every category (see §5.1) - the checklist chooses which categories
+pulse, never how the pulse looks. See [[ui-settings-arch]] for the predicate and the capture-hook
+seam.
+
 ```
 ┌──────────────────────────────────────────────────────────┐
 │  Gen.  Cap.  Sec.  Sync  Keys  Appr.  About              │
@@ -934,8 +955,9 @@ New `AppSettings` fields: `previewPaneEnabled` (default true), `rowDensity`
 (`compact`/`comfortable`/`rich`, default comfortable), `typeIndicator`
 (`chip`/`bar`/`none`, default chip), `inlineActions` (default true), `quickStripMode`
 (default false), `pasteOnSelect` (default false). The "Animate menu-bar icon on copy"
-toggle (`captureAnimationEnabled`, default true) lives in **General**, not here, since it's
-a menu-bar behavior, not a panel-view option.
+toggle (`captureAnimationEnabled`, default true) and its per-category checklist
+(`captureAnimationCategories`, every category on by default; ui-14) live in **General**, not
+here, since they're a menu-bar behavior, not a panel-view option.
 
 **Paste on select** is DISABLED in the UI while the preview pane is on (and inert even if a
 saved blob has it true): a body click can't both paste and drive a master-detail preview, so

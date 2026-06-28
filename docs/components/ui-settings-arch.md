@@ -10,9 +10,11 @@
 
 The Settings window is a `NavigationSplitView` sidebar (ui-09): a `SettingsSection` enum drives a
 left list, and the selected section renders its `Form` in the detail pane. This doc covers the
-shell (the section enum and the persisted-selection deep-link seam) and the **Permissions pane**
-(ui-13), the read-only home for every grant CopyNest depends on. The Logs section that rides the
-same shell is documented in [[logging-arch]].
+shell (the section enum and the persisted-selection deep-link seam), the **Permissions pane**
+(ui-13, the read-only home for every grant CopyNest depends on), and the **capture-animation
+category checklist** (ui-14, the General-tab per-category pulse toggles plus the pure predicate and
+the capture-hook seam that drive the menu-bar icon pulse). The Logs section that rides the same
+shell is documented in [[logging-arch]].
 
 The Permissions pane is honest by construction. It groups grants by **who actually controls
 them**: CopyNest can flip its own capabilities, but the OS owns the TCC grants, so the pane
@@ -28,16 +30,22 @@ exclusion needed).
 
 **Internal**:
 
-- Sources/CopyNestUI/Settings/SettingsView.swift (the `SettingsSection` enum + `selectionDefaultsKey`)
+- Sources/CopyNestUI/Settings/SettingsView.swift (the `SettingsSection` enum + `selectionDefaultsKey`; the General-tab checklist + `categoryToggleBinding`)
+- Sources/CopyNestUI/Settings/CaptureAnimationCategoryList.swift (the shared category labels + `controlsEnabled`)
 - Sources/CopyNestUI/Settings/PermissionsViewModel.swift (the headless view model + pure row builders)
 - Sources/CopyNestUI/Settings/PermissionsTab.swift (the dumb view + `StatusPip`)
-- Sources/CopyNestApp/AppDelegate.swift (`makePermissionsViewModel`, `watchedFolderHealth`, `openSettings(to:)`)
+- Sources/CopyNestCore/Models/Settings.swift (`captureAnimationCategories` + the pure `shouldAnimateCapture(for:)`)
+- Sources/CopyNestCore/Capture/CaptureCoordinator.swift (the `onCapture` seam carrying the escalated committed `PrimaryType`)
+- Sources/CopyNestApp/AppDelegate.swift (`makePermissionsViewModel`, `watchedFolderHealth`, `openSettings(to:)`, `handleCaptureCommitted(category:)`)
 - Sources/CopyNestApp/CopyNestApp.swift (`SettingsRoot` injects the factory)
 - Sources/CopyNestCore/Capture/PasteboardAccess.swift (`PasteboardAccess`, the 15.4-gated clipboard state)
 - Sources/CopyNestCore/Security/AccessibilityPermission.swift (`isGranted` / `prompt()`)
 - Tests/CopyNestUITests/PermissionsViewModelTests.swift
 - Tests/CopyNestUITests/SettingsSectionTests.swift
+- Tests/CopyNestUITests/MenuBarIconStateTests.swift (the capturing-visual-is-fixed guard)
+- Tests/CopyNestCoreTests/{SettingsStoreTests,AppSettingsChangeMessagesTests,CaptureCoordinatorTests}.swift
 - docs/plan/ui-13-permissions-settings-detailed.md
+- docs/plan/ui-14-capture-animation-by-category-detailed.md
 
 ## Purpose
 
@@ -213,7 +221,108 @@ values unchanged, and `selectionDefaultsKey` matching the `@AppStorage` string. 
 render, the live System Settings deep-link, the real Accessibility prompt, and a live grant are
 verified by hand in the running app.
 
+## Capture-animation category checklist (ui-14)
+
+The menu-bar icon plays a brief pulse on every committed copy (ui-08). ui-14 lets the user choose
+WHICH categories pulse, under the existing master "Animate menu-bar icon on copy" toggle, without
+changing how the pulse looks. The whole feature is one persisted field, one pure predicate, a
+settings-UI checklist, and the existing capture hook widened to carry the committed category.
+
+### The field and the predicate
+
+`AppSettings.captureAnimationCategories: Set<PrimaryType>` (in `Models/Settings.swift`) records
+which categories animate. It defaults to every `PrimaryType`, so the master toggle alone behaves
+exactly as it did before ui-14. The decode is additive: a pre-feature settings blob has no key, so
+it loads the all-on default and an upgrade keeps pulsing for everything (the same back-compat shape
+`syncedCategories` and `categoryTTLs` use). A `Set`, not nine `Bool`s, mirrors `syncedCategories`.
+
+`AppSettings.shouldAnimateCapture(for:)` is the gate:
+
+```swift
+func shouldAnimateCapture(for category: PrimaryType) -> Bool {
+    captureAnimationEnabled && captureAnimationCategories.contains(category)
+}
+```
+
+The master `&&` is first, so a muted master silences every category regardless of the set: one off
+switch. The predicate is pure (no status item, no view), so the pulse decision is unit-tested in
+Core.
+
+### The checklist UI
+
+The General tab renders a "Pulse for these categories" section: one `Toggle` per `PrimaryType`,
+each bound through `categoryToggleBinding($settings, \.captureAnimationCategories, type)`, a small
+helper that maps set membership to a `Binding<Bool>` (insert on, remove off). The same helper now
+backs the Sync tab's "Categories to sync" list, so the insert/remove boilerplate is written once.
+
+`CaptureAnimationCategoryList` (in `Settings/CaptureAnimationCategoryList.swift`) holds the shared
+display labels (`settingsLabel(for:)`) and the enabled-state rule
+(`controlsEnabled(_:)` = master on). The label helper is also adopted by the Security-tab TTL list,
+so the category names ("Text", "Links", "Credentials", "Personal Info", …) live in one place rather
+than three. The whole checklist greys out (`.disabled`) when the master is off, but the checked
+state still reads set membership directly, so a greyed list keeps showing the user's choices. The
+panel's own `CategoryFilter` keeps its separate wording ("Secrets", "Personal") on purpose.
+
+### The capture-hook seam and the gate
+
+The pulse decision happens in the app module, not the settings UI. `CaptureCoordinator`'s
+`onCapture` hook (`CaptureHandler = @Sendable (PrimaryType) -> Void`) fires on every committed copy
+(fresh insert or dedup-bump, from every path) and now carries the committed category.
+`AppDelegate.handleCaptureCommitted(category:)` runs `shouldAnimateCapture(for:)` and calls
+`menuBar?.pulseCapture()` only when it returns true.
+
+```mermaid
+flowchart TD
+    Cap["CaptureCoordinator commit (insert or dedup-bump)"]
+    Esc["committedType = escalate(labels, primary)<br/>credential → personalInfo → raw type"]
+    Hook["onCapture(committedType) · PrimaryType only, no content"]
+    Gate["AppDelegate.handleCaptureCommitted(category:)"]
+    Pred["AppSettings.shouldAnimateCapture(for:)<br/>master on AND category checked"]
+    Pulse["MenuBarController.pulseCapture() · no argument"]
+    Icon["MenuBarIconState.capturing · one fixed glyph + green dot"]
+
+    Cap --> Esc --> Hook --> Gate --> Pred -->|true| Pulse --> Icon
+    Pred -->|false| Skip["no pulse · count + open panel still refresh"]
+```
+
+The committed category is the ESCALATED type, computed once before the dedup check so the
+fresh-insert and dedup-bump paths report the SAME category: a credential/PII label wins over the
+raw type. Passing the raw `primary` instead would let a re-copied password report as `.text` and
+pulse even when the user muted `.credential`, a leak; escalating keeps the per-category mute honest
+on both paths.
+
+### Security invariants
+
+- **One fixed visual for every category.** ui-14 changes only WHETHER `pulseCapture()` is called,
+  never HOW the pulse looks. The category is consumed at the `AppDelegate` gate and never reaches
+  `MenuBarController`: `pulseCapture()` stays parameterless and `MenuBarIconState.capturing` takes no
+  category input, so a distinct "credential captured" pulse a shoulder-surfer could read is
+  structurally impossible. `MenuBarIconStateTests` pins the exact base glyph + badge so changing the
+  capturing visual must consciously update that test.
+- **Metadata only across the seam.** `onCapture` carries the `PrimaryType` enum, never a preview,
+  bytes, or any content. The settings observer logs a count form ("Setting changed: Animated
+  categories +N -M") through the existing `changeMessages(since:)` path, never the category names.
+  The capture-time path adds no new log line.
+- **No silent behavior change on upgrade.** The additive decode loads all-on for an existing user,
+  so muting a category is always an explicit opt-out.
+- **A muted category still captures.** Muting only stops the icon pulse; the clip is still stored,
+  counted, and shown in history, and the open panel still refreshes.
+
+### Tests
+
+`SettingsStoreTests` pins the round-trip of a category subset and the back-compat load (a
+pre-feature blob loads every category animating). `AppSettingsChangeMessagesTests` pins the
+count-form log line and the field-count tripwire (now 30 stored properties, so a new field can't
+silently dodge the change-logging coverage). `CaptureCoordinatorTests` pins that `onCapture`
+reports the escalated committed type on both the insert and dedup-bump paths.
+`MenuBarIconStateTests` pins the fixed capturing visual. The General-tab checklist render and the
+live greying are verified by hand in the running app.
+
 ---
 *Generated: 2026-06-27*
 *Based: Sources/CopyNestUI/Settings/{PermissionsViewModel,PermissionsTab,SettingsView}.swift, Sources/CopyNestApp/{AppDelegate,CopyNestApp}.swift, Sources/CopyNestCore/Capture/PasteboardAccess.swift, Sources/CopyNestCore/Security/AccessibilityPermission.swift, Tests/CopyNestUITests/{PermissionsViewModelTests,SettingsSectionTests}.swift, docs/plan/ui-13-permissions-settings-detailed.md*
 *Prompt: Document ui-13 (Settings ▸ Permissions pane) as shipped: the SettingsSection shell + selectionDefaultsKey deep-link seam, the headless PermissionsViewModel (probes → published → pure section builders), the four permission groups and who controls each grant, the PermissionsTab controls, the two metadata-only log lines, and the metadata-only security invariants.*
+
+*Updated: 2026-06-28*
+*Based: Sources/CopyNestCore/Models/Settings.swift (captureAnimationCategories + shouldAnimateCapture), Sources/CopyNestCore/Capture/CaptureCoordinator.swift (the onCapture PrimaryType seam + escalated committedType), Sources/CopyNestApp/AppDelegate.swift (handleCaptureCommitted(category:)), Sources/CopyNestUI/Settings/{SettingsView,CaptureAnimationCategoryList}.swift, Tests/CopyNestCoreTests/{SettingsStoreTests,AppSettingsChangeMessagesTests,CaptureCoordinatorTests}.swift, Tests/CopyNestUITests/MenuBarIconStateTests.swift, docs/plan/ui-14-capture-animation-by-category-detailed.md*
+*Prompt: Document ui-14 (capture-animation by category) as shipped: the captureAnimationCategories Set<PrimaryType> field (all-on default, additive decode) under the master toggle, the pure shouldAnimateCapture(for:) gate, the General-tab per-category checklist + shared CaptureAnimationCategoryList label/enabled helpers + categoryToggleBinding, the onCapture seam carrying the escalated committed PrimaryType, and the same-visual security rule (category never reaches MenuBarController).*

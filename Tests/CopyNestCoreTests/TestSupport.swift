@@ -49,23 +49,29 @@ final class FailureRecorder: @unchecked Sendable {
     var last: CaptureCoordinator.CaptureFailure? { failures.last }
 }
 
-/// Thread-safe counter for the `@Sendable` `CaptureCoordinator.onCapture` callback (a
-/// committed capture: fresh insert or dedup-bump). Same box pattern as `SkipRecorder`.
+/// Thread-safe recorder for the `@Sendable` `CaptureCoordinator.onCapture` callback (a
+/// committed capture: fresh insert or dedup-bump). Records the carried committed `PrimaryType`
+/// (ui-14: metadata only, never content) and keeps `commits` (the count) for the existing
+/// fire-once assertions. Same box pattern as `SkipRecorder`.
 final class CaptureRecorder: @unchecked Sendable {
     private let lock = NSLock()
-    private var count = 0
+    private var storage: [PrimaryType] = []
 
-    func record() {
+    func record(_ category: PrimaryType) {
         lock.lock()
         defer { lock.unlock() }
-        count += 1
+        storage.append(category)
     }
 
-    var commits: Int {
+    var categories: [PrimaryType] {
         lock.lock()
         defer { lock.unlock() }
-        return count
+        return storage
     }
+
+    var commits: Int { categories.count }
+
+    var last: PrimaryType? { categories.last }
 }
 
 /// Thread-safe counter for the `@Sendable` `CaptureCoordinator.onClipboardAccessResolved` callback

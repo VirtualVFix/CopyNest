@@ -122,6 +122,19 @@ final class MenuBarIconStateTests: XCTestCase {
         XCTAssertEqual(MenuBarIconState.capturing.symbol.badge?.tint, .capturing)
     }
 
+    // 5 (ui-14 SECURITY): the capturing pulse is ONE fixed visual for every category. ui-14 gates
+    // only WHETHER it fires, never HOW it looks; the captured category is consumed by the
+    // AppDelegate gate (shouldAnimateCapture) and never reaches MenuBarIconState, so a per-category
+    // pulse (e.g. a distinct "credential captured" badge a shoulder-surfer could read) is
+    // structurally impossible. `MenuBarIconState.capturing` takes no category input. Pinning the
+    // exact base + badge here means changing the capturing visual must consciously update this test.
+    func testCapturingVisualIsFixedAndCarriesNoCategory() {
+        let (base, badge) = MenuBarIconState.capturing.symbol
+        XCTAssertEqual(base, "doc.on.clipboard.fill")
+        XCTAssertEqual(badge, BadgeSpec(symbol: "circle.fill", corner: .topTrailing, tint: .capturing),
+                       "the capturing pulse is one fixed glyph+badge, identical for every category")
+    }
+
     // MARK: - ui-12 notice badges + precedence
 
     // An advisory notice -> the amber notice badge, top-trailing.

@@ -11,7 +11,7 @@ spec. These component docs are the detail.
 
 > [[notifications-arch]]: the notice engine (actions as data, the Active/Snoozed/Closed/Resolved lifecycle, the slices + Active-only badge, the onLog seam) and the ui-18 cross-surface rendering (the data-driven button loop, slice→surface routing, click→popover)
 > [[logging-arch]]: the metadata-only activity log store (feature-16) and the Settings ▸ Logs Timeline view (ui-19): the `app_log` table + v3 migration, build-keyed retention + level-floor-at-write, the AppLog shim + onLog ingress, the no-content invariant, and the `LogsViewModel`/`LogsTab` read surface (noticeID grouping, the four-state pill, the ui-18 action loop + `actionState` overlay)
-> [[ui-settings-arch]]: the Settings sidebar shell (`SettingsSection` enum + the `selectionDefaultsKey` deep-link seam) and the Permissions pane (ui-13): the headless `PermissionsViewModel` (probes → published → pure section builders), the four permission groups and who controls each grant, the status-pip map, and the two metadata-only log lines
+> [[ui-settings-arch]]: the Settings sidebar shell (`SettingsSection` enum + the `selectionDefaultsKey` deep-link seam), the Permissions pane (ui-13): the headless `PermissionsViewModel` (probes → published → pure section builders), the four permission groups and who controls each grant, the status-pip map, and the two metadata-only log lines; plus the ui-14 capture-animation category checklist (the `shouldAnimateCapture` predicate, the `onCapture` escalated-type seam, and the same-visual security rule)
 > [[permission-deferral-arch]]: the ui-15 no-launch-prompt flow: the `.accessUndecided` clipboard defer gate in `CaptureCoordinator`, the `ScreenRecordingDetector` preflight seam that moves the detector off the launch path to first panel open, the two never-suppressible `.permission` notice kinds, and the notice → deep-link → resolve loop
 > [[move-to-secure-arch]]: the feature-14 in-place reclassify (Move to Secure): the VM intent → `onMoveToSecure` closure → AppDelegate → `ClipStore.reclassifyAsCredential` seam, the no-re-encrypt rationale (AAD/HMAC/keyID byte-identical), the search-index drop, the credential-TTL recompute, the one-way guard, and the one metadata-only `security` log line (ui-17 is the UI consumer)
 
@@ -39,3 +39,7 @@ spec. These component docs are the detail.
 *Updated: 2026-06-28*
 *Based: docs/components/move-to-secure-arch.md (feature-14 Move to Secure reclassify shipped)*
 *Prompt: Add the move-to-secure-arch component doc to the index.*
+
+*Updated: 2026-06-28*
+*Based: docs/components/ui-settings-arch.md (ui-14 capture-animation by category shipped)*
+*Prompt: Note the ui-14 capture-animation category checklist now covered in ui-settings-arch.*

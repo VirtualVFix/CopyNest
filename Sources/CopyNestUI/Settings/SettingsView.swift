@@ -180,6 +180,20 @@ private struct GeneralTab: View {
                 Toggle("Launch CopyNest at login", isOn: $settings.launchAtLogin)
                 Toggle("Animate menu-bar icon on copy", isOn: $settings.captureAnimationEnabled)
             }
+            Section("Pulse for these categories") {
+                // The checked state reads set membership directly, so a greyed list still shows the
+                // user's choices (ui-14 decision 5). The pulse looks identical for every category;
+                // this only chooses WHICH categories pulse. The whole section greys when the master
+                // is off.
+                ForEach(CaptureAnimationCategoryList.categories, id: \.self) { type in
+                    Toggle(CaptureAnimationCategoryList.settingsLabel(for: type),
+                           isOn: categoryToggleBinding($settings, \.captureAnimationCategories, type))
+                }
+                Text("Unchecked categories still appear in history and update the count; they just don't pulse the icon.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(!CaptureAnimationCategoryList.controlsEnabled(settings))
             Section("Updates") {
                 // Opt-OUT: ticked = don't auto-pop. Binds to the INVERSE of the stored
                 // preference, the same inversion the What's New window's checkbox uses, so
@@ -308,13 +322,12 @@ private struct SecurityTab: View {
                 Toggle("Mask history while screen recording is active", isOn: $settings.maskWhileRecording)
             }
             Section("Per-category retention (TTL)") {
-                CategoryTTLRow(label: "Text", binding: ttlBinding(for: .text))
-                CategoryTTLRow(label: "Links", binding: ttlBinding(for: .link))
-                CategoryTTLRow(label: "Images", binding: ttlBinding(for: .image))
-                CategoryTTLRow(label: "Code", binding: ttlBinding(for: .code))
-                CategoryTTLRow(label: "Credentials", binding: ttlBinding(for: .credential))
-                CategoryTTLRow(label: "Personal Info", binding: ttlBinding(for: .personalInfo))
-                CategoryTTLRow(label: "Colors", binding: ttlBinding(for: .color))
+                // Labels routed through the shared ui-14 helper so the TTL list, the Sync list, and
+                // the animation checklist don't type the same names three times.
+                ForEach([PrimaryType.text, .link, .image, .code, .credential, .personalInfo, .color], id: \.self) { type in
+                    CategoryTTLRow(label: CaptureAnimationCategoryList.settingsLabel(for: type),
+                                   binding: ttlBinding(for: type))
+                }
             }
             HStack {
                 Button("Rotate encryption key…") {}
@@ -358,13 +371,8 @@ private struct SyncTab: View {
             Toggle("Sync via iCloud (end-to-end encrypted)", isOn: $settings.syncEnabled)
             Section("Categories to sync") {
                 ForEach(PrimaryType.allCases, id: \.self) { type in
-                    Toggle(type.rawValue.capitalized, isOn: Binding(
-                        get: { settings.syncedCategories.contains(type) },
-                        set: { isOn in
-                            if isOn { settings.syncedCategories.insert(type) }
-                            else { settings.syncedCategories.remove(type) }
-                        }
-                    ))
+                    Toggle(CaptureAnimationCategoryList.settingsLabel(for: type),
+                           isOn: categoryToggleBinding($settings, \.syncedCategories, type))
                 }
             }
         }
@@ -398,6 +406,22 @@ private struct KeyboardTab: View {
             }
         }
     }
+}
+
+/// A `Binding<Bool>` over membership of `type` in one of AppSettings' `Set<PrimaryType>` fields, so
+/// the animation checklist and the sync checklist share the insert/remove boilerplate (ui-14).
+private func categoryToggleBinding(
+    _ settings: Binding<AppSettings>,
+    _ keyPath: WritableKeyPath<AppSettings, Set<PrimaryType>>,
+    _ type: PrimaryType
+) -> Binding<Bool> {
+    Binding(
+        get: { settings.wrappedValue[keyPath: keyPath].contains(type) },
+        set: { isOn in
+            if isOn { settings.wrappedValue[keyPath: keyPath].insert(type) }
+            else { settings.wrappedValue[keyPath: keyPath].remove(type) }
+        }
+    )
 }
 
 private struct LabeledRow: View {

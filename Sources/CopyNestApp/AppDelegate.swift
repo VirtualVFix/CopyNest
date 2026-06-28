@@ -232,8 +232,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             },
             // Every committed capture (fresh insert or dedup-bump, from any path) refreshes the
             // open panel + header count and pulses the icon. Replaces the old count-grew guess.
-            onCapture: { [weak self] in
-                Task { @MainActor in await self?.handleCaptureCommitted() }
+            onCapture: { [weak self] category in
+                Task { @MainActor in await self?.handleCaptureCommitted(category: category) }
             },
             // ui-15: the .ask-blocked -> usable flip (the user granted, or denied). Resolve the
             // pending clipboardAccessNeeded notice and log the grant, once, metadata only.
@@ -957,8 +957,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// drop, rapid re-copy) collapses to one in-flight refresh plus one final pass, so N commits
     /// don't trigger N store reads, while the last commit still sees final state.
     @MainActor
-    private func handleCaptureCommitted() async {
-        if settings.captureAnimationEnabled { menuBar?.pulseCapture() }
+    private func handleCaptureCommitted(category: PrimaryType) async {
+        // ui-14: pulse only when the master animation is on AND this category is animated. The
+        // category is consumed HERE and never passed to pulseCapture()/MenuBarController, so the
+        // pulse can't vary by category (a per-category visual would signal "a secret was copied").
+        if settings.shouldAnimateCapture(for: category) { menuBar?.pulseCapture() }
         // feature-16: trim the activity log on the capture cadence (the other neighbour of the
         // ClipStore purge), so the ring-buffer rides the same high-frequency hook.
         if let logStore { Task { await logStore.purge(now: Date()) } }

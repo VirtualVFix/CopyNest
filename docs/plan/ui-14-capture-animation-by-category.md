@@ -1,6 +1,6 @@
 # UI 14 · Capture-animation by category
 
-**Track:** UI  **Order:** 14  **Status:** Planned (2026-06-23)  **Depends on:** U1 (settings foundation), U8 (menu-bar icon states + `pulseCapture`), the capture-commit hook (`CaptureCoordinator.onCapture` → `AppDelegate.handleCaptureCommitted`)
+**Track:** UI  **Order:** 14  **Status:** Done* (2026-06-28; `captureAnimationCategories: Set<PrimaryType>` default all-on under the master switch, pure `shouldAnimateCapture(for:)`, escalated-type `onCapture` seam, same-visual rule — category never reaches `MenuBarController`; 758 tests green, reviewed approve; user live UI pass pending)  **Depends on:** U1 (settings foundation), U8 (menu-bar icon states + `pulseCapture`), the capture-commit hook (`CaptureCoordinator.onCapture` → `AppDelegate.handleCaptureCommitted`)
 
 ## Goal
 

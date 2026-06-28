@@ -42,6 +42,12 @@ public struct AppSettings: Codable, Hashable, Sendable {
     /// Whether the menu-bar icon plays a brief pulse when a clip is captured. Default on;
     /// the user can mute it. Only the animation is gated; the count + open panel still update.
     public var captureAnimationEnabled: Bool
+    /// Which captured categories make the menu-bar icon pulse, when `captureAnimationEnabled` is on
+    /// (ui-14). Default = every PrimaryType, so the master toggle alone behaves exactly as before. A
+    /// muted category (removed from the set) stops the pulse for that kind only; the header count and
+    /// the open panel still update for it. Metadata only: the gate sees the clip's category, never its
+    /// content. A Set, not nine Bools, mirroring `syncedCategories`.
+    public var captureAnimationCategories: Set<PrimaryType>
 
     // Capture-pipeline behavior (feature-09). Opt-in: recognize the text inside
     // newly captured images so search can find them. Default false; see `.default`.
@@ -99,6 +105,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.quickStripMode = try c.decodeIfPresent(Bool.self, forKey: .quickStripMode) ?? fallback.quickStripMode
         self.pasteOnSelect = try c.decodeIfPresent(Bool.self, forKey: .pasteOnSelect) ?? fallback.pasteOnSelect
         self.captureAnimationEnabled = try c.decodeIfPresent(Bool.self, forKey: .captureAnimationEnabled) ?? fallback.captureAnimationEnabled
+        // A pre-feature blob (no key) loads all nine, so the master-on default keeps pulsing for
+        // everything: byte-for-byte the old behavior (the syncedCategories/categoryTTLs precedent).
+        self.captureAnimationCategories = try c.decodeIfPresent(Set<PrimaryType>.self, forKey: .captureAnimationCategories) ?? fallback.captureAnimationCategories
         self.ocrImageText = try c.decodeIfPresent(Bool.self, forKey: .ocrImageText) ?? fallback.ocrImageText
         self.suppressedNotices = try c.decodeIfPresent(Set<String>.self, forKey: .suppressedNotices) ?? fallback.suppressedNotices
         self.showUpdateNotesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .showUpdateNotesOnLaunch) ?? fallback.showUpdateNotesOnLaunch
@@ -131,6 +140,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         quickStripMode: Bool = false,
         pasteOnSelect: Bool = false,
         captureAnimationEnabled: Bool = true,
+        captureAnimationCategories: Set<PrimaryType> = Set(PrimaryType.allCases),
         ocrImageText: Bool = false,
         suppressedNotices: Set<String> = [],
         showUpdateNotesOnLaunch: Bool = true
@@ -161,6 +171,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.quickStripMode = quickStripMode
         self.pasteOnSelect = pasteOnSelect
         self.captureAnimationEnabled = captureAnimationEnabled
+        self.captureAnimationCategories = captureAnimationCategories
         self.ocrImageText = ocrImageText
         self.suppressedNotices = suppressedNotices
         self.showUpdateNotesOnLaunch = showUpdateNotesOnLaunch
@@ -211,6 +222,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
         quickStripMode: false,
         pasteOnSelect: false,
         captureAnimationEnabled: true,
+        // Every category animates by default, so the master toggle alone behaves exactly as it
+        // did before ui-14; muting a category is an explicit opt-out.
+        captureAnimationCategories: Set(PrimaryType.allCases),
         // Consent-first and cost-aware: recognizing text in every image is extra work
         // and extra derived content; the user opts in (CLAUDE.md §6 concealed-by-default).
         ocrImageText: false,
@@ -223,6 +237,13 @@ public struct AppSettings: Codable, Hashable, Sendable {
 }
 
 public extension AppSettings {
+    /// The ui-14 pulse gate: pulse only when the master animation is on AND this category is animated.
+    /// Pure, so the menu-bar pulse decision is unit-tested without a status item. The master `&&` is
+    /// first, so a muted master silences every category regardless of the set (the single off switch).
+    func shouldAnimateCapture(for category: PrimaryType) -> Bool {
+        captureAnimationEnabled && captureAnimationCategories.contains(category)
+    }
+
     /// One metadata-only "Setting changed: …" line per field that differs from `old`. Pure, so the
     /// feature-16 settings observer can emit it from the single `update(settings:)` choke point and
     /// the "every field is covered" guard is a unit test. Settings hold no clipboard content, so
@@ -289,6 +310,11 @@ public extension AppSettings {
         bool("Quick strip mode", old.quickStripMode, quickStripMode)
         bool("Paste on select", old.pasteOnSelect, pasteOnSelect)
         bool("Capture animation", old.captureAnimationEnabled, captureAnimationEnabled)
+        if old.captureAnimationCategories != captureAnimationCategories {
+            let added = captureAnimationCategories.subtracting(old.captureAnimationCategories).count
+            let removed = old.captureAnimationCategories.subtracting(captureAnimationCategories).count
+            note("Animated categories +\(added) -\(removed)")
+        }
         bool("OCR image text", old.ocrImageText, ocrImageText)
         bool("Show update notes on launch", old.showUpdateNotesOnLaunch, showUpdateNotesOnLaunch)
 

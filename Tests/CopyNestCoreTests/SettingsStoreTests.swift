@@ -142,6 +142,28 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.load().suppressedNotices, [], "a pre-feature blob loads nothing muted")
     }
 
+    // ui-14, test 10: a subset of animated categories round-trips through the store.
+    func testCaptureAnimationCategoriesRoundTrip() {
+        let (store, _, _) = makeStore()
+        var s = AppSettings.default
+        s.captureAnimationCategories.remove(.credential)
+        s.captureAnimationCategories.remove(.personalInfo)
+        store.save(s)
+        XCTAssertEqual(store.load().captureAnimationCategories, s.captureAnimationCategories)
+        XCTAssertFalse(store.load().captureAnimationCategories.contains(.credential))
+    }
+
+    // ui-14, test 6 (SECURITY/back-compat): a pre-feature blob (no captureAnimationCategories key)
+    // loads with EVERY category animating, so an upgrade keeps pulsing for everything, byte-for-byte
+    // today's master-on behavior. A field that defaulted to empty on absence would silently stop
+    // pulsing for an existing user.
+    func testCaptureAnimationCategoriesBackCompatLoadsAllOn() {
+        let (store, defaults, key) = makeStore()
+        defaults.set(Data(#"{"maxItems": 25}"#.utf8), forKey: key)
+        XCTAssertEqual(store.load().captureAnimationCategories, Set(PrimaryType.allCases),
+                       "a pre-feature blob loads every category animating (no silent behavior change)")
+    }
+
     // Fix #3 + #8: a fresh install (no stored blob -> `.default`) watches Desktop and animates
     // captures. The seeded Desktop entry carries no bookmark yet (granted on first use).
     func testFreshDefaultWatchesDesktopAndAnimatesCapture() {

@@ -53,6 +53,7 @@ final class AppSettingsChangeMessagesTests: XCTestCase {
         assertOneLine({ $0.quickStripMode.toggle() }, "quickStripMode")
         assertOneLine({ $0.pasteOnSelect.toggle() }, "pasteOnSelect")
         assertOneLine({ $0.captureAnimationEnabled.toggle() }, "captureAnimationEnabled")
+        assertOneLine({ $0.captureAnimationCategories.remove(.text) }, "captureAnimationCategories")
         assertOneLine({ $0.ocrImageText.toggle() }, "ocrImageText")
         assertOneLine({ $0.showUpdateNotesOnLaunch.toggle() }, "showUpdateNotesOnLaunch")
     }
@@ -67,7 +68,7 @@ final class AppSettingsChangeMessagesTests: XCTestCase {
     // (feature-16, metadata only).
     func testAppSettingsFieldCountTripwireForChangeLogging() {
         let fieldCount = Mirror(reflecting: AppSettings.default).children.count
-        XCTAssertEqual(fieldCount, 29, "AppSettings stored-property count changed; see the comment above")
+        XCTAssertEqual(fieldCount, 30, "AppSettings stored-property count changed; see the comment above")
     }
 
     // suppressedNotices is deliberately NOT emitted here (the notice trail records the suppress).
@@ -97,5 +98,14 @@ final class AppSettingsChangeMessagesTests: XCTestCase {
         var off = AppSettings.default
         off.captureClipboardImages = false
         XCTAssertEqual(off.changeMessages(since: .default), ["Setting changed: Clipboard image capture off"])
+    }
+
+    // ui-14, test 16: muting one animated category logs the count form (metadata only, never the
+    // category content), mirroring the syncedCategories line.
+    func testAnimatedCategoriesReadableShape() {
+        var changed = AppSettings.default
+        changed.captureAnimationCategories.remove(.credential)
+        XCTAssertEqual(changed.changeMessages(since: .default),
+                       ["Setting changed: Animated categories +0 -1"])
     }
 }

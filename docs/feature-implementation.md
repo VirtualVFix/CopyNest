@@ -131,7 +131,8 @@ What exists today, grouped by area, with the file that owns it.
 | Feature | Status | Location |
 |---|---|---|
 | Menu-bar menu | Shipped | `MenuBar/MenuBarController.swift` |
-| Icon state overlays (capturing / locked / sync / update) | Shipped (partial) | ui-08 + ui-10: idle / capturing pulse / locked / update (indigo sparkle on unseen notes) wired; sync modeled but never set (feature-12 stub). `MenuBar/MenuBarIconState.swift` |
+| Icon state overlays (capturing / locked / sync / update) | Shipped (partial) | ui-08 + ui-10: idle / capturing pulse / locked / update (indigo sparkle on unseen notes) wired; sync modeled but never set (feature-12 stub). ui-14: the capturing pulse is now per-category gated (`shouldAnimateCapture`), same fixed visual for every category. `MenuBar/MenuBarIconState.swift` |
+| Capture animation by category | Shipped | ui-14: `AppSettings.captureAnimationCategories` (`Set<PrimaryType>`, all-on default, additive decode) under the master `captureAnimationEnabled`; pure `shouldAnimateCapture(for:)` gate; General-tab per-category checklist + shared `CaptureAnimationCategoryList.settingsLabel`. Same pulse visual for every category (category never reaches `MenuBarController`); the `onCapture` seam carries the escalated committed `PrimaryType`, metadata only. No new permission/entitlement/schema. `Models/Settings.swift`, `Capture/CaptureCoordinator.swift`, `Settings/{SettingsView,CaptureAnimationCategoryList}.swift`. Detail: `docs/components/ui-settings-arch.md` |
 | Rich popover (last clip + quick row) | Shipped | ui-08: left-click opens the popover (screen-capture-excluded, masked last clip, gated one-tap Paste); right-click = minimal fallback menu; live count. ui-10 added the What's New row, shown when unseen notes exist. `MenuBar/MenuBarPopoverContent.swift` |
 | Onboarding walkthrough | Removed (ui-15) | The 4-step launch flow demanded permissions up front; ui-15 replaces it with dormant-start + in-app notices. `Onboarding/OnboardingView.swift` deleted. |
 | Defer first-launch permission prompts | Shipped | ui-15: no TCC dialog at launch. SR detector preflights + starts on panel open; capture defers under clipboard `.ask`. `Capture/CaptureCoordinator.swift`, `Security/ScreenRecordingDetector.swift`. Detail: `docs/components/permission-deferral-arch.md` |
@@ -468,12 +469,25 @@ settings shell both grow.
 (`MenuBar/MenuBarIconState.swift`) maps to a layered SF Symbol (base
 `doc.on.clipboard` template + an optional tinted corner badge); precedence is
 locked > capturing > syncBusy > updateAvailable > idle. Wired: idle, capturing
-(~150 ms green pulse on a real commit, driven by the visible count growing between
-poll feeds via an injected `ButtonPulseScheduler`), locked (gray lock badge from the
+(~350 ms filled-glyph + green-dot pulse plus a scale pop on a real commit, fired by
+`CaptureCoordinator`'s explicit `onCapture` hook through `AppDelegate.handleCaptureCommitted`
+and the injected `ButtonPulseScheduler`; this replaced the older "count grew between feeds"
+heuristic that missed folder-watch captures and dedup-bumps), locked (gray lock badge from the
 fed `isLocked`), and update (indigo sparkle, ui-10: lit while there are bundled notes
 the user hasn't seen, fed through `updateState(updateAvailable:)`, cleared on view).
 Stub (mapped, never set in v1): sync busy (accent arrow, feature-12). Pause shows in
 the quick-row label, not the icon. No permission.
+
+**ui-14 (per-category gating):** whether the capturing pulse fires now runs through two gates,
+the master `captureAnimationEnabled` and the per-category `captureAnimationCategories` set,
+combined by the pure `AppSettings.shouldAnimateCapture(for:)` predicate (master on AND the
+captured category checked). **Same fixed visual for every category:** the captured category is
+consumed at the `AppDelegate` gate and never reaches `MenuBarController` (`pulseCapture()` stays
+parameterless; `MenuBarIconState.capturing` has no category input), so a distinct
+"credential captured" pulse is structurally impossible. The `onCapture` seam carries the
+ESCALATED committed `PrimaryType` (a re-copied password is treated as `.credential`, not
+`.text`, on both the fresh-insert and dedup-bump paths), and the enum only, never content. No new
+permission. Detail: `docs/components/ui-settings-arch.md`.
 
 **Rich popover** (#1): Shipped (ui-08, `MenuBar/MenuBarPopoverContent.swift`). An
 `NSPopover` hosting SwiftUI replaces the `NSMenu`: left-click opens it, right-click

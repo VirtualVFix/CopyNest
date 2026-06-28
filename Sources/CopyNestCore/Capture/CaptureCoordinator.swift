@@ -83,8 +83,10 @@ public actor CaptureCoordinator {
     /// Fired when a copy is committed to history: a fresh insert OR a dedup-bump of an existing
     /// row (re-copying the same thing). The single signal the UI uses to refresh the open panel
     /// and pulse the menu-bar icon, so every capture path (poll, image, folder-watch) is covered.
-    /// Carries nothing (no content), runs off the main actor; the handler hops as needed.
-    public typealias CaptureHandler = @Sendable () -> Void
+    /// Carries ONLY the committed category (the PrimaryType enum, metadata) so ui-14 can gate the
+    /// pulse per category; never any content, preview, or bytes. Runs off the main actor; the
+    /// handler hops as needed.
+    public typealias CaptureHandler = @Sendable (PrimaryType) -> Void
     /// Fired when per-app clipboard access leaves the .ask-blocked state (the user granted -> .allow,
     /// or explicitly denied -> .deny). Edge-triggered; the app maps it to resolvePermission(id:) for
     /// the clipboardAccessNeeded notice. Carries nothing, runs off the main actor; the app hops.
@@ -259,6 +261,17 @@ public actor CaptureCoordinator {
         // what indexableEntries will later find decryptable for this row.
         let hasPlainText = refs.contains { $0.uti == PasteboardUTI.utf8PlainText }
 
+        // The committed category, escalated exactly as the stored row's primaryType is (below): a
+        // credential/PII label wins over the raw type. Computed ONCE here, before the dedup check, so
+        // the dedup-bump path and the insert path report the SAME category to onCapture (ui-14). The
+        // raw `primary` would let a re-copied password report as .text and pulse even when the user
+        // muted .credential, a leak; this keeps the per-category mute honest on both paths. Metadata
+        // only: the enum, never the clip's content.
+        let committedType: PrimaryType =
+            outcome.labels.contains(where: { $0.isCredentialShape }) ? .credential
+          : outcome.labels.contains(where: { $0.isPII }) ? .personalInfo
+          : primary
+
         // Keyed fingerprint (HMAC) rather than a bare SHA-256: the on-disk hash can't be
         // used to confirm "was value X copied?" without the Keychain key. Dedupe is
         // unaffected because identical content yields the same MAC under the same key.
@@ -271,7 +284,7 @@ public actor CaptureCoordinator {
             try? await store.touchLastSeen(hash: hashDigest)
             // A re-copy of the same content is still a user copy: signal it so the icon pulses
             // and the open panel refreshes, even though no new row is added.
-            onCapture?()
+            onCapture?(committedType)
             noteSkip(.duplicate, types, app: sourceAppName)
             return
         }
@@ -288,9 +301,7 @@ public actor CaptureCoordinator {
 
         let item = ClipItem(
             contentRefs: refs,
-            primaryType: outcome.labels.contains(where: { $0.isCredentialShape }) ? .credential
-                       : outcome.labels.contains(where: { $0.isPII }) ? .personalInfo
-                       : primary,
+            primaryType: committedType,
             sourceBundleID: sourceBundleID,
             sourceAppName: sourceAppName,
             sourceDevice: .thisMac,
@@ -336,7 +347,7 @@ public actor CaptureCoordinator {
             appLog?.info("capture", LogMessage.stored(item: item, sourceAppName: sourceAppName))
             // Row is inserted and the store is consistent (purge/evict done): signal the UI to
             // refresh the open panel and pulse the icon. Last so a refresh sees the final state.
-            onCapture?()
+            onCapture?(committedType)
         } catch {
             // A store write failed (disk full, read-only, crypto/key trouble): a copy is
             // silently lost otherwise. Log the error TYPE only, never `localizedDescription`

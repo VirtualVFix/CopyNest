@@ -49,7 +49,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 11 | [Custom About + Acknowledgements](ui-11-about-window.md) | Done (placeholder Website/Source URLs are TODO(ship); user live pass pending) | U8, U10 |
 | 12 | [User notifications](ui-12-user-notifications.md) | Planned (advisory size-cap skip + permission folder-access; popover + panel banner) | U8 |
 | 13 | [Permissions settings](ui-13-permissions-settings.md) | Done* (2026-06-27; consolidated pane, 4 groups, live status + System Settings deep-links, headless PermissionsViewModel; live pass pending) | U1, U9, U12 |
-| 14 | [Capture-animation by category](ui-14-capture-animation-by-category.md) | Planned (per-`PrimaryType` icon-pulse toggles under the master animation switch) | U1, U8 |
+| 14 | [Capture-animation by category](ui-14-capture-animation-by-category.md) | Done* (2026-06-28; per-`PrimaryType` toggles under the master switch, same-visual rule, escalated-type seam; default all-on; live pass pending) | U1, U8 |
 | 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Done* (2026-06-28; no TCC dialog at launch — SR detector preflights + starts on panel open, clipboard reads gated on consent; OnboardingView removed; live pass pending) | U12, U13 |
 | 16 | [Screenshot capture toggle in popover](ui-16-screenshot-capture-toggle.md) | Planned | U8 |
 | 17 | [Inline Move to Secure + filter follow](ui-17-inline-move-to-secure.md) | Done* (2026-06-28; inline shield + menu entry gated to non-secret rows, Secrets-filter follow; thin layer over F14, no store/crypto path; live pass pending) | U3, U7, F14 |
