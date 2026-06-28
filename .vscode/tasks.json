@@ -9,6 +9,14 @@
   "tasks": [
     {
       "type": "shell",
+      "label": "make: clean",
+      "detail": "make clean -- remove .build and the generated Xcode project",
+      "command": "make",
+      "args": ["clean"],
+      "problemMatcher": []
+    },
+    {
+      "type": "shell",
       "label": "make: build (debug)",
       "detail": "make build -- swift build (debug)",
       "command": "make",
@@ -34,6 +42,31 @@
       "group": "build",
       "problemMatcher": ["$swiftc"]
     },
+    // {
+    //   "type": "shell",
+    //   "label": "make: run-signed",
+    //   "detail": "make run-signed -- codesigned unbundled run (stable dev identity; stops the Keychain re-prompt). Needs a self-signed cert named DEV_SIGN_ID",
+    //   "command": "make",
+    //   "args": ["run-signed"],
+    //   "problemMatcher": ["$swiftc"],
+    //   "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    // },
+    // {
+    //   "type": "shell",
+    //   "label": "make: dev-cert",
+    //   "detail": "make dev-cert -- one-time: create the self-signed DEV_SIGN_ID code signing cert for run-signed",
+    //   "command": "make",
+    //   "args": ["dev-cert"],
+    //   "problemMatcher": []
+    // },
+    // {
+    //   "type": "shell",
+    //   "label": "make: dev-cert-remove",
+    //   "detail": "make dev-cert-remove -- remove (revoke) the self-signed DEV_SIGN_ID cert + key from the login keychain",
+    //   "command": "make",
+    //   "args": ["dev-cert-remove"],
+    //   "problemMatcher": []
+    // },
     {
       "type": "shell",
       "label": "make: test",
@@ -87,13 +120,5 @@
     //   "args": ["project"],
     //   "problemMatcher": []
     // },
-    {
-      "type": "shell",
-      "label": "make: clean",
-      "detail": "make clean -- remove .build and the generated Xcode project",
-      "command": "make",
-      "args": ["clean"],
-      "problemMatcher": []
-    }
   ]
 }

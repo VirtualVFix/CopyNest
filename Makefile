@@ -17,7 +17,7 @@ export
 SIGN := $(if $(strip $(DEVELOPMENT_TEAM)),CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=$(strip $(DEVELOPMENT_TEAM)),CODE_SIGNING_ALLOWED=NO)
 XCODEBUILD := xcodebuild -project CopyNest.xcodeproj -scheme CopyNest
 
-.PHONY: help build build-release build-tests test run run-capture project open app app-release xcbuild clean
+.PHONY: help build build-release build-tests test run run-capture run-signed dev-cert dev-cert-remove project open app app-release xcbuild clean
 
 help: ## List the available targets
 	@echo "CopyNest build targets (see env.example for the .env variables):"
@@ -48,6 +48,40 @@ run: ## Run CopyNestApp unbundled. Honors .env (e.g. COPYNEST_DEBUG_ALLOW_SCREEN
 # A release build ignores the flag entirely.
 run-capture: ## Run with the history panel made screenshot-able (DEBUG only)
 	swift run CopyNestApp --debug-allow-screen-capture
+
+# The plain `make run` binary is ad-hoc signed, so its code hash changes on every
+# build. The master key (ai.copynest.MasterKey) lives in the login keychain with an
+# ACL bound to the creating binary, so after a rebuild macOS no longer recognizes the
+# caller and re-prompts ("enter login keychain password / Always Allow") each launch.
+# Signing the binary with a STABLE self-signed identity fixes that: after one Always
+# Allow the ACL keeps matching across rebuilds. Dev-only; never touches a shipped build.
+#
+# One-time setup: create a self-signed Code Signing certificate named like DEV_SIGN_ID.
+#   Keychain Access > Certificate Assistant > Create a Certificate
+#   Name: CopyNest Dev   Identity Type: Self Signed Root   Certificate Type: Code Signing
+# Override the name with DEV_SIGN_ID in .env if you used a different one.
+DEV_SIGN_ID ?= CopyNest Dev
+DEV_BIN := .build/debug/CopyNestApp
+
+run-signed: ## Run unbundled, codesigned with DEV_SIGN_ID so the Keychain stops re-prompting (dev only)
+	@# No -v: a self-signed cert is untrusted (CSSMERR_TP_NOT_TRUSTED) so -v hides it, but
+	@# codesign signs with it fine (trust gates verification, not signing).
+	@security find-identity -p codesigning | grep -qF "$(DEV_SIGN_ID)" || { \
+		echo "error: code signing identity '$(DEV_SIGN_ID)' not found."; \
+		echo "Run 'make dev-cert' to create it (or set DEV_SIGN_ID in .env to one you have)."; \
+		exit 1; }
+	swift build
+	codesign --force --sign "$(DEV_SIGN_ID)" "$(DEV_BIN)"
+	"$(DEV_BIN)"
+
+dev-cert: ## One-time: create the self-signed DEV_SIGN_ID code signing cert for run-signed
+	./scripts/make-dev-cert.sh
+
+dev-cert-remove: ## Remove (revoke) the self-signed DEV_SIGN_ID cert + key created by dev-cert
+	@security find-identity -p codesigning | grep -qF "$(DEV_SIGN_ID)" || { \
+		echo "No '$(DEV_SIGN_ID)' code signing identity found. Nothing to remove."; exit 0; }
+	security delete-identity -c "$(DEV_SIGN_ID)" "$$HOME/Library/Keychains/login.keychain-db"
+	@echo "Removed code signing identity '$(DEV_SIGN_ID)'. Next 'make run' reverts to ad-hoc signing."
 
 # --- Signed .app via the generated Xcode project -----------------------------
 
