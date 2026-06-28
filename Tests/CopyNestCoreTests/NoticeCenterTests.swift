@@ -501,4 +501,124 @@ final class NoticeCenterTests: XCTestCase {
         XCTAssertTrue(center.entries.isEmpty, "every folder-access notice is cleared")
         XCTAssertNil(center.badgeSeverity)
     }
+
+    // MARK: - fix-06: a terminal disable resolves the notice so the Logs pill leaves Active
+
+    // A disable IS a resolution (the user turned the feature off), so the trail must read like the
+    // stop/grant paths: the `.action` audit record of the click, then a `.resolved` per removed
+    // entry. Before fix-06 the disable emitted only `.action`, so the Logs thread stayed pilled
+    // "Active" forever even though the live notice was gone (Issues-fix item 4a).
+
+    // Item 1: disableFolderWatching emits `.resolved` for the removed folder entry AND drops it.
+    func testDisableFolderWatchingEmitsResolvedAndRemovesEntry() {
+        let (center, box) = makeCenter()
+        box.settings.screenshotAutoCaptureEnabled = true
+        let notice = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Shots")
+        center.post(notice)
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }   // attach AFTER post so we measure only the disable
+
+        center.disableFolderWatching()
+
+        XCTAssertTrue(spy.transitions.contains(.resolved),
+                      "a disable resolves the notice it removes (the Logs pill reads this)")
+        XCTAssertEqual(spy.transitions, [.action(.disableFolderWatching), .resolved],
+                       "the click is logged first, the resolution last (so .resolved is the newest row)")
+        XCTAssertFalse(center.entries.contains { $0.id == notice.id }, "the live entry is removed")
+        XCTAssertFalse(box.settings.screenshotAutoCaptureEnabled)
+    }
+
+    // Item 2: disableClipboardImageCapture emits `.action` then `.resolved` per removed entry, for
+    // each of the clipboard-image notice kinds it clears.
+    func testDisableClipboardImageCaptureEmitsResolvedAndRemovesEntries() {
+        let (center, box) = makeCenter()
+        let oversize = UserNotice.oversizedImage(limitBytes: 10 * 1024 * 1024)
+        let failure = UserNotice.captureFailed(reason: .storeWrite)
+        center.post(oversize)
+        center.post(failure)
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+
+        center.disableClipboardImageCapture()
+
+        XCTAssertEqual(spy.transitions.filter { $0 == .resolved }.count, 2,
+                       "one .resolved per removed clipboard-image entry")
+        XCTAssertEqual(spy.transitions.filter { $0 == .action(.disableCapture) }.count, 2,
+                       "the .action audit record is still emitted per removed entry")
+        // Within each notice id's rows the .action precedes the .resolved, so the resolved row is
+        // newest for that thread and the pill flips off Active.
+        for id in [oversize.id, failure.id] {
+            let forID = spy.events.enumerated().filter { $0.element.notice.id == id }
+            let actionIdx = forID.first { $0.element.transition == .action(.disableCapture) }?.offset
+            let resolvedIdx = forID.first { $0.element.transition == .resolved }?.offset
+            XCTAssertNotNil(actionIdx)
+            XCTAssertNotNil(resolvedIdx)
+            XCTAssertLessThan(actionIdx ?? 0, resolvedIdx ?? 0, "\(id): .resolved follows its .action")
+        }
+        XCTAssertTrue(center.entries.isEmpty, "both clipboard-image notices are removed")
+        XCTAssertFalse(box.settings.captureClipboardImages)
+    }
+
+    // Item 3 (SECURITY, release blocker): a disable RESOLVES, it never MUTES. The path emits
+    // `.resolved`, never `.suppressed`, and writes nothing to suppressedNotices — so a permission/
+    // action-needed kind (watchedFolderAccessLost, clipboardCaptureFailed) can never be silenced by
+    // this route (CLAUDE.md §6 invariant).
+    func testDisableResolvesButNeverMutes() {
+        let (center, box) = makeCenter()
+        box.settings.screenshotAutoCaptureEnabled = true
+        center.post(.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "A"))
+        center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))
+        center.post(.captureFailed(reason: .unreadable))
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+
+        center.disableFolderWatching()
+        center.disableClipboardImageCapture()
+
+        XCTAssertTrue(box.settings.suppressedNotices.isEmpty,
+                      "a disable resolves the condition, it must never mute a kind")
+        XCTAssertTrue(spy.transitions.contains(.resolved), "the disable path emits .resolved")
+        XCTAssertFalse(spy.transitions.contains(.suppressed), "and never .suppressed")
+    }
+
+    // Item 4: the emitted-transitions proof that the Logs pill leaves Active. LogsViewModel.pill(for:)
+    // reads the NEWEST row of a thread; emitting `.resolved` last makes it the newest, so the pill
+    // returns .resolved instead of falling through to .active on a stray .action (a pure Core check on
+    // the emit order, cleaner than reaching into CopyNestUI; the UI pill->.resolved mapping itself is
+    // already pinned by LogsViewModelTests.testPillIsNewestTransition).
+    func testDisableEmitsResolvedAsNewestTransitionForLogsPill() {
+        let (center, box) = makeCenter()
+        box.settings.screenshotAutoCaptureEnabled = true
+        let notice = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Shots")
+        center.post(notice)
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+
+        center.disableFolderWatching()
+
+        XCTAssertEqual(spy.transitions.last, .resolved,
+                       "the newest emitted transition is .resolved, so the Logs pill reads Resolved not Active")
+    }
+
+    // Item 5 (metadata only): the events this path emits carry UserNotice metadata (kind, folder
+    // display name) and never clipboard content. UserNotice has no content field by construction; the
+    // resolved/action events inherit that.
+    func testDisableResolveEventsCarryMetadataOnly() {
+        let (center, box) = makeCenter()
+        box.settings.screenshotAutoCaptureEnabled = true
+        let notice = UserNotice.watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "Shots")
+        center.post(notice)
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+
+        center.disableFolderWatching()
+
+        guard let resolved = spy.events.first(where: { $0.transition == .resolved }) else {
+            return XCTFail("expected a .resolved event")
+        }
+        XCTAssertEqual(resolved.notice.kind, .watchedFolderAccessLost)
+        XCTAssertEqual(resolved.notice.title, "Folder access needed",
+                       "the only strings are the kind's metadata title/message; there is no content field to leak")
+        XCTAssertEqual(resolved.notice.id, notice.id, "the event carries the notice's metadata id, not content")
+    }
 }

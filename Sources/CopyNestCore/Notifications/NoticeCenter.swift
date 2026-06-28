@@ -142,8 +142,8 @@ public final class NoticeCenter: ObservableObject {
     /// so no further oversize/failure notice fires.
     public func disableClipboardImageCapture() {
         mutate { $0.captureClipboardImages = false }
-        removeAndLog(where: { $0.kind == .oversizedImageSkipped || $0.kind == .clipboardCaptureFailed },
-                     as: .action(.disableCapture))
+        removeResolveAndLog(where: { $0.kind == .oversizedImageSkipped || $0.kind == .clipboardCaptureFailed },
+                            action: .disableCapture)
     }
 
     /// The folder-access notice's "Turn off folder watching": disable the whole screenshot
@@ -151,7 +151,7 @@ public final class NoticeCenter: ObservableObject {
     /// the settings change, so no further access-lost notice fires.
     public func disableFolderWatching() {
         mutate { $0.screenshotAutoCaptureEnabled = false }
-        removeAndLog(where: { $0.kind == .watchedFolderAccessLost }, as: .action(.disableFolderWatching))
+        removeResolveAndLog(where: { $0.kind == .watchedFolderAccessLost }, action: .disableFolderWatching)
     }
 
     /// A surface opened the popover focused on this notice (ui-18's click->popover gesture). Logs
@@ -173,5 +173,19 @@ public final class NoticeCenter: ObservableObject {
         let removed = entries.filter { predicate($0.notice) }
         entries.removeAll { predicate($0.notice) }
         removed.forEach { emit($0.notice, transition) }
+    }
+
+    /// A terminal disable IS a resolution: the user turned the feature off, so the condition that
+    /// raised the notice is gone. Log the click (`.action`, the audit record) then a `.resolved` for
+    /// each removed entry, the same trail the stop/grant paths leave, so the Logs thread pill reads
+    /// Resolved instead of falling through to Active on a stray `.action`. The `.resolved` is emitted
+    /// last per entry, so it is the newest row `LogsViewModel.pill(for:)` reads.
+    private func removeResolveAndLog(where predicate: (UserNotice) -> Bool, action: NoticeAction) {
+        let removed = entries.filter { predicate($0.notice) }
+        entries.removeAll { predicate($0.notice) }
+        for entry in removed {
+            emit(entry.notice, .action(action))
+            emit(entry.notice, .resolved)
+        }
     }
 }
