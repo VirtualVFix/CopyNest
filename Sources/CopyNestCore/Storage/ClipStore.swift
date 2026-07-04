@@ -311,25 +311,26 @@ public final class ClipStore: ClipStoring {
     }
 
     /// Move-to-secure (feature-14): escalate one stored clip to the Secrets category in place.
-    /// One-way (an already-`.credential` row is a no-op) and atomic: the `primary_type` flip and the
-    /// credential-TTL recompute land in a single write transaction so a reader never sees a
-    /// half-secured row (masked-but-long-TTL, or old-category-but-short-TTL). It touches ONLY
-    /// metadata columns: the ciphertext, nonce, tag, `content_hash` HMAC, and `key_id` stay
-    /// byte-identical, so the payload still decrypts (the AAD is id+uti, category-free) and the
-    /// dedupe fingerprint is unchanged. `credentialExpiresAt` is the credential-category TTL the
-    /// caller counted FROM NOW (nil = the Secrets category is "forever"); it is applied only to
-    /// UNPINNED rows, since pinning is the explicit "keep past TTL" override. Returns true when a
-    /// row was escalated, false when it is gone or already `.credential`, so the caller logs +
-    /// reloads only on a real change. Deliberately NOT on `ClipStoring`: that protocol is the
-    /// capture seam, and capture never reclassifies (same call as `setExpiry`/`setPinned`).
-    /// `now` gates the notExpiredCondition: an expired-but-unpurged unpinned row is a no-op, so the
-    /// credential-TTL recompute can never un-expire (resurrect) a row already past its TTL (same
-    /// discipline as `attachOCRText`); a pinned row is exempt, since pinning is the "keep past TTL".
-    public func reclassifyAsCredential(id: UUID, credentialExpiresAt: Date?, now: Date = Date()) async throws -> Bool {
+    /// One-way (an already-`.credential` row is a no-op). It touches ONLY the `primary_type`
+    /// column: the ciphertext, nonce, tag, `content_hash` HMAC, and `key_id` stay byte-identical,
+    /// so the payload still decrypts (the AAD is id+uti, category-free) and the dedupe
+    /// fingerprint is unchanged. fix-09: escalation no longer touches `expires_at` -- a protected
+    /// record keeps its ORIGINAL expiry (or none), pinned or not. This is a deliberate relaxation
+    /// of the earlier "a secured clip can't outlive credential retention" guard: manually securing
+    /// a clip is not the same act as a fresh credential capture, and the user asked to keep the
+    /// original lifetime when protecting an existing clip (see fix-09's plan; do not restore the
+    /// old recompute). Fresh CAPTURE into the credential category still gets the category's TTL
+    /// through its own path, unaffected. Returns true when a row was escalated, false when it is
+    /// gone or already `.credential`, so the caller logs + reloads only on a real change.
+    /// Deliberately NOT on `ClipStoring`: that protocol is the capture seam, and capture never
+    /// reclassifies (same call as `setExpiry`/`setPinned`). `now` gates the notExpiredCondition:
+    /// an expired-but-unpurged unpinned row is a no-op (same discipline as `attachOCRText`); a
+    /// pinned row is exempt, since pinning is the "keep past TTL" override.
+    public func reclassifyAsCredential(id: UUID, now: Date = Date()) async throws -> Bool {
         try await dbQueue.write { db in
             guard let row = try Row.fetchOne(
                 db,
-                sql: "SELECT primary_type, pinned FROM items WHERE id = ? AND \(HistoryQuery.notExpiredCondition)",
+                sql: "SELECT primary_type FROM items WHERE id = ? AND \(HistoryQuery.notExpiredCondition)",
                 arguments: [id.uuidString, now.timeIntervalSince1970]
             ) else { return false }                                   // gone or expired (purged/deleted/past TTL)
             let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
@@ -338,15 +339,6 @@ public final class ClipStore: ClipStoring {
                 sql: "UPDATE items SET primary_type = ? WHERE id = ?",
                 arguments: [PrimaryType.credential.rawValue, id.uuidString]
             )
-            let pinned: Bool = row["pinned"]
-            if !pinned {
-                // Pinned rows keep their override (purge ignores pinned anyway); an unpinned row gets
-                // the credential TTL from now, so a secured clip can't outlive credential retention.
-                try db.execute(
-                    sql: "UPDATE items SET expires_at = ? WHERE id = ?",
-                    arguments: [credentialExpiresAt?.timeIntervalSince1970, id.uuidString]
-                )
-            }
             return true
         }
     }

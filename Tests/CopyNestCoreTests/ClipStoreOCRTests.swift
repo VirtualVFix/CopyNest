@@ -179,7 +179,7 @@ final class ClipStoreOCRTests: ClipStoreTestCase {
     // user secured by hand.
     func testAttachRefusedWhenRowSecuredMidOCR() async throws {
         let id = try await insertImageItem()
-        _ = try await store.reclassifyAsCredential(id: id, credentialExpiresAt: nil, now: now)
+        _ = try await store.reclassifyAsCredential(id: id, now: now)
 
         let stored = try await store.attachOCRText(itemID: id, text: "ordinary screenshot text", now: now)
         XCTAssertFalse(stored, "a row secured mid-OCR refuses the attach (the current-mask re-check)")

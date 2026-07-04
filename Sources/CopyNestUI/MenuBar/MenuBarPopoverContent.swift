@@ -89,7 +89,7 @@ struct MenuBarPopoverContent: View {
 
     /// One recent clip as a click-to-paste row: type icon + masked-aware preview, the whole row is
     /// the hit target. The preview routes through the SHARED `maskedDisplay` gate (never a local if),
-    /// so a credential/redacted clip shows `▓` blocks (and a recording masks every clip) exactly like
+    /// so a credential/redacted clip shows masked bullets (and a recording masks every clip) exactly like
     /// a panel row -- no plaintext leak on this surface. Pasting routes the row's id up through
     /// `.pasteClip`, so AppDelegate re-gates it on a fresh snapshot before any secret is delivered.
     @ViewBuilder private func recentClipRow(_ row: HistoryRow) -> some View {

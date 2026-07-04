@@ -2,7 +2,7 @@
 #copynest/storage #arch
 
 > [[logging-arch]]: the one metadata-only `security` line a reclassify emits, and the no-content log invariant
-> [[ui-settings-arch]]: the credential category TTL (`AppSettings.categoryTTLs[.credential]`) the recompute reads
+> [[ui-settings-arch]]: the credential category TTL (`AppSettings.categoryTTLs[.credential]`) a freshly captured credential still gets (fix-09 stopped Move to Secure from reading it on escalation)
 
 **Big docs**:
 
@@ -15,7 +15,8 @@ Move to Secure escalates one already-stored clip to the Secrets category
 missed (an internal URL, a passphrase the entropy layer let through). It is the engine
 behind the row-action shield; the inline button and menu item that call it are ui-17.
 The whole operation is one atomic metadata UPDATE plus a search-index drop: it flips
-`primary_type` to credential and recomputes `expires_at`, and then every existing
+`primary_type` to credential and leaves `expires_at` untouched (fix-09: a secured clip
+keeps its original expiry, pinned or not), and then every existing
 `primary_type == .credential` read gate masks the row, gates its reveal/paste/copy
 behind Touch ID, and stamps `ConcealedType` on paste. No re-encryption, one-way, no
 content logged.
@@ -23,7 +24,7 @@ content logged.
 ## Links
 **Internal**:
 
-- Sources/CopyNestCore/Storage/ClipStore.swift (`reclassifyAsCredential(id:credentialExpiresAt:)`)
+- Sources/CopyNestCore/Storage/ClipStore.swift (`reclassifyAsCredential(id:now:)`)
 - Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift (`moveToSecure(rowID:)` + `onMoveToSecure` + the Secrets-filter follow)
 - Sources/CopyNestUI/Panel/HistoryRowView.swift (the `lock.shield` inline button, ui-17)
 - Sources/CopyNestUI/Panel/RowMenuModel.swift (the `move-to-secure` entry, ui-17)
@@ -36,6 +37,7 @@ content logged.
 - docs/plan/feature-14-move-to-secure-reclassify.md (scope + done-criteria)
 - docs/plan/feature-14-move-to-secure-reclassify-detailed.md (implementation plan)
 - docs/plan/ui-17-inline-move-to-secure.md (the UI consumer)
+- docs/plan/fix-09-secrets-reveal-ux.md (dropped the `expires_at` recompute, see below)
 
 ## The seam
 
@@ -47,8 +49,8 @@ layer owns one concern.
 |---|---|---|
 | Surface (ui-17) | `HistoryRowView` `lock.shield` button, `RowMenuModel` "Move to Secure" entry (⌃click + `⌘.`) | the click; both call the one `viewModel.moveToSecure(rowID:)`. Both gate on `!isSecretShaped(row)`. Not feature-14. |
 | View model | `HistoryPanelViewModel.moveToSecure(rowID:)` | the guards (locked / already `.credential` / id gone), clears `revealedContent[rowID]` and any open detail (pane selection / peek), the ui-17 Secrets-filter follow, forwards through `onMoveToSecure`. No store, no crypto. |
-| App | `AppDelegate.moveToSecure(rowID:)` | the clock + TTL policy (`settings.categoryTTLs[.credential]` from now), the store call, the search-index drop, the one log line, the panel reload. |
-| Store | `ClipStore.reclassifyAsCredential(id:credentialExpiresAt:)` | the one atomic write, the one-way guard, the unpinned-only `expires_at` recompute. Returns `Bool`. |
+| App | `AppDelegate.moveToSecure(rowID:)` | the store call, the search-index drop, the one log line, the panel reload. No TTL policy here since fix-09 (it used to compute `now + categoryTTLs[.credential]`). |
+| Store | `ClipStore.reclassifyAsCredential(id:now:)` | the one atomic write (`primary_type` only) and the one-way guard. `expires_at` is untouched (fix-09). Returns `Bool`. |
 
 `reclassifyAsCredential` is deliberately NOT on the `ClipStoring` protocol: that
 protocol is the capture seam, and capture never reclassifies. This matches the call
@@ -67,21 +69,20 @@ flowchart TD
     subgraph App["CopyNestApp"]
         direction TB
         Wire["AppDelegate.moveToSecure(rowID:)"]
-        Clock["expiresAt = categoryTTLs[.credential] from now"]
         OnChange["on changed: searchIndex.remove · appLog.info security · refreshPanelIfNeeded"]
-        Wire --> Clock --> OnChange
+        Wire --> OnChange
     end
 
     subgraph Core["CopyNestCore · Storage"]
         direction TB
         Store["ClipStore.reclassifyAsCredential (one write txn)"]
         OneWay["one-way guard: gone -> false · already .credential -> false"]
-        Update["UPDATE primary_type=credential + expires_at (unpinned); crypto columns untouched"]
+        Update["UPDATE primary_type=credential only; expires_at (fix-09) and crypto columns untouched"]
         Store --> OneWay --> Update
     end
 
     Guards -->|"onMoveToSecure closure"| Wire
-    Clock -->|"await"| Store
+    Wire -->|"await"| Store
     Update -->|"returns true"| OnChange
     OnChange -->|"reload"| Gates["primary_type == .credential gates: mask · Touch-ID reveal/paste/copy · ConcealedType"]
 ```
@@ -92,9 +93,10 @@ feature-14 shipped the engine and a single VM intent. ui-17 is the thin UI over 
 new store, crypto, or log path, only two ways to trigger the existing
 `moveToSecure(rowID:)`.
 
-- **Inline shield.** The active row's action cluster grows a `lock.shield` "Move to
-  Secure" button, so the cluster reads Paste · Pin · Secure · Delete. Like the rest of
-  the cluster it reads no content: a fixed symbol acting on the row id through a closure
+- **Inline shield.** The active row's action cluster gets a `lock.shield` "Move to
+  Secure" button in its leading slot, so the cluster reads Secure · Paste · Pin · Delete
+  (the leading slot's fixed ordering is fix-09, see below). Like the rest of the cluster
+  it reads no content: a fixed symbol acting on the row id through a closure
   (`onMoveToSecureRow` -> `viewModel.moveToSecure(rowID:)`).
 - **Menu entry.** `RowMenuModel` adds a "Move to Secure" entry (`RowMenuAction.moveToSecure`)
   in the Pin / Set TTL section, just after Set TTL. The one `RowMenuModel` feeds both the
@@ -108,6 +110,14 @@ menu from ever disagreeing, and it is the same gate the reveal eye reads (so the
 the shield are mutually exclusive on a row). Because both surfaces converge on the one
 `moveToSecure(rowID:)`, all the engine behaviour below holds whichever the user clicks,
 and a real escalation still emits exactly one `security` log line (see [[logging-arch]]).
+
+Since fix-09, the inline cluster renders straight off
+`HistoryRowView.inlineActionOrder(isSecretShaped:revealed:pinned:)`, a single ordered
+`[InlineRowAction]` array whose leading slot is always exactly one of `.reveal` or
+`.moveToSecure`, then Paste · Pin · Delete. Before fix-09 the eye rendered first and the
+shield rendered third (after Paste and Pin), so the control jumped position as a row's
+secret shape changed; the shared ordering function fixed that and is unit-tested
+directly (`Tests/CopyNestUITests/HistoryRowViewTests.swift`) without a view inspector.
 
 ### The Secrets-filter follow
 
@@ -144,7 +154,7 @@ untouched.
 | Column | Reclassify effect | Why it can stay |
 |---|---|---|
 | `primary_type` | `text` / `link` / `code` / `other` -> `credential` | the authoritative secret signal `shouldMaskPreview` reads first |
-| `expires_at` | credential category TTL from now, unpinned rows only | a freshly-secured clip must not outlive credential retention |
+| `expires_at` | untouched (fix-09): keeps whatever expiry the row already had, pinned or not | manually securing an existing clip is not a fresh credential capture; the user asked to keep the original lifetime |
 | `ciphertext`, `nonce`, `tag` | byte-identical | reclassify is not re-encryption |
 | `content_hash` (HMAC) | byte-identical | the fingerprint is over payload bytes, not the category, so dedupe stays intact (no duplicate path, no confirmation oracle) |
 | `key_id` | byte-identical | the same master key sealed the payload |
@@ -163,26 +173,30 @@ Flipping `primary_type` does not touch that index, so without an explicit drop t
 now-secret text would stay matchable this session. Searching the secret's plaintext
 would surface, and so confirm, the row: a confirmation-oracle leak. So the app calls
 `searchIndex.remove(ids: [rowID])` on a confirmed change. This is the one consequence
-that does not fall out of the `primary_type` gates on its own, alongside the
-`expires_at` recompute, and it is the step the light plan missed. The index is
+that does not fall out of the `primary_type` gates on its own (fix-09 removed the only
+other one, the `expires_at` recompute), and it is the step the light plan missed. The index is
 in-memory only and rebuilt on unlock, so the drop holds for the session and the row is
 absent from the rebuilt index after a lock (it re-fetches masked, with no plaintext to
 index).
 
-## The credential-TTL recompute (from now)
+## The original expiry is preserved (fix-09)
 
-The credential category TTL is counted from the reclassify moment, the same "from now"
-rule as `setTTL` (ui-07). The app computes the absolute instant
-(`settings.categoryTTLs[.credential]?.ttl().map { Date().addingTimeInterval($0) }`, nil
-when the category is set to "forever") and hands the store a ready `Date?`. The store
-never reads the wall clock, so its tests pass a fixed instant and stay deterministic.
+Escalating a clip no longer touches `expires_at` at all: the row keeps whatever expiry
+it already had (or none), pinned or not. Before fix-09 the store recomputed the
+credential category TTL counted from the reclassify moment (the same "from now" rule
+as `setTTL`, ui-07) and applied it to unpinned rows only, so a long-lived clip that got
+manually secured couldn't outlive the 60-second credential-retention default.
 
-The recompute applies to unpinned rows only. Pinning is the explicit "keep past TTL"
-override (purge ignores pinned rows anyway), so a pinned row keeps its existing
-`expires_at` and only its category flips. A "forever" credential TTL clears `expires_at`
-(NULL). The atomic single transaction matters here: the `primary_type` flip and the
-`expires_at` write land together, so a concurrent reader never sees a half-secured row
-(masked with the old long TTL, or the old category with a 60 s TTL).
+That recompute is gone as a deliberate relaxation the user asked for: manually securing
+an existing clip is not the same act as a fresh credential capture, and cutting a
+long-lived clip down to 60 seconds the moment you protect it works against the point of
+protecting it. Fresh CAPTURE into the credential category is unaffected, it still gets
+the category's TTL through its own path (`ClipStore.insert`), counted from the capture
+instant.
+
+This is a conscious trade-off against the concealed-by-default conservative-retention
+rule (CLAUDE.md §6): a secured clip can now outlive credential retention. It's recorded
+as an accepted trade-off in `docs/plan/fix-09-secrets-reveal-ux.md`, not a bug.
 
 ## What the secret consequences inherit from the category
 
@@ -198,7 +212,7 @@ preview. feature-14 wires only the two that do not happen on their own.
 | Reveal eye + Touch-ID reveal gate | `isSecretShaped(row)` returns true, so reveal requires `requireTouchIDForCredentials` auth | automatic after reload |
 | Touch-ID-gated paste / copy | `deliverGated` classifies via `isSecretShaped` | automatic after reload |
 | `ConcealedType` stamped on paste / copy | `pasteRequest` sets `concealed = shouldMaskPreview(...)`, reading the DB fresh | automatic, even before reload |
-| Credential-category TTL from now | the `expires_at` recompute (unpinned) | wired |
+| Keeps its original expiry | `expires_at` is left untouched by the UPDATE (fix-09) | automatic |
 | Dropped from the search index | `searchIndex.remove(ids:)` | wired (security-relevant) |
 | Keeps its position (no jump to top) | `recent` orders by `pinned DESC, captured_at DESC`; neither changed column is in the sort | automatic |
 | No stale decrypted snippet in memory | the reload re-fetches `preview == ""`; the VM clears `revealedContent[rowID]` so a revealed row re-masks at once | wired |
@@ -226,8 +240,8 @@ appLog?.info("security", "Reclassified a clip to Secret")
 It is a fixed string (`source: .app`, category `security`, level `.info`): no preview,
 no decrypted text, no byte size, and not even the row id (a bare id buys nothing and
 could correlate to a known secret). A no-op (row gone or already secret) logs nothing,
-since the line fires only when the store returns `true`. The store UPDATE, the TTL
-recompute, and the search-index drop log nothing further. Detail: [[logging-arch]].
+since the line fires only when the store returns `true`. The store UPDATE and the
+search-index drop log nothing further. Detail: [[logging-arch]].
 
 ## One-way (escalate, never un-mark)
 
@@ -236,20 +250,21 @@ The method only moves a row to `.credential`; it refuses an already-`.credential
 concealed, reopen the row to the search index and to plaintext previews, and run
 against the concealed-by-default rule (CLAUDE.md §6). The one-way guard lives in both
 the VM (so a surface can hide the action on a secret row) and the store (the authority,
-so a raced double-invoke or a future caller cannot reset a secret's TTL or downgrade
-it). Un-marking is a deliberate v1 follow-up, not built.
+so a raced double-invoke or a future caller cannot re-trigger the escalation or
+downgrade it). Un-marking is a deliberate v1 follow-up, not built.
 
 ## No permission, no migration
 
 On-device, no permission and no entitlement. `primary_type` and `expires_at` are both
 already in the v1 `items` schema, so there is no migration and no new column. The
-feature reuses `ClipStore`, `PrimaryType`, and the category-TTL map.
+feature reuses `ClipStore` and `PrimaryType`; since fix-09 it no longer reads the
+category-TTL map at all.
 
 ## Tests
 
 | Test file | Pins |
 |---|---|
-| `ClipStoreReclassifyTests` | the row masks everywhere after reclassify; the crypto columns and `content_hash` are byte-identical and the payload still decrypts; pastes concealed; the unpinned TTL is recomputed from now and a pinned row keeps its override; one-way no-op on a credential / missing row; `captured_at` (and so the position) is kept |
+| `ClipStoreReclassifyTests` | the row masks everywhere after reclassify; the crypto columns and `content_hash` are byte-identical and the payload still decrypts; pastes concealed; an unpinned row keeps its original `expires_at` and a pinned row keeps its override (fix-09: neither is recomputed); one-way no-op on a credential / missing row; `captured_at` (and so the position) is kept |
 | `HistoryPanelViewModelTests` | the intent forwards the id; no-ops when locked / already credential / gone; clears `revealedContent`; the now-secret content is no longer searchable through a store-backed `SearchIndex`; a real escalation emits exactly one metadata-only `security` line while a no-op emits none; ui-17: the `⌘.`/context-menu route reaches the one intent; the Secrets-filter follow (from a category pill to Secrets; All and Secrets left alone; a no-op never moves the filter) |
 | `RowMenuModelTests` (ui-17) | a non-secret row offers a "Move to Secure" entry routing to `.moveToSecure`, glyphed `lock.shield`; an already-secret (credential or redacted) row hides it (the same `isSecretShaped` gate as the inline shield); the entry sits after Set TTL in the state section; it advertises no key hint |
 
@@ -261,3 +276,7 @@ feature reuses `ClipStore`, `PrimaryType`, and the category-TTL map.
 *Updated: 2026-06-28*
 *Based: ui-17 (HistoryRowView lock.shield button, RowMenuModel move-to-secure entry, HistoryPanelViewModel.moveToSecure filter-follow), Tests/CopyNestUITests/{HistoryPanelViewModelTests,RowMenuModelTests}.swift*
 *Prompt: Add the ui-17 UI layer to the feature-14 arch doc: the two trigger surfaces (inline lock.shield + ⌘./context-menu entry, both non-secret rows only) and the Secrets-filter follow, noting they converge on the one VM intent (so still one security log line).*
+
+*Updated: 2026-07-04*
+*Based: fix-09 (ClipStore.reclassifyAsCredential(id:now:), AppDelegate.moveToSecure, HistoryRowView.InlineRowAction/inlineActionOrder), Tests/CopyNestCoreTests/ClipStoreReclassifyTests.swift, Tests/CopyNestUITests/HistoryRowViewTests.swift, docs/plan/fix-09-secrets-reveal-ux.md*
+*Prompt: Correct the doc for fix-09: reclassify no longer recomputes `expires_at` from the credential TTL, it leaves the row's original expiry untouched (pinned or not) as a deliberate relaxation; and the inline lock.shield/reveal button now renders off the single `inlineActionOrder` ordering so it never swaps position with the eye.*

@@ -902,11 +902,11 @@ final class HistoryPanelViewModelTests: XCTestCase {
         weak var vm: HistoryPanelViewModel?
     }
 
-    /// A store-backed VM whose `onMoveToSecure` mirrors `AppDelegate.moveToSecure`: store write,
-    /// credential-TTL from now (unpinned only, store-enforced), search-index drop, one
-    /// metadata-only `security` line, then reload -- all only on a real escalation. Returns the
-    /// move closure (so a test can invoke the composition directly, bypassing the VM guard) and a
-    /// `drain` that awaits the latest move Task.
+    /// A store-backed VM whose `onMoveToSecure` mirrors `AppDelegate.moveToSecure`: store write
+    /// (no TTL recompute, fix-09), search-index drop, one metadata-only `security` line, then
+    /// reload -- all only on a real escalation. Returns the move closure (so a test can invoke
+    /// the composition directly, bypassing the VM guard) and a `drain` that awaits the latest
+    /// move Task.
     private func makeReclassifyVM(
         settings: AppSettings = .default
     ) throws -> (
@@ -920,9 +920,8 @@ final class HistoryPanelViewModelTests: XCTestCase {
         let appLog = RecordingAppLog()
         let harness = MoveHarness()
         let move: (UUID) -> Void = { id in
-            let expiresAt = settings.categoryTTLs[.credential]?.ttl().map { Date().addingTimeInterval($0) }
             harness.task = Task { @MainActor in
-                let changed = (try? await store.reclassifyAsCredential(id: id, credentialExpiresAt: expiresAt)) ?? false
+                let changed = (try? await store.reclassifyAsCredential(id: id)) ?? false
                 guard changed else { return }
                 await searchIndex.remove(ids: [id])
                 appLog.info("security", "Reclassified a clip to Secret")

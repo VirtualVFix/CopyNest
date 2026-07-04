@@ -67,7 +67,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 37 | [Menu-bar + Settings UI corrections](fix-05-menubar-settings-ui-corrections.md) | Done (fad1a5f; reviewed approve) | fix-04, U8/U16, U9, U19, U7 |
 | 38 | [Notice resolution on a disable action](fix-06-notice-resolution-on-disable.md) | Done (d2e4694; test-first, reviewed SHIP) | fix-04, F15, F16, U19 |
 | 39 | [Deterministic LogStore ordering (rowid tiebreak)](fix-07-logstore-deterministic-order.md) | Next (surfaced by the fix-06 review) | fix-06, F16, U19 |
-| 39.5 | [Secrets reveal/protect UX](fix-09-secrets-reveal-ux.md) | Planned | F5, F14, U17 |
+| 39.5 | [Secrets reveal/protect UX](fix-09-secrets-reveal-ux.md) | Done* (user live pass pending) | F5, F14, U17 |
 | 40 | [Popover lock & auth gating (recent clips)](fix-10-popover-lock-auth-gating.md) | Planned | U8, F5 |
 | 41 | [Plaintext memory hygiene on hide/close](fix-11-plaintext-memory-hygiene.md) | Planned | fix-10 |
 | 42 | [Pasteboard accessBehavior .default mapping](fix-12-pasteboard-access-default-mapping.md) | Planned | F7, U15 |

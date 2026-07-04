@@ -8,6 +8,17 @@ import SwiftUI
 import AppKit
 import CopyNestCore
 
+/// The inline-action cluster's fixed content, one entry per rendered button. `reveal` and
+/// `moveToSecure` are mutually exclusive (fix-09 #2): a row emits exactly one of them, always
+/// in the leading slot, so the control never jumps position as a row's secret shape changes.
+enum InlineRowAction: Equatable {
+    case reveal(revealed: Bool)
+    case moveToSecure
+    case paste
+    case pin(pinned: Bool)
+    case delete
+}
+
 struct HistoryRowView: View {
     let row: HistoryRow
     let isSelected: Bool
@@ -73,46 +84,52 @@ struct HistoryRowView: View {
         .onHover { isHovered = $0 }
     }
 
-    /// Paste · Pin · Delete on the active row. Each control is a concrete `.plain`
-    /// Button with `.contentShape` on its label, so it consumes its own hit and never
-    /// falls through to the list's row-body `.onTapGesture`. The cluster reads no
-    /// content: it renders fixed symbols and acts on the row id via the closures.
+    /// The fixed inline-action order (fix-09 #2): a mutually exclusive leading slot -- reveal
+    /// on a secret-shaped row, Move-to-Secure otherwise -- then Paste, Pin, Delete. Pulled out
+    /// of the view so the "same slot, no jump" contract is unit-tested without a view
+    /// inspector; `inlineActionCluster` below renders straight off this list.
+    static func inlineActionOrder(isSecretShaped: Bool, revealed: Bool, pinned: Bool) -> [InlineRowAction] {
+        [isSecretShaped ? .reveal(revealed: revealed) : .moveToSecure, .paste, .pin(pinned: pinned), .delete]
+    }
+
+    /// The leading Reveal-or-Secure slot, then Paste · Pin · Delete, on the active row. Each
+    /// control is a concrete `.plain` Button with `.contentShape` on its label, so it consumes
+    /// its own hit and never falls through to the list's row-body `.onTapGesture`. The cluster
+    /// reads no content: it renders fixed symbols and acts on the row id via the closures.
     /// Kept as a separate `@ViewBuilder` so `body` stays inside the type-checker budget.
     @ViewBuilder private var inlineActionCluster: some View {
+        let actions = Self.inlineActionOrder(
+            isSecretShaped: isSecretShaped(row), revealed: revealedText != nil, pinned: row.pinned
+        )
         HStack(spacing: 8) {
-            if isSecretShaped(row) {
-                inlineActionButton(
-                    systemName: revealedText == nil ? "eye" : "eye.slash",
-                    help: revealedText == nil ? "Reveal (Touch ID)" : "Hide",
-                    action: onToggleReveal
-                )
+            ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                inlineActionButton(for: action)
             }
+        }
+    }
+
+    @ViewBuilder private func inlineActionButton(for action: InlineRowAction) -> some View {
+        switch action {
+        case .reveal(let revealed):
             inlineActionButton(
-                systemName: "arrow.right.doc.on.clipboard",
-                help: "Paste",
-                action: onPasteRow
+                systemName: revealed ? "eye.slash" : "eye",
+                help: revealed ? "Hide" : "Reveal (Touch ID)",
+                action: onToggleReveal
             )
+        case .moveToSecure:
+            // ui-17: escalate a non-secret row to the Secrets category. Reads no content: a
+            // fixed symbol acting on the row id via the closure.
+            inlineActionButton(systemName: "lock.shield", help: "Move to Secure", action: onMoveToSecureRow)
+        case .paste:
+            inlineActionButton(systemName: "arrow.right.doc.on.clipboard", help: "Paste", action: onPasteRow)
+        case .pin(let pinned):
             inlineActionButton(
-                systemName: row.pinned ? "pin.slash" : "pin",
-                help: row.pinned ? "Unpin" : "Pin",
+                systemName: pinned ? "pin.slash" : "pin",
+                help: pinned ? "Unpin" : "Pin",
                 action: onPinRow
             )
-            // ui-17: escalate a non-secret row to the Secrets category. Offered only when the row is
-            // NOT already secret-shaped (a credential/redacted row has nothing to escalate) and so
-            // mutually exclusive with the leading reveal eye above; the SAME isSecretShaped gate the
-            // menu entry reads. Reads no content: a fixed symbol acting on the row id via the closure.
-            if !isSecretShaped(row) {
-                inlineActionButton(
-                    systemName: "lock.shield",
-                    help: "Move to Secure",
-                    action: onMoveToSecureRow
-                )
-            }
-            inlineActionButton(
-                systemName: "trash",
-                help: "Delete",
-                action: onDeleteRow
-            )
+        case .delete:
+            inlineActionButton(systemName: "trash", help: "Delete", action: onDeleteRow)
         }
     }
 

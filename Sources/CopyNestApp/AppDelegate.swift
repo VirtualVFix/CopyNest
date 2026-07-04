@@ -789,6 +789,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         vm.onNoticeOpen = { [weak self] notice in self?.noticeCenter?.noteOpened(notice) }
         let window = PanelWindow(rootView: HistoryPanelView(viewModel: vm))
         self.panel = window
+        // fix-09 #3: while a reveal/paste/unlock auth sheet is up, the panel must not read its
+        // resignKey (the sheet took NSApp.keyWindow) as a click-away and close out from under it.
+        window.suppressAutoHide = { [weak vm] in vm?.isAuthenticating ?? false }
         // Every hide path funnels through PanelWindow.hide() (including the resignKey
         // click-away the app never sees), so this one hook cancels the VM's pending
         // expiry reload on every dismiss.
@@ -950,17 +953,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
 
-    /// Escalate a row to the Secrets category in place (feature-14). The credential category TTL is
-    /// counted FROM NOW (the ui-07 "from now" rule, same as setTTL); the store applies it to unpinned
-    /// rows only (pinned rows keep their override). On a real change: drop the now-secret row from the
+    /// Escalate a row to the Secrets category in place (feature-14). fix-09: no TTL recompute --
+    /// the record keeps its original expiry (or none), pinned or not; manually securing a clip is
+    /// not a fresh credential capture. On a real change: drop the now-secret row from the
     /// in-memory search index (its plaintext must not stay searchable this session), log one
     /// metadata-only security line (no content, no row id), and refresh the open panel so the row
     /// re-fetches masked, keeping its position. Metadata only; no decrypt.
     private func moveToSecure(rowID: UUID) {
         guard let store else { return }
-        let expiresAt = settings.categoryTTLs[.credential]?.ttl().map { Date().addingTimeInterval($0) }
         Task { [weak self] in
-            let changed = (try? await store.reclassifyAsCredential(id: rowID, credentialExpiresAt: expiresAt)) ?? false
+            let changed = (try? await store.reclassifyAsCredential(id: rowID)) ?? false
             guard changed else { return }
             await self?.searchIndex?.remove(ids: [rowID])
             self?.appLog?.info("security", "Reclassified a clip to Secret")

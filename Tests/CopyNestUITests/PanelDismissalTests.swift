@@ -71,6 +71,27 @@ final class PanelDismissalTests: XCTestCase {
         let expected: NSWindow.SharingType = ScreenCapturePolicy.allowsCaptureOfProtectedWindows ? .readOnly : .none
         XCTAssertEqual(panel.sharingType, expected, "capture protection must follow ScreenCapturePolicy")
     }
+
+    // MARK: - fix-09 #3: suppress the click-away auto-hide while a system auth sheet has key
+
+    // The auth sheet (Touch ID / password) becomes NSApp.keyWindow, which reads exactly like a
+    // click-away. `suppressAutoHide` must veto the hide in that one case while leaving every
+    // other resign-key close (a real click-away, or key moving to a child popover) untouched.
+    func testShouldAutoHideRespectsSuppression() {
+        XCTAssertTrue(PanelWindow.shouldAutoHide(keyBelongsToPanel: false, suppressed: false),
+                      "an ordinary click-away still closes the panel")
+        XCTAssertFalse(PanelWindow.shouldAutoHide(keyBelongsToPanel: false, suppressed: true),
+                       "a suppressed resign (the auth sheet took key) must not close the panel")
+        XCTAssertFalse(PanelWindow.shouldAutoHide(keyBelongsToPanel: true, suppressed: false),
+                       "key moved to the panel's own child window: never auto-hide")
+        XCTAssertFalse(PanelWindow.shouldAutoHide(keyBelongsToPanel: true, suppressed: true))
+    }
+
+    func testSuppressAutoHideDefaultsToFalse() {
+        let panel = PanelWindow(rootView: EmptyTestView())
+        addTeardownBlock { panel.close() }
+        XCTAssertFalse(panel.suppressAutoHide(), "a panel with no wiring never suppresses auto-hide")
+    }
 }
 
 private struct EmptyTestView: View {

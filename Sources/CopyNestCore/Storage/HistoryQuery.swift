@@ -440,7 +440,7 @@ public actor HistoryQuery {
     }
 
     /// Mask-by-default gate. Runs before any decrypt so a secret-shaped row is never
-    /// opened for preview; the masked row keeps `preview == ""` and renders as `▓▓▓`.
+    /// opened for preview; the masked row keeps `preview == ""` and renders as masked bullets.
     /// Internal (not private) so the capture path can reuse the SAME predicate when it
     /// decides whether a freshly captured row may enter the search index; static members
     /// of an actor are nonisolated, so callers invoke it synchronously.

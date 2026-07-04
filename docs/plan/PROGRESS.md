@@ -62,7 +62,7 @@ honoring every cross-track dependency.
 | 37 | fix-05 Menu-bar + Settings UI corrections (sidebar width, Logs search, master capture toggle, switch style, quick buttons, Never Capture) | X | fix-04, U8/U16, U9, U19, U7 | done (fad1a5f) |
 | 38 | fix-06 Notice resolution on a disable action (Logs pill updates) | X | fix-04, F15, F16, U19 | done (d2e4694) |
 | 39 | fix-07 Deterministic LogStore ordering (rowid tiebreak) | X | fix-06, F16, U19 | next (surfaced by the fix-06 review) |
-| 39.5 | fix-09 Secrets reveal/protect UX (mask glyph, shared slot, auth keeps panel open, single reveal, keep expiry) | X | F5, F14, U17 | in progress (detail step skipped: light plan already concrete, root causes confirmed at file:line) |
+| 39.5 | fix-09 Secrets reveal/protect UX (mask glyph, shared slot, auth keeps panel open, single reveal, keep expiry) | X | F5, F14, U17 | done* (801 tests; review triage added an auth-depth counter for overlapping sheets; live pass: key focus after the auth sheet, `makeKey()` only if needed) |
 | 40 | fix-10 Popover lock & auth gating (recent clips) | X | U8, F5 | todo |
 | 41 | fix-11 Plaintext memory hygiene on hide/close | X | fix-10 | todo |
 | 42 | fix-12 Pasteboard accessBehavior .default mapping | X | F7, U15 | todo |

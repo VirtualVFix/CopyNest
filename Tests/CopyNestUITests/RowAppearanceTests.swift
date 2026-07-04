@@ -116,5 +116,13 @@ final class RowAppearanceTests: XCTestCase {
         XCTAssertEqual(resolved.count, 3)
         XCTAssertEqual(resolved.count, RowDensity.allCases.count)
     }
+
+    // #12 (fix-09): the mask renders a native secure-field bullet, not the old heavy block.
+    // A single named constant every masked surface (row, strip, detail, popover) shares, so
+    // none can drift onto a different glyph.
+    func testMaskGlyphIsBulletNotBlock() {
+        XCTAssertEqual(MaskedBlocks.glyph, "•", "the mask renders a bullet, like macOS's native secure field")
+        XCTAssertNotEqual(MaskedBlocks.glyph, "▓", "the old heavy block glyph must be gone")
+    }
 }
 #endif

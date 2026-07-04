@@ -195,7 +195,7 @@ final class HistoryQueryIndexableEntriesTests: ClipStoreTestCase {
         let stored = try await store.attachOCRText(itemID: imageID, text: "secret in the screenshot", now: now)
         XCTAssertTrue(stored, "the OCR attach succeeds while the row is still a normal image")
         // ...then the user moves it to Secure: the row is masked, but its OCR payload is still on disk.
-        let escalated = try await store.reclassifyAsCredential(id: imageID, credentialExpiresAt: nil, now: now)
+        let escalated = try await store.reclassifyAsCredential(id: imageID, now: now)
         XCTAssertTrue(escalated, "the image row escalates to a secret")
         let plainID = try await insertTextItem("ordinary note")
 

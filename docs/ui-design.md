@@ -198,7 +198,7 @@ the panel: `popoverDidShow` sets `sharingType` from
 `ScreenCapturePolicy.allowsCaptureOfProtectedWindows` (release `.none`, the only
 flip is the `#if DEBUG` automation opt-in), never a hard-coded literal. Each row's
 preview routes through the shared `maskedDisplay` gate (a credential or a live
-recording masks to `▓`, no new decrypt path). Clicking a row drives the panel VM's
+recording masks to `•` bullets, no new decrypt path). Clicking a row drives the panel VM's
 gated `pasteRow` by id (`.pasteClip(id)` → reload → deliverGated → onPaste →
 PasteCoordinator), so a credential demands Touch ID and re-places ConcealedType; a
 paste closes the popover. How many rows show is the `menuRecentItemCount` user
@@ -219,7 +219,7 @@ surface and a `lastSeenVersion`.
 ```
 ┌────────────────────────────────────────┐
 │  [icon] most recent clip…              │  ← newest first; click a row to paste
-│  [icon] previous clip…                 │  ← masked ▓ if credential / recording
+│  [icon] previous clip…                 │  ← masked • if credential / recording
 │  [icon] older clip…                    │  ← list size: General ▸ Menu bar (0-25)
 │  ────────────────────────────────────  │
 │  [⏸ Pause] [🔒 Lock] [⚙ Settings]      │  ← quick row: full-width, icon-over-label, tall
@@ -288,7 +288,7 @@ The TTL countdown renders from the stored expiry.
 - Pinned items get an extra `[pin]` tag before the type tag.
 - Second line shows source app name, relative time, byte size, and the TTL countdown when the item has one (size and TTL coexist). Times are coarse single units: `Ns ago` / `Nm ago` / `Nh ago` / `Nd ago` for capture time, and a bare `Ns` / `Nm` / `Nh` / `Nd` for the TTL countdown (buckets 1-59s, 1-59m, 1-23h, 1-99d).
 - The selected row is marked by a faint accent background tint, not a left-edge bar.
-- The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes.
+- The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes. Any hide of the panel (Esc, the global hotkey, or a click-away) or a lock wipes the revealed value; the one exception is a click-away while the Touch ID/password prompt itself is in flight (fix-09), which is suppressed so the sheet taking key doesn't read as a click-away and cancel the reveal. Revealing another row re-masks this one, only one secret is ever shown at a time.
 - Image rows show an inline decoded thumbnail (aspect-fit, ≤96 pt) in place of the
   preview text, loaded lazily off the encrypted payload and cached (NSCache) so scrolling
   doesn't re-decrypt; the detail pane shows the full image (with the image's name above it).
@@ -303,9 +303,12 @@ The TTL countdown renders from the stored expiry.
 - Times are dimmed (`.tertiary`) so the preview text stays the focus.
 - **Type indicator** has three modes (`Settings.TypeIndicator`): `chip` (icon), `bar` (color
   capsule), and `none` (a plain list with no icon and no color bar; the pin still shows).
-- The selected/hovered row reveals the **inline action cluster** (ui-03): Paste · Pin ·
-  **Move to Secure** (shield) · Delete. Move to Secure reclassifies the row to a secret in
-  place (§6.4); the shield is hidden on rows that are already secret.
+- The selected/hovered row reveals the **inline action cluster** (ui-03): **Move to Secure**
+  (shield) · Paste · Pin · Delete. Move to Secure reclassifies the row to a secret in
+  place (§6.4). On a row that's already secret, the leading slot is the reveal eye instead
+  of the shield, never both. fix-09 fixed the two into the same slot so the control no
+  longer jumps position as a row's secret shape changes (it used to render the eye first
+  and the shield third, after Paste and Pin).
 
 The **category pills** (All / Text / Links / Images / Code / Secrets) are
 **SHIPPED** and wired to filtering: tapping a pill sets `activeFilter` on the
@@ -389,11 +392,12 @@ and Save to file land with their owning plans. Paste with transform is shipped
 (feature-06); its submenu shows only when at least one transform is enabled and the
 row is not a secret. **Move to Secure** is shipped: the engine is feature-14, the
 surfaces are ui-17. It reclassifies the row to the Secrets category in place, so the
-row keeps its position, the content masks, and the credential TTL applies. The move is
-one-way (escalate-only) and the entry is offered only on rows that are not already
-secret; it sits after Set TTL in the Pin section. ui-17 also adds an inline
-`lock.shield` button to the row-action cluster (Paste · Pin · Secure · Delete), with
-the same non-secret gate, and a Secrets-filter follow: securing a row while a specific
+row keeps its position, the content masks, and it keeps its original expiry (fix-09):
+it no longer gets cut down to the 60-second credential-category default the moment it's
+secured. The move is one-way (escalate-only) and the entry is offered only on rows that
+are not already secret; it sits after Set TTL in the Pin section. ui-17 also adds an
+inline `lock.shield` button to the row-action cluster (Secure · Paste · Pin · Delete),
+with the same non-secret gate, and a Secrets-filter follow: securing a row while a specific
 category is filtered switches the active filter to Secrets so the just-secured row
 stays on screen, while All and Secrets are left alone (no-op escalations never move the
 filter). The row interactions folded into ui-02/ui-03/infra-02 remain shipped (body
@@ -443,14 +447,14 @@ masked mode automatically:
 ├──────────────────────────────────────────────────────────┤
 │  Recording detected. Contents hidden.                    │
 ├──────────────────────────────────────────────────────────┤
-│ [T]  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ (text · 324 B)       │
+│ [T]  •••••••••••••••••••••••••••••••••• (text · 324 B)  │
 │      Slack          ·  2m ago                            │
 ├──────────────────────────────────────────────────────────┤
-│ [L]  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ (link)                       │
+│ [L]  •••••••••••••••••••••••••• (link)                  │
 │      Firefox        ·  4m ago                            │
 ├──────────────────────────────────────────────────────────┤
 │ [I]  ┌──────┐                                            │
-│      │ ▓▓▓▓ │  Hidden while recording                    │
+│      │ •••• │  Hidden while recording                    │
 │      └──────┘  Screenshot   ·  11m ago                   │
 └──────────────────────────────────────────────────────────┘
 │  Press Touch ID to reveal an item                        │
@@ -853,7 +857,7 @@ deep-link seam is shared so a future permission notice (ui-12) lands here via
 Settings, but it is not checked on open, and `lockNow()` only hides the panel —
 it does not re-auth on next open or wipe in-memory plaintext. The inline
 credential reveal is also not wired; only the `redacted`/masked **rendering**
-(▓) exists in `Panel/HistoryRowView.swift`.
+(•) exists in `Panel/RowAppearance.swift`.
 
 When `requireTouchIDOnOpen` is on, the panel opens locked:
 

@@ -73,6 +73,14 @@ public final class PanelWindow: NSPanel {
     /// pending expiry reload dies with the panel's visibility.
     public var onHide: (() -> Void)?
 
+    /// fix-09 #3: veto the click-away auto-hide while true. The system auth sheet (Touch ID /
+    /// password) takes `NSApp.keyWindow` away from the panel, which `resignKey()` cannot tell
+    /// apart from a real click-away; without this the panel closes mid-auth and the reveal is
+    /// cancelled before the secret ever shows. The app wires this to the VM's
+    /// `isAuthenticating`. Defaults to a constant `false` so a panel built without wiring
+    /// (every test, and any caller that doesn't need it) behaves exactly as before.
+    public var suppressAutoHide: @MainActor () -> Bool = { false }
+
     public func hide() {
         orderOut(nil)
         onHide?()
@@ -87,10 +95,19 @@ public final class PanelWindow: NSPanel {
         super.resignKey()
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isVisible else { return }
-            if !Self.keyWindowBelongsToPanel(NSApp.keyWindow, panel: self) {
+            let belongsToPanel = Self.keyWindowBelongsToPanel(NSApp.keyWindow, panel: self)
+            if Self.shouldAutoHide(keyBelongsToPanel: belongsToPanel, suppressed: self.suppressAutoHide()) {
                 self.hide()
             }
         }
+    }
+
+    /// The resignKey close decision, pure so it unit-tests without a real key-window handoff
+    /// (unstable under `swift test`, per `keyWindowBelongsToPanel`'s note). Never hide when key
+    /// stayed within the panel's own hierarchy, or while the caller has suppressed auto-hide
+    /// (the auth sheet is up).
+    static func shouldAutoHide(keyBelongsToPanel: Bool, suppressed: Bool) -> Bool {
+        !keyBelongsToPanel && !suppressed
     }
 
     /// True when `keyWindow` is the panel itself or one of its descendant child windows.

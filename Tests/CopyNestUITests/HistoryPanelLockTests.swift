@@ -75,6 +75,31 @@ final class HistoryPanelLockTests: XCTestCase {
         }
     }
 
+    /// A multi-slot gate: appends every in-flight call's continuation to an array instead of
+    /// holding just one, so two OVERLAPPING `authenticate` calls (e.g. a reveal's and a
+    /// different row's gated-paste, which live in separate task slots) can both be parked at
+    /// once and released individually by index. `BlockingAuthGate` above holds a single
+    /// continuation and would silently drop the first of two such calls. `@unchecked
+    /// Sendable` with all access on the MainActor.
+    final class QueueingAuthGate: AuthGating, @unchecked Sendable {
+        var result: Bool
+        private var continuations: [CheckedContinuation<Bool, Never>] = []
+        init(result: Bool) { self.result = result }
+
+        func authenticate(reason: String) async -> Bool {
+            await withCheckedContinuation { continuations.append($0) }
+        }
+
+        /// How many calls are currently parked, waiting to be released.
+        var waitingCount: Int { continuations.count }
+
+        /// Resolves the call at `index` (FIFO order: the first call parked is index 0).
+        func release(_ index: Int) {
+            let c = continuations.remove(at: index)
+            c.resume(returning: result)
+        }
+    }
+
     /// Thread-safe recording spy for the `AppLogging` seam (feature-16), so a reveal test can assert
     /// the SHAPE of the security line and prove no clipboard content leaked. A local twin of the Core
     /// test target's RecordingAppLog (test doubles don't cross test-target boundaries). `@unchecked
@@ -544,6 +569,28 @@ final class HistoryPanelLockTests: XCTestCase {
         XCTAssertTrue(gate.reasons.isEmpty, "a locked reveal never prompts")
     }
 
+    // 16b. fix-09 #4: revealing a SECOND secret re-masks the first -- only one secret is ever
+    // revealed at once, not an additive map.
+    func testRevealingSecondSecretReMasksFirst() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let first = try await insertCredentialItem("ghp_firstsecret000000000000000000000000", into: store, crypto: crypto)
+        let second = try await insertCredentialItem("ghp_secondsecret00000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: first)
+        await vm.revealTask?.value
+        XCTAssertNotNil(vm.revealedContent[first], "precondition: the first secret is revealed")
+
+        vm.toggleReveal(rowID: second)
+        await vm.revealTask?.value
+
+        XCTAssertNil(vm.revealedContent[first], "revealing a second secret re-masks the first")
+        XCTAssertEqual(vm.revealedContent[second], "ghp_secondsecret00000000000000000000000",
+                       "the second secret is revealed")
+        XCTAssertEqual(vm.revealedContent.count, 1, "only one secret is ever revealed at a time")
+    }
+
     // 17. A reload prunes revealed entries for rows that departed (expired/deleted), so no
     // orphaned plaintext outlives its row.
     func testReloadPrunesRevealedForDepartedRows() async throws {
@@ -711,6 +758,172 @@ final class HistoryPanelLockTests: XCTestCase {
         XCTAssertNil(vm.pasteGateTask, "a revealed row needs no paste-gate task")
         XCTAssertTrue(pasted, "the revealed grant lets the paste fire")
         XCTAssertEqual(gate.reasons.count, 1, "still one prompt total: the reveal covers the paste")
+    }
+
+    // MARK: - isAuthenticating (fix-09 #3: keep the panel open during auth)
+
+    // 30. isAuthenticating is true while the reveal's auth prompt is in flight and resets once
+    // it resolves, on the SUCCESS path. `PanelWindow.suppressAutoHide` reads this flag in
+    // production so the auth sheet taking key doesn't read as a click-away.
+    func testIsAuthenticatingDuringRevealTogglesAndResetsOnSuccess() async throws {
+        let gate = BlockingAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let token = "ghp_isauthenticating00000000000000000000"
+        let id = try await insertCredentialItem(token, into: store, crypto: crypto)
+        await vm.reload()
+        XCTAssertFalse(vm.isAuthenticating, "precondition: not authenticating before the reveal")
+
+        vm.toggleReveal(rowID: id)
+        while !gate.isWaiting { await Task.yield() }
+        XCTAssertTrue(vm.isAuthenticating, "isAuthenticating is true while the auth sheet is up")
+
+        gate.release()
+        await vm.revealTask?.value
+
+        XCTAssertFalse(vm.isAuthenticating, "isAuthenticating resets once the auth completes")
+        XCTAssertEqual(vm.revealedContent[id], token, "the reveal itself still succeeds")
+    }
+
+    // 31. The FAILURE path resets isAuthenticating too (the defer, not just the happy path),
+    // and a cancelled/failed reveal stores nothing.
+    func testIsAuthenticatingResetsOnFailedReveal() async throws {
+        let gate = BlockingAuthGate(result: false)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_isauthfails000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        while !gate.isWaiting { await Task.yield() }
+        XCTAssertTrue(vm.isAuthenticating, "authenticating while the (failing) gate is in flight")
+
+        gate.release()
+        await vm.revealTask?.value
+
+        XCTAssertFalse(vm.isAuthenticating, "isAuthenticating resets on the failure path too")
+        XCTAssertNil(vm.revealedContent[id], "a failed auth stores nothing")
+    }
+
+    // 32. The gated paste (deliverGated) shares the SAME flag: one seam wraps every
+    // authGate.authenticate call, so a secret paste's prompt also keeps the panel open.
+    func testIsAuthenticatingDuringGatedPasteTogglesAndResets() async throws {
+        let gate = BlockingAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_isauthpaste00000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: false)
+        while !gate.isWaiting { await Task.yield() }
+        XCTAssertTrue(vm.isAuthenticating, "the paste gate's prompt sets isAuthenticating too")
+
+        gate.release()
+        await vm.pasteGateTask?.value
+
+        XCTAssertFalse(vm.isAuthenticating, "isAuthenticating resets once the gated paste's auth completes")
+    }
+
+    // 33. requestUnlock's prompt shares the same flag as well.
+    func testIsAuthenticatingDuringUnlockTogglesAndResets() async throws {
+        let gate = BlockingAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        try await insertTextItem("row", into: store, crypto: crypto)
+        vm.setLocked(true)
+
+        vm.requestUnlock()
+        let task = vm.unlockTask
+        while !gate.isWaiting { await Task.yield() }
+        XCTAssertTrue(vm.isAuthenticating, "unlock's prompt sets isAuthenticating too")
+
+        gate.release()
+        await task?.value
+
+        XCTAssertFalse(vm.isAuthenticating, "isAuthenticating resets once unlock's auth completes")
+    }
+
+    // 34. fix-09 #3 invariant: an EXPLICIT hide (Esc / hotkey -> panelDidHide) while a reveal's
+    // auth sheet is still up must STILL wipe. suppressAutoHide only vetoes the resignKey
+    // click-away; it must never let panelDidHide skip the re-mask. The reveal whose auth resolves
+    // AFTER the hide stores nothing (panelDidHide's revealTask.cancel), and the flag still resets.
+    func testPanelDidHideMidAuthWipesAndLateRevealStoresNothing() async throws {
+        let gate = BlockingAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_midauthhide000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        while !gate.isWaiting { await Task.yield() }
+        XCTAssertTrue(vm.isAuthenticating, "precondition: the auth sheet is in flight")
+
+        vm.panelDidHide()                 // explicit dismiss mid-auth (not the suppressed resignKey)
+        gate.release()                    // auth resolves true only AFTER the hide
+        await vm.revealTask?.value
+
+        XCTAssertNil(vm.revealedContent[id], "an explicit hide mid-auth wipes; the late success stores nothing")
+        XCTAssertTrue(vm.revealedContent.isEmpty, "no revealed plaintext survives the hide")
+        XCTAssertFalse(vm.isAuthenticating, "isAuthenticating resets once the gate resolves, even after a hide")
+    }
+
+    // 35. Same wipe invariant when a lock lands mid-auth (idle auto-lock / ⌥⌘V): setLocked cancels
+    // the reveal task AND flips isLocked, so the late-succeeding reveal is blocked by both guards
+    // and the flag resets. fix-09 keeps the panel open during auth, so this race is now reachable.
+    func testSetLockedMidAuthRevealStoresNothing() async throws {
+        let gate = BlockingAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_midauthlock000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        while !gate.isWaiting { await Task.yield() }
+
+        vm.setLocked(true)                // lock while the auth sheet is up
+        gate.release()
+        await vm.revealTask?.value
+
+        XCTAssertTrue(vm.isLocked, "the lock holds")
+        XCTAssertNil(vm.revealedContent[id], "a lock mid-auth wipes; the late success stores nothing")
+        XCTAssertFalse(vm.isAuthenticating, "isAuthenticating resets once the gate resolves")
+    }
+
+    // 36. A nil gate reveal fails closed WITHOUT ever touching isAuthenticating: no gate means no
+    // prompt is shown, so there is nothing to keep the panel open for (the authenticate seam guards
+    // the flag behind the gate). No crash, nothing revealed.
+    func testRevealWithNilGateFailsClosedAndLeavesFlagUntouched() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: nil)
+        let id = try await insertCredentialItem("ghp_nilgatereveal00000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+
+        XCTAssertNil(vm.revealedContent[id], "a nil gate fails closed: nothing revealed")
+        XCTAssertFalse(vm.isAuthenticating, "a nil gate never sets isAuthenticating (no prompt to keep open for)")
+    }
+
+    // 37. fix-09 should-fix: revealTask and pasteGateTask are separate slots, so a reveal's
+    // auth sheet and a DIFFERENT row's gated-paste auth sheet can be up at the same time. A
+    // plain boolean would let the first call's `defer` clear the flag while the second's
+    // sheet is still showing, losing the resignKey auto-hide veto mid-auth; the depth
+    // counter must keep the flag true until BOTH resolve, and only then drop it.
+    func testOverlappingAuthsKeepFlagUntilBothResolve() async throws {
+        let gate = QueueingAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let revealID = try await insertCredentialItem("ghp_overlapreveal000000000000000000000", into: store, crypto: crypto)
+        let pasteID = try await insertCredentialItem("ghp_overlappaste0000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: revealID)              // slot 1: revealTask -> authenticate call 0
+        while gate.waitingCount < 1 { await Task.yield() }
+
+        vm.pasteRow(id: pasteID, asPlainText: false)  // slot 2: pasteGateTask -> authenticate call 1
+        while gate.waitingCount < 2 { await Task.yield() }
+        XCTAssertTrue(vm.isAuthenticating, "precondition: two auths in flight at once")
+
+        gate.release(0)                                // resolve the reveal's auth first
+        await vm.revealTask?.value
+        XCTAssertTrue(vm.isAuthenticating, "the paste's auth sheet is still up: the flag must stay true")
+
+        gate.release(0)                                // the paste's continuation, now at index 0
+        await vm.pasteGateTask?.value
+        XCTAssertFalse(vm.isAuthenticating, "both auths resolved: the flag drops")
     }
 
     // MARK: - Idle auto-lock

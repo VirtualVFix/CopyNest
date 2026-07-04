@@ -51,16 +51,19 @@ struct QuickNumberBadge: View {
     }
 }
 
-/// The `▓` block rendering for a masked preview. Shared by every surface that shows a
-/// masked clip (the list row, the strip cell, the detail body, the popover's last clip),
-/// so none can diverge into a softer mask. The count always comes from
-/// `maskedDisplay`/`detailDisplay`; this view only repeats the block.
+/// The masked-preview rendering, a row of native secure-field bullets. Shared by every
+/// surface that shows a masked clip (the list row, the strip cell, the detail body, the
+/// popover's last clip), so none can diverge onto a different glyph. The count always comes
+/// from `maskedDisplay`/`detailDisplay`; this view only repeats the glyph.
 struct MaskedBlocks: View {
+    /// fix-09: a bullet, not the old heavy `▓` block, matching macOS's native secure-field
+    /// look. A named constant so the render is unit-testable without a view inspector.
+    static let glyph: Character = "•"
     let count: Int
     var fontSize: CGFloat = 13
     var lineLimit: Int? = nil
     var body: some View {
-        Text(String(repeating: "▓", count: count))
+        Text(String(repeating: String(Self.glyph), count: count))
             .font(.system(size: fontSize, design: .monospaced))
             .foregroundStyle(.secondary)
             .lineLimit(lineLimit)

@@ -495,7 +495,7 @@ final class CaptureCoordinatorTests: XCTestCase {
         // The user moves it to Secure.
         let captured = try await query.recent(now: Date()).first?.id
         let id = try XCTUnwrap(captured, "the image row was captured")
-        _ = try await store.reclassifyAsCredential(id: id, credentialExpiresAt: nil)
+        _ = try await store.reclassifyAsCredential(id: id)
         // OCR completes only AFTER the escalation.
         await ocr.release()
         await coordinator.ocrTask?.value

@@ -1,6 +1,6 @@
 # Fix 09 · Secrets reveal/protect UX
 
-**Track:** Fix  **Order:** 09  **Status:** Planned  **Depends on:** feature-05 (lock/Touch ID), feature-14 (move-to-secure), ui-17 (inline move-to-secure)
+**Track:** Fix  **Order:** 09  **Status:** Done* (code shipped 2026-07-05, 801 tests green; user live pass pending: reveal keeps the panel open under a real Touch ID/password sheet, and whether key focus returns to the panel after the sheet - add `panel.makeKey()` only if it does not)  **Depends on:** feature-05 (lock/Touch ID), feature-14 (move-to-secure), ui-17 (inline move-to-secure)
 
 ## Goal
 Make the secret reveal/protect flow behave the way the design intends. Five

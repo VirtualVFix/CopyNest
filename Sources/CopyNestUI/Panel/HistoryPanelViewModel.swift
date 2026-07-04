@@ -27,6 +27,11 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// (reveal, paste, etc.) is a no-op. `setLocked(true)` always runs the full
     /// plaintext wipe, so "locked implies no plaintext in the VM" is one invariant.
     @Published public private(set) var isLocked: Bool = false
+    /// True while a system auth prompt (reveal, gated paste/copy, or unlock) is in flight
+    /// (fix-09 #3). `PanelWindow.suppressAutoHide` reads this so the auth sheet taking
+    /// `NSApp.keyWindow` doesn't read as a click-away and close the panel out from under the
+    /// prompt. Set and cleared ONLY by `authenticate(reason:)`, never elsewhere.
+    @Published public private(set) var isAuthenticating: Bool = false
     /// Post-auth revealed plaintext, keyed by row id: THE only UI-layer home of a
     /// masked row's content. Populated exclusively by toggleReveal after the auth
     /// gate passes; cleared on every panel hide and lock; pruned on reload.
@@ -323,8 +328,8 @@ public final class HistoryPanelViewModel: ObservableObject {
         }
         pasteGateTask?.cancel()
         pasteGateTask = Task { [weak self] in
-            guard let self, let gate = self.authGate else { return }  // fail closed for secrets
-            guard await gate.authenticate(reason: reason),
+            guard let self else { return }
+            guard await self.authenticate(reason: reason),  // fail closed for secrets
                   !Task.isCancelled, !self.isLocked
             else { return }
             deliver()
@@ -378,6 +383,32 @@ public final class HistoryPanelViewModel: ObservableObject {
         lastTransformID = nil         // session state: the ⌥⌘↩ memory drops on lock like the rest
     }
 
+    /// How many `authenticate` calls are currently in flight. revealTask/pasteGateTask/
+    /// unlockTask are separate slots, and a cancelled task stays parked in `await
+    /// gate.authenticate` (LAContext ignores Swift cancellation), so two prompts CAN overlap.
+    /// A plain boolean would let the first call's `defer` clear `isAuthenticating` while the
+    /// second's sheet is still up, losing the resignKey auto-hide veto mid-auth; the depth
+    /// counter keeps the flag true until every in-flight call has resolved.
+    private var authDepth = 0
+
+    /// THE seam every `authGate.authenticate` call goes through (fix-09 #3): reveal, the
+    /// gated paste/copy, and unlock all share it, so none can forget to flip the flag and
+    /// silently reopen the close-on-auth bug. `isAuthenticating` is set before the prompt and
+    /// cleared in a `defer`, so it resets on every path the awaited call returns by (success,
+    /// failure, or the caller being cancelled mid-await). A nil gate fails closed without ever
+    /// touching the flag or the depth counter: no gate means no prompt is shown, so there is
+    /// nothing to keep open for.
+    private func authenticate(reason: String) async -> Bool {
+        guard let gate = authGate else { return false }
+        authDepth += 1
+        isAuthenticating = true
+        defer {
+            authDepth -= 1
+            isAuthenticating = authDepth > 0
+        }
+        return await gate.authenticate(reason: reason)
+    }
+
     /// Run the auth gate and unlock on success. One attempt in flight at a time (a
     /// second ⌥⌘V while the system sheet is up must not stack prompts). Failure or
     /// cancel keeps the lock screen; the Unlock button retries; nil gate fails closed.
@@ -385,8 +416,8 @@ public final class HistoryPanelViewModel: ObservableObject {
         guard isLocked, unlockTask == nil else { return }
         unlockTask = Task { [weak self] in
             defer { self?.unlockTask = nil }
-            guard let self, let gate = self.authGate else { return }
-            guard await gate.authenticate(reason: "unlock your clipboard history"),
+            guard let self else { return }
+            guard await self.authenticate(reason: "unlock your clipboard history"),
                   !Task.isCancelled
             else { return }
             self.isLocked = false
@@ -413,15 +444,16 @@ public final class HistoryPanelViewModel: ObservableObject {
         revealTask = Task { [weak self] in
             guard let self else { return }
             if self.settings.requireTouchIDForCredentials {
-                guard let gate = self.authGate,
-                      await gate.authenticate(reason: "reveal a stored credential")
+                guard await self.authenticate(reason: "reveal a stored credential")
                 else { return }       // fail closed; revealedContent stays empty
             }
             guard !Task.isCancelled, !self.isLocked,
                   let text = try? await self.query.revealContentBypassingMask(for: id, now: self.now()),
                   !text.isEmpty
             else { return }
-            self.revealedContent[id] = text
+            // fix-09 #4: one secret revealed at a time -- an overwrite, not an additive insert,
+            // so revealing a second secret re-masks whatever was showing before it.
+            self.revealedContent = [id: text]
             // Metadata-only security line (feature-16): the sanctioned reveal happened. No content,
             // no row id, no length - the fact of the reveal is the whole record.
             self.appLog?.info("security", "Revealed a credential")
@@ -463,8 +495,8 @@ public final class HistoryPanelViewModel: ObservableObject {
 
     /// "Move to Secure": escalate a row to the Secrets category in place (feature-14). One-way, so a
     /// no-op on a row that is already `.credential`; also a no-op when locked or when the id is gone.
-    /// The app owns the store write, the credential-TTL recompute, the search-index drop, and the
-    /// reload (which re-fetches the row masked). Clearing `revealedContent[rowID]` here re-masks a row
+    /// The app owns the store write, the search-index drop, and the reload (which re-fetches the row
+    /// masked). Clearing `revealedContent[rowID]` here re-masks a row
     /// the user had revealed at once, rather than waiting for the next hide/lock. When the row's detail
     /// is the one on screen (pane selection or an open peek), drop it at once too: the detail follows
     /// `selectedID`, which does not change on an in-place escalation, so the cached plaintext body
@@ -898,8 +930,8 @@ public enum PanelDisplayMode: String, Equatable, Sendable {
 }
 
 /// The on-screen text for a row's preview after the one mask gate runs. `.masked`
-/// carries the block count so a caller can render `▓`; `.text` is the (already
-/// length-capped) preview or "(empty)". Lets `maskedDisplay` be unit-tested.
+/// carries the glyph count so a caller can render `MaskedBlocks`; `.text` is the
+/// (already length-capped) preview or "(empty)". Lets `maskedDisplay` be unit-tested.
 public enum RowDisplayText: Equatable {
     case masked(count: Int)
     case text(String)
