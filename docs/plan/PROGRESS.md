@@ -62,6 +62,23 @@ honoring every cross-track dependency.
 | 37 | fix-05 Menu-bar + Settings UI corrections (sidebar width, Logs search, master capture toggle, switch style, quick buttons, Never Capture) | X | fix-04, U8/U16, U9, U19, U7 | done (fad1a5f) |
 | 38 | fix-06 Notice resolution on a disable action (Logs pill updates) | X | fix-04, F15, F16, U19 | done (d2e4694) |
 | 39 | fix-07 Deterministic LogStore ordering (rowid tiebreak) | X | fix-06, F16, U19 | next (surfaced by the fix-06 review) |
+| 39.5 | fix-09 Secrets reveal/protect UX (mask glyph, shared slot, auth keeps panel open, single reveal, keep expiry) | X | F5, F14, U17 | todo |
+| 40 | fix-10 Popover lock & auth gating (recent clips) | X | U8, F5 | todo |
+| 41 | fix-11 Plaintext memory hygiene on hide/close | X | fix-10 | todo |
+| 42 | fix-12 Pasteboard accessBehavior .default mapping | X | F7, U15 | todo |
+| 43 | fix-13 Capture single-read snapshot (TOCTOU) + marker set | X | none | todo |
+| 44 | fix-14 Deny-list source attribution (org.nspasteboard.source) | X | fix-13 | todo |
+| 45 | fix-15 Pause semantics (resume backlog + folder watch) | X | fix-13 | todo |
+| 46 | fix-16 Dedupe correctness (bump, framing, expired rows) | X | fix-13 | todo |
+| 47 | fix-17 TTL and settings decode resilience | X | none | todo |
+| 48 | fix-18 Alphabet-aware entropy detection (hex secrets) | X | none | todo |
+| 49 | fix-19 Oversized non-image sibling policy | X | fix-13 | todo |
+| 50 | fix-20 Master key store hardening | X | F11 | todo |
+| 51 | fix-21 Decrypt-failure surfacing | X | fix-20, F15 | todo |
+| 52 | fix-22 Low-priority hardening grab-bag | X | none | todo |
+| 53 | fix-23 Docs status sync (post-audit) | X | after fix-09..fix-22 (code fixes) | todo |
+| 54 | infra-04 JSC watchdog on public API (drop CJSCPrivate) | I | F6 | todo |
+| 55 | infra-05 App Store submission prep | I | infra-04 + user inputs | todo (blocked-on-user: team ID, icon, license decision) |
 
 Status values: `todo` / `next` / `in progress` / `done` / `blocked`.
 A `*` suffix means code done but a user live UI pass is still pending; a `†` suffix
@@ -79,6 +96,39 @@ shipping it requires forking GRDB (in-tree vendored fork / your own GitHub fork 
 a vetted third-party fork). That supply-chain choice for the crypto layer is the user's
 to make, so it's skipped per the Loop rule with the full proven recipe captured in
 `feature-10-sqlcipher-detailed.md`. Recommended: your own GitHub fork (option B).
+
+## Audit batch (2026-07-04) — fix-09..fix-23, infra-04/05
+
+A six-agent audit (capture path, crypto/keys, storage/retention, UI gating, App
+Store readiness, docs consistency) at `dev` 76cc448 produced this batch. All 784
+tests were green at audit time; these are design/logic gaps the suite does not
+cover. fix-09 pre-existed the batch and is registered here; fix-08 was never
+created (numbering gap, kept). Groups in execution order:
+
+1. **Lock/auth regressions** — fix-09 (Touch ID reveal closes the panel; shipped
+   feature broken), fix-10 (recent-clips popover ignores lock, `pasteClip` auth
+   bypass), fix-11 (plaintext survives hide/close).
+2. **Capture integrity** — fix-12 (`.default` access likely kills capture on
+   stock 15.4+), fix-13 (TOCTOU single-read snapshot + native transient marker),
+   fix-14 (deny-list source attribution), fix-15 (pause semantics).
+3. **Storage/retention** — fix-16 (dedupe destroys pinned rows), fix-17
+   (TTL backfill, tolerant settings decode, credential TTL honored).
+4. **Classifier/payloads** — fix-18 (hex secrets evade entropy), fix-19
+   (oversized sibling aborts capture).
+5. **Crypto edges** — fix-20 (factory/probe, creation race, test hits production
+   Keychain, data-protection keychain), fix-21 (silent decrypt failures).
+6. **Hardening + docs** — fix-22 (low hardening grab-bag), fix-23 (docs status
+   sync after the code fixes).
+7. **App Store (last, per user)** — infra-04 (private JSC symbol out), infra-05
+   (entitlements, icon, plist, archive lane; blocked-on-user inputs).
+
+Decisions recorded in the plans (user can veto before implementation): Mac App
+Store target (infra-04/05), proceed-on-`.default` pasteboard access (fix-12),
+bump-existing-row dedupe (fix-16). Metadata-integrity binding of the plaintext
+columns (audit storage finding 5) stays with feature-10 (SQLCipher). The
+`docs/prompts/prompts.md` "New issue" notification items (2, 3) are NOT covered
+by this batch and still need triage; item 6 ("Lock broken") is expected to be
+fix-09/fix-10, item 7 (pause resume) folds into fix-15 triage.
 
 ## Issues-fix batch (2026-06-28) — fix-04 / fix-05 / fix-06
 

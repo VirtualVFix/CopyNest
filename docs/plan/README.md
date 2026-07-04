@@ -67,6 +67,42 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 37 | [Menu-bar + Settings UI corrections](fix-05-menubar-settings-ui-corrections.md) | Done (fad1a5f; reviewed approve) | fix-04, U8/U16, U9, U19, U7 |
 | 38 | [Notice resolution on a disable action](fix-06-notice-resolution-on-disable.md) | Done (d2e4694; test-first, reviewed SHIP) | fix-04, F15, F16, U19 |
 | 39 | [Deterministic LogStore ordering (rowid tiebreak)](fix-07-logstore-deterministic-order.md) | Next (surfaced by the fix-06 review) | fix-06, F16, U19 |
+| 39.5 | [Secrets reveal/protect UX](fix-09-secrets-reveal-ux.md) | Planned | F5, F14, U17 |
+| 40 | [Popover lock & auth gating (recent clips)](fix-10-popover-lock-auth-gating.md) | Planned | U8, F5 |
+| 41 | [Plaintext memory hygiene on hide/close](fix-11-plaintext-memory-hygiene.md) | Planned | fix-10 |
+| 42 | [Pasteboard accessBehavior .default mapping](fix-12-pasteboard-access-default-mapping.md) | Planned | F7, U15 |
+| 43 | [Capture single-read snapshot (TOCTOU) + marker set](fix-13-capture-single-read-toctou.md) | Planned | none |
+| 44 | [Deny-list source attribution](fix-14-deny-list-source-attribution.md) | Planned | fix-13 |
+| 45 | [Pause semantics (resume backlog + folder watch)](fix-15-pause-semantics.md) | Planned | fix-13 |
+| 46 | [Dedupe correctness (bump, framing, expired rows)](fix-16-dedupe-bump-correctness.md) | Planned | fix-13 |
+| 47 | [TTL and settings decode resilience](fix-17-ttl-settings-resilience.md) | Planned | none |
+| 48 | [Alphabet-aware entropy detection (hex secrets)](fix-18-classifier-alphabet-entropy.md) | Planned | none |
+| 49 | [Oversized non-image sibling policy](fix-19-capture-payload-policy.md) | Planned | fix-13 |
+| 50 | [Master key store hardening](fix-20-master-key-store-hardening.md) | Planned | F11 |
+| 51 | [Decrypt-failure surfacing](fix-21-decrypt-failure-surfacing.md) | Planned | fix-20, F15 |
+| 52 | [Low-priority hardening grab-bag](fix-22-low-priority-hardening.md) | Planned | none |
+| 53 | [Docs status sync (post-audit)](fix-23-docs-status-sync.md) | Planned | after fix-09..fix-22 |
+
+## Infra track (inserted)
+
+infra-01..03 predate this table (settings persistence, panel paste wiring, build
+tooling; see PROGRESS.md rows 2.5/3.5/4.5 — only infra-01 has a plan file).
+
+| Order | Plan | Status today | Depends on |
+|---|---|---|---|
+| 54 | [JSC watchdog on public API (drop CJSCPrivate)](infra-04-jsc-watchdog-public-api.md) | Planned | F6 |
+| 55 | [App Store submission prep](infra-05-appstore-submission-prep.md) | Planned (blocked-on-user: team ID, icon, license decision) | infra-04 |
+
+**Audit batch (2026-07-04).** fix-09 (pre-existing) plus fix-10..fix-23 and
+infra-04/infra-05 come from a six-agent audit of the code, plans, and docs at
+`dev` 76cc448. Execution order and grouping live in PROGRESS.md ("Audit batch");
+the headline items are the popover lock/auth regressions from the recent-clips
+commit (fix-10), the capture TOCTOU and `.default` access mapping (fix-13,
+fix-12), dedupe row destruction (fix-16), master-key edge cases (fix-20), and the
+Mac App Store blockers (infra-04/05). Three product decisions are recorded inside
+the plans and can be vetoed before implementation: MAS target,
+proceed-on-`.default`, bump-existing-row dedupe. fix-08 was never created; the
+numbering gap is kept.
 
 **Issues-fix batch (2026-06-28).** `fix-04`/`fix-05`/`fix-06` cover the ten "Issues
 fix details" items in `docs/prompts/prompts.md` (all ten now fixed). A concurrent review

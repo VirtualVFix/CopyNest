@@ -441,3 +441,13 @@ Fix the following issues in CopyNest. These are bug reports and design correctio
    - show button requires pwd which close history and never show secret
 6. Lock brolen at all
 7. Pause capture cannot be resumed
+
+## secret fixes
+lets fix secrets:
+  1. ugly hide pattern (need follow macos style ******)
+  2. protect and show buttons in different positions, should be the
+  3. show button requires user allowes via password or fingerprint (when enabled) which close history and never show secret. In this case history
+  windows shouldn't closed.
+  4. Show other secrets should hide others.
+  5. protected records should have the same exrired time that original record not a 1 minute.
+  Use plan-loop skill to prepare plan and implement fixes
