@@ -16,7 +16,8 @@ description: >-
   "implement the plans", "run the plan loop", "build feature-07 / ui-12", "execute
   the selected plans" → pick which plans, ask whether to drive the live UI, then
   loop each through detail→test-first build
-  (TDD)→coverage→simplify→docs→review→fix→summarize→commit on Opus. Never answer a
+  (TDD)→coverage→simplify→docs→review→fix→summarize→commit, each step on its
+  routed model (see Model routing). Never answer a
   "design" request with markdown plans. Reach for this skill even when the user
   just names a plan id and says "do it". The orchestrator dispatches subagents and
   never writes the code itself.
@@ -69,9 +70,14 @@ explicitly says "write a plan" with no design word, go straight to the plan file
 - `docs/plan/README.md` — build order + per-plan dependencies (both tracks).
 - `docs/plan/PROGRESS.md` — the execution ledger and the **authority** on status.
 
-**Model routing.** Spawn every subagent on Opus (Agent tool `model: "opus"`),
-matching the prompt. The orchestrator runs on Opus too. (The base prompt routed
-planning to Fable once; it's all Opus now.)
+**Model routing (per step).** Spawn each subagent on the model its step calls
+for (Agent tool `model:`); the orchestrator itself stays on the session model:
+- **Fable** (`model: "fable"`): plan detailing (Mode C step 2) and review
+  (step 7). Also Mode A/B design-exploration and planning subagents.
+- **Sonnet** (`model: "sonnet"`): implementation (step 3), docs (step 6), and
+  triage-fix subagents (step 8).
+- **Opus** (`model: "opus"`): coverage / test writing (step 4) and the
+  `/simplify` pass (step 5).
 
 **Subagent skills.** Tell each subagent to invoke the matching skill and follow it:
 - test-first implementation → `copynest-tdd` (red → green → refactor)
@@ -99,7 +105,10 @@ per-plan flow ends at the commit (step 11), and the commit is what makes a plan
 "done". Do NOT mark a plan done, and do NOT begin the next plan, until the current
 one is committed. Never batch or defer commits across plans (that leaves the tree a
 single interleaved blob and makes per-plan commits impossible to reconstruct). The
-commit needs the user's go-ahead (project rule), so the disciplined cadence is:
+commit needs the user's go-ahead (project rule). A standing go-ahead for the run
+("commit each plan when done") counts and is not re-asked per plan; honor any
+exclusions the user named (an excluded plan ends its run uncommitted and the loop
+stops there until the user decides). Without a standing go-ahead the cadence is:
 implement → review → fix → ask for the commit go-ahead → commit → then the next
 plan. If the user has not answered the commit ask, STOP and wait; do not roll ahead
 onto the next plan on an uncommitted tree.
@@ -209,13 +218,13 @@ Record the choice so you don't re-ask every plan in the same run.
 For each selected plan, in dependency order:
 
 1. **Select and record.** Mark it `in progress` in `PROGRESS.md`.
-2. **Detail the plan.** Spawn a planning subagent on Opus (`ultrathink`) to expand
+2. **Detail the plan.** Spawn a planning subagent on Fable (`ultrathink`) to expand
    the light plan into a concrete `docs/plan/<plan>-detailed.md` (matching the
    existing detailed-plan files). It reads the design docs and follows `CLAUDE.md`.
    Skip this only when the light plan is already concrete enough to build from
    (feature-04 did, after an audit found it already shipped) — note that in the
    ledger rather than writing a detail file for its own sake.
-3. **Implement, test-first.** Spawn an implementation subagent on Opus that invokes
+3. **Implement, test-first.** Spawn an implementation subagent on Sonnet that invokes
    `copynest-tdd` and builds against the detailed plan red → green → refactor: for
    each behavior, a failing test first, the minimal code to pass, then cleanup. No
    production code for a behavior before a failing test exists. Security-relevant
@@ -226,7 +235,7 @@ For each selected plan, in dependency order:
 5. **Simplify.** Run `/simplify` on Opus over the diff (quality only, not bug
    hunting), apply fixes, re-run `swift test`. Doing this first keeps the review on
    correctness and security.
-6. **Document.** Spawn an Opus subagent that uses `copynest-docs` to bring `docs/`
+6. **Document.** Spawn a Sonnet subagent that uses `copynest-docs` to bring `docs/`
    in line with the change: per-component docs created/updated under
    `docs/components/`, cross-links + a table of contents, mermaid diagrams, and the
    index/monolith docs (`design.md`, `ui-design.md`, `feature-implementation.md`)
@@ -235,9 +244,9 @@ For each selected plan, in dependency order:
    the docs too, and the doc pass often surfaces a stale invariant worth fixing in
    code. (The ledger/plan-status bookkeeping is still step 10; this is the prose +
    diagrams.)
-7. **Review.** Spawn an Opus subagent that uses `copynest-review-changes` on the
+7. **Review.** Spawn a Fable subagent that uses `copynest-review-changes` on the
    diff. Findings come back ranked by severity, security first.
-8. **Triage and fix.** Decide which findings are valid; tell a fix subagent on Opus
+8. **Triage and fix.** Decide which findings are valid; tell a fix subagent on Sonnet
    what to address and what to reject, with reasons. Re-review if the fixes are large.
 9. **UI verification.** Per Gate 2: either `copynest-ui-automation` (opted in) or
    tests-only + manual handoff (opted out).
@@ -252,7 +261,8 @@ For each selected plan, in dependency order:
 11. **Commit — mandatory, and the real end of the plan.** A plan is NOT done until
     it is committed. Make ONE focused commit for THIS plan (its code + tests + its
     docs/ledger changes), only after the user's go-ahead (the project rule is: don't
-    commit without explicit approval). Write a scoped message explaining the *why*;
+    commit without explicit approval; a standing per-run go-ahead counts, honoring
+    any plans the user excluded). Write a scoped message explaining the *why*;
     security-sensitive changes get their own focused commit (`CLAUDE.md` §8). Don't
     open a PR unless asked. If you have no go-ahead yet, STOP here and ask for it;
     do not advance to the next plan on an uncommitted tree. Committing each plan as
