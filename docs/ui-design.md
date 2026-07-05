@@ -194,8 +194,11 @@ menu (Open history · Settings · Quit) for the "just get me out" case. The stat
 item moved off `statusItem.menu` to a `button.action` with `sendAction(on:
 [.leftMouseUp, .rightMouseUp])`, sidestepping the during-menu-tracking action
 firing fix-01 removed. The popover is rebuilt from the live `paused`/`isLocked` on
-every open, so the quick-row label and lock state are never stale. The panel
-itself still uses ⌥⌘V.
+every open, so the quick-row label and lock state are never stale. The quick-row
+lock control is itself stateful (fix-24): unlocked it reads Lock and locks
+immediately; locked it reads Unlock (`lock.open.fill`) and sends `.openHistory`,
+the same route as the locked placeholder row, landing on the panel's auth prompt
+instead of being a dead second Lock. The panel itself still uses ⌥⌘V.
 
 **Security:** the popover lists the most recent clips (clipboard content on a new
 on-screen surface), so its backing window is screen-capture-excluded exactly like
@@ -266,7 +269,7 @@ masked list:
 ┌────────────────────────────────────────┐
 │  🔒 Locked, open history to unlock     │  ← one row, no previews; tap → .openHistory
 │  ────────────────────────────────────  │
-│  [⏸ Pause] [🔒 Lock] [⚙ Settings]      │  ← quick row still renders
+│  [⏸ Pause] [🔓 Unlock] [⚙ Settings]    │  ← quick row; Lock toggled to Unlock (fix-24)
 │  📷 Capture screenshots            (●)  │
 │  ────────────────────────────────────  │
 │  CopyNest · 25 items                   │  ← count still shows (metadata only)

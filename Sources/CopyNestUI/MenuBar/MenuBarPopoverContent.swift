@@ -56,6 +56,24 @@ struct MenuBarPopoverContent: View {
     /// command row already sends.
     static let lockedPlaceholderAction: MenuBarController.Action = .openHistory
 
+    /// fix-24: what the quick-row Lock/Unlock control renders and routes to, a pure decision
+    /// (mirrors `recentBlockState`) so the branch is unit-tested, not just review-verified.
+    /// Locked routes to the SAME `.openHistory` gate the locked placeholder row uses (fix-10):
+    /// opening the panel while locked auto-fires `requestUnlock`, so there is no second,
+    /// popover-local auth path to build or audit.
+    struct LockControlSpec {
+        let title: String
+        let systemImage: String
+        let action: MenuBarController.Action
+    }
+
+    static func lockControlSpec(for model: MenuBarPopoverModel) -> LockControlSpec {
+        if model.isLocked {
+            return LockControlSpec(title: "Unlock", systemImage: "lock.open.fill", action: .openHistory)
+        }
+        return LockControlSpec(title: "Lock", systemImage: "lock.fill", action: .lockNow)
+    }
+
     let model: MenuBarPopoverModel
     let onAction: (MenuBarController.Action) -> Void
     var onNoticeAction: (NoticeAction, UserNotice) -> Void = { _, _ in }
@@ -177,10 +195,11 @@ struct MenuBarPopoverContent: View {
     /// times taller than a plain text button. (Was a row of small text-only buttons hugging their
     /// labels.)
     private var quickRow: some View {
-        HStack(spacing: 8) {
+        let lockControl = Self.lockControlSpec(for: model)
+        return HStack(spacing: 8) {
             quickButton(model.paused ? "Resume" : "Pause",
                         systemImage: model.paused ? "play.fill" : "pause.fill", action: .togglePause)
-            quickButton("Lock", systemImage: "lock.fill", action: .lockNow)
+            quickButton(lockControl.title, systemImage: lockControl.systemImage, action: lockControl.action)
             quickButton("Settings", systemImage: "gearshape.fill", action: .openSettings)
         }
     }

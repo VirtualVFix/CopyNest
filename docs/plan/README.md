@@ -70,6 +70,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 39 | [Deterministic LogStore ordering (rowid tiebreak)](fix-07-logstore-deterministic-order.md) | Next (surfaced by the fix-06 review) | fix-06, F16, U19 |
 | 39.5 | [Secrets reveal/protect UX](fix-09-secrets-reveal-ux.md) | Done (1c05479 + af1c460; live pass 2026-07-05) | F5, F14, U17 |
 | 40 | [Popover lock & auth gating (recent clips)](fix-10-popover-lock-auth-gating.md) | Done* (user live pass pending) | U8, F5 |
+| 40.6 | [Lock button toggles to Unlock when locked](fix-24-lock-button-toggle.md) | Done* (user live pass pending) | fix-10, F5 |
 | 41 | [Plaintext memory hygiene on hide/close](fix-11-plaintext-memory-hygiene.md) | Planned | fix-10 |
 | 42 | [Pasteboard accessBehavior .default mapping](fix-12-pasteboard-access-default-mapping.md) | Planned | F7, U15 |
 | 43 | [Capture single-read snapshot (TOCTOU) + marker set](fix-13-capture-single-read-toctou.md) | Planned | none |

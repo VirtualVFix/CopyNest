@@ -64,7 +64,8 @@ honoring every cross-track dependency.
 | 39 | fix-07 Deterministic LogStore ordering (rowid tiebreak) | X | fix-06, F16, U19 | next (surfaced by the fix-06 review) |
 | 39.5 | fix-09 Secrets reveal/protect UX (mask glyph, shared slot, auth keeps panel open, single reveal, keep expiry) | X | F5, F14, U17 | done (1c05479 + follow-ups af1c460: focus-follow on eye press, paste hide-before-keystroke; live pass confirmed 2026-07-05; `makeKey()` not needed; 827 tests) |
 | 40 | fix-10 Popover lock & auth gating (recent clips) | X | U8, F5 | done* (PopoverLockPolicy, LIMIT 0 locked feed, locked placeholder, pasteClip fail-closed, VM lock seeding, probeNow recording mask; review added delivery-time lock recompute + settings-toggle re-feed; 828 tests; live pass: 3 popover checks) |
-| 40.5 | feature-17 Secret mask options (default 16, real-size toggle, partial styles, hide-all default) | F | fix-09, fix-10, F1, F5 | todo (user request 2026-07-05, prompts.md items 6-9) |
+| 40.5 | feature-17 Secret mask options (default 16, real-size toggle, partial styles, hide-all default) | F | fix-09, fix-10, F1, F5 | in progress (user request 2026-07-05, prompts.md items 6-9) |
+| 40.6 | fix-24 Lock button toggles to Unlock when locked (routes to the panel auth flow) | X | fix-10, F5 | done* (LockControlSpec pure seam, .openHistory route; review all-clean; 830 tests; live pass: button flips and lands on auth) |
 | 41 | fix-11 Plaintext memory hygiene on hide/close (incl. feature-17 fragments) | X | fix-10, feature-17 | todo |
 | 42 | fix-12 Pasteboard accessBehavior .default mapping | X | F7, U15 | todo |
 | 43 | fix-13 Capture single-read snapshot (TOCTOU) + marker set | X | none | todo |

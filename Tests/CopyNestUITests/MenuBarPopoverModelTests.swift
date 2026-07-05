@@ -431,5 +431,32 @@ final class MenuBarPopoverModelTests: XCTestCase {
             return XCTFail("the locked placeholder row must route to .openHistory, the real auth gate")
         }
     }
+
+    // MARK: - fix-24: the quick-row Lock/Unlock control
+
+    // 23. Unlocked: the quick-row control reads Lock and dispatches .lockNow -- today's
+    // immediate-lock behavior, pinned so it can't regress while fixing the locked side.
+    func testLockControlUnlockedReadsLockAndLocksImmediately() {
+        let spec = MenuBarPopoverContent.lockControlSpec(
+            for: MenuBarPopoverModel(recentClips: [], isLocked: false))
+        XCTAssertEqual(spec.title, "Lock")
+        XCTAssertEqual(spec.systemImage, "lock.fill")
+        guard case .lockNow = spec.action else {
+            return XCTFail("unlocked control must dispatch .lockNow")
+        }
+    }
+
+    // 24. Locked: the quick-row control reads Unlock and routes to the SAME .openHistory gate
+    // the locked placeholder row uses (fix-10) -- no new popover-local auth path. Opening the
+    // panel while locked auto-fires requestUnlock, so this IS the unlock affordance.
+    func testLockControlLockedReadsUnlockAndRoutesToOpenHistory() {
+        let spec = MenuBarPopoverContent.lockControlSpec(
+            for: MenuBarPopoverModel(recentClips: [], isLocked: true))
+        XCTAssertEqual(spec.title, "Unlock")
+        XCTAssertEqual(spec.systemImage, "lock.open.fill")
+        guard case .openHistory = spec.action else {
+            return XCTFail("locked control must dispatch .openHistory, the real auth gate")
+        }
+    }
 }
 #endif
