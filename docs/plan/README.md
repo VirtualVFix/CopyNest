@@ -31,6 +31,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 14 | [Move to Secure reclassify](feature-14-move-to-secure-reclassify.md) | Done (2026-06-28; in-place reclassify to credential, no re-encrypt, one-way, search-index drop; engine only, inline UI is ui-17) | none |
 | 15 | [Generic notice engine (actions as data)](feature-15-notice-engine.md) | Done (2026-06-27; engine + 4-state lifecycle + onLog seam; rendering is ui-18) | none |
 | 16 | [Notice + app log store](feature-16-notice-log-store.md) | Done (2026-06-27; app_log table, build-keyed retention, onLog + AppLog instrumentation; metadata only) | F15 |
+| 17 | [Secret mask options (length, real size, partial styles)](feature-17-secret-mask-options.md) | Planned (order 40.5, after fix-10) | fix-09, fix-10, F1, F5 |
 
 ## UI track
 
@@ -67,7 +68,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 37 | [Menu-bar + Settings UI corrections](fix-05-menubar-settings-ui-corrections.md) | Done (fad1a5f; reviewed approve) | fix-04, U8/U16, U9, U19, U7 |
 | 38 | [Notice resolution on a disable action](fix-06-notice-resolution-on-disable.md) | Done (d2e4694; test-first, reviewed SHIP) | fix-04, F15, F16, U19 |
 | 39 | [Deterministic LogStore ordering (rowid tiebreak)](fix-07-logstore-deterministic-order.md) | Next (surfaced by the fix-06 review) | fix-06, F16, U19 |
-| 39.5 | [Secrets reveal/protect UX](fix-09-secrets-reveal-ux.md) | Done* (user live pass pending) | F5, F14, U17 |
+| 39.5 | [Secrets reveal/protect UX](fix-09-secrets-reveal-ux.md) | Done (1c05479 + af1c460; live pass 2026-07-05) | F5, F14, U17 |
 | 40 | [Popover lock & auth gating (recent clips)](fix-10-popover-lock-auth-gating.md) | Planned | U8, F5 |
 | 41 | [Plaintext memory hygiene on hide/close](fix-11-plaintext-memory-hygiene.md) | Planned | fix-10 |
 | 42 | [Pasteboard accessBehavior .default mapping](fix-12-pasteboard-access-default-mapping.md) | Planned | F7, U15 |

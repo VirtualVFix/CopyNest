@@ -1,6 +1,6 @@
 # Fix 09 · Secrets reveal/protect UX
 
-**Track:** Fix  **Order:** 09  **Status:** Done* (code shipped 2026-07-05, 801 tests green; user live pass pending: reveal keeps the panel open under a real Touch ID/password sheet, and whether key focus returns to the panel after the sheet - add `panel.makeKey()` only if it does not)  **Depends on:** feature-05 (lock/Touch ID), feature-14 (move-to-secure), ui-17 (inline move-to-secure)
+**Track:** Fix  **Order:** 09  **Status:** Done (committed 1c05479, follow-ups af1c460; live pass confirmed 2026-07-05: prompt every time, panel stays open, `makeKey()` not needed. Live testing surfaced two follow-ups, implemented in-thread: focus follows the eye press, and the paste flow hides the panel before posting the synthesized Cmd-V so the keystroke reaches the target app; see `docs/components/paste-delivery-arch.md`)  **Depends on:** feature-05 (lock/Touch ID), feature-14 (move-to-secure), ui-17 (inline move-to-secure)
 
 ## Goal
 Make the secret reveal/protect flow behave the way the design intends. Five
