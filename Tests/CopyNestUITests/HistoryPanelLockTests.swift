@@ -1024,5 +1024,53 @@ final class HistoryPanelLockTests: XCTestCase {
 
         XCTAssertEqual(idleFired, 1, "firing the armed idle lock invokes onIdleLock")
     }
+
+    // MARK: - fix-10: the never-built-VM seed (buildPanelIfNeeded, root cause F2)
+
+    // 38. Mechanism proof for Decision 2's "belt and braces" seed. `buildPanelIfNeeded` now calls
+    // `vm.setLocked(requireTouchIDOnOpen || mustAuthenticateOnOpen)` immediately after
+    // construction, so a VM the popover's `pasteClip` reaches for the FIRST time (panic before
+    // any panel open, or Touch-ID-on-open with the panel never opened) can never be born
+    // unlocked. AppDelegate itself is not constructible under `swift test` (the window-server
+    // abort noted at the top of MenuBarPopoverModelTests), so this pins, at the VM level, the
+    // guarantee the seed depends on: `setLocked(true)` called right after construction -- before
+    // any interaction, mirroring the seed -- then `reload()` then `pasteRow`, exactly `pasteClip`'s
+    // sequence, refuses delivery for a PLAIN row. A non-secret row has no auth gate of its own
+    // (`deliverGated` only prompts for secret-shaped rows); only the panel-level `isLocked` guard
+    // stops it, which is exactly what a freshly-built, never-seeded VM used to lack.
+    func testFreshlySeededLockedVMRefusesPasteForAnyRowShape() async throws {
+        var pasted = false
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), onPaste: { _, _ in pasted = true })
+        let plainID = try await insertTextItem("ordinary note", into: store, crypto: crypto)
+
+        vm.setLocked(true)      // mirrors buildPanelIfNeeded's seed, either auth setting on
+        await vm.reload()       // mirrors pasteClip's reload-before-paste
+
+        vm.pasteRow(id: plainID, asPlainText: false)
+
+        XCTAssertFalse(pasted, "a VM seeded locked at birth must refuse paste, even for a non-secret row")
+        XCTAssertNil(vm.pasteGateTask, "locked short-circuits before any gate task is even spawned")
+    }
+
+    // 39. Belt AND braces: the seed also blocks a credential row even when this VM's OWN
+    // per-credential gate (`requireTouchIDForCredentials`) is off -- the panel-level lock from the
+    // seed wins regardless, so turning off the credential-specific prompt can never reopen the
+    // never-built-VM hole the seed closes.
+    func testFreshlySeededLockedVMRefusesPasteForCredentialRowEvenWithCredentialGateOff() async throws {
+        var pasted = false
+        let (vm, store, _, crypto, _, _) = try makeVM(
+            gate: FakeAuthGate(result: true),
+            settings: credentialSettings(requireForCredentials: false),
+            onPaste: { _, _ in pasted = true }
+        )
+        let credID = try await insertCredentialItem("ghp_neverseeded0000000000000000000000", into: store, crypto: crypto)
+
+        vm.setLocked(true)
+        await vm.reload()
+
+        vm.pasteRow(id: credID, asPlainText: false)
+
+        XCTAssertFalse(pasted, "the panel-level lock from the seed wins even with the credential gate off")
+    }
 }
 #endif

@@ -473,7 +473,9 @@ locked > capturing > syncBusy > updateAvailable > idle. Wired: idle, capturing
 `CaptureCoordinator`'s explicit `onCapture` hook through `AppDelegate.handleCaptureCommitted`
 and the injected `ButtonPulseScheduler`; this replaced the older "count grew between feeds"
 heuristic that missed folder-watch captures and dedup-bumps), locked (gray lock badge from the
-fed `isLocked`), and update (indigo sparkle, ui-10: lit while there are bundled notes
+fed `isLocked`; fix-10 unified this with the popover's own lock check into one
+`PopoverLockPolicy` predicate, so the badge now also lights for `requireTouchIDOnOpen`, which
+it previously missed), and update (indigo sparkle, ui-10: lit while there are bundled notes
 the user hasn't seen, fed through `updateState(updateAvailable:)`, cleared on view).
 Stub (mapped, never set in v1): sync busy (accent arrow, feature-12). Pause shows in
 the quick-row label, not the icon. No permission.
@@ -503,6 +505,19 @@ hard-coded `.none`); the last clip masks through the shared `maskedDisplay` gate
 gated `pasteRow` (Touch ID for a credential, ConcealedType stamped). The What's New
 row (ui-10) is shown when there are unseen notes (still hidden-not-disabled, now
 flag-driven) and opens the What's New window; the sync icon state is still a stub.
+**fix-10 (lock/auth gating):** the recent-clips block now honors one shared
+predicate, `PopoverLockPolicy.isLocked` (`CopyNestCore/Security`, ORs a locked
+panel VM, a pending re-auth, and `requireTouchIDOnOpen`). Locked collapses the
+feed to `LIMIT 0` (zero preview decrypts) and swaps in a single locked
+placeholder row that sends `.openHistory` (routed through `showOrToggleStrip` /
+`PanelShowPolicy`, the same route "Open history…" uses); a real-row tap while locked
+instead calls `openPanel()` directly instead of building an unlocked VM, and a freshly built
+VM is now seeded locked whenever either auth setting is on. The same predicate
+now also drives the menu-bar lock badge described above (Icon state overlays),
+which previously ignored `requireTouchIDOnOpen`. Fixed alongside: `ScreenRecordingDetector.stop()` resets
+`isRecording`, and a one-shot `probeNow()` runs on popover-open, so the
+recording mask reflects live state even in a popover-only session (previously
+the detector, and therefore the mask, only ran while the panel was open).
 
 **Settings: View tab + sidebar nav**: Shipped. The View tab shipped in ui-01; the
 sidebar shipped in ui-09. The chrome moved from a top `TabView` to a

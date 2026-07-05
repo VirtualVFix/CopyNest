@@ -156,7 +156,12 @@ so a re-copied password counts as `.credential`, not `.text`, and the per-catego
 on both the fresh-insert and dedup-bump paths. The filled glyph is the one
 deliberate break from the otherwise-stable base, since a corner dot alone was too easy to
 miss), **locked** (a gray lock badge from the
-fed `isLocked`), and **updateAvailable** (ui-10: an indigo sparkle when there are
+fed `isLocked`; fix-10 unified this with the popover's own lock check, one `PopoverLockPolicy`
+predicate in `CopyNestCore/Security` that ORs a locked panel VM, a pending re-auth, and
+`requireTouchIDOnOpen` itself, so the badge no longer misses the Touch-ID-on-open case; while
+"Require Touch ID on open" is enabled, the badge stays lit even through an authenticated
+session, since the popover feed itself stays locked by policy), and
+**updateAvailable** (ui-10: an indigo sparkle when there are
 bundled release notes the user hasn't seen; `updateState(updateAvailable:)` carries
 the flag, computed from `UpdateNotesDecision`, and it clears the moment the notes are
 viewed). Stub (modeled + mapped, never set true in v1): **syncBusy** (accent rotating
@@ -198,11 +203,31 @@ the panel: `popoverDidShow` sets `sharingType` from
 `ScreenCapturePolicy.allowsCaptureOfProtectedWindows` (release `.none`, the only
 flip is the `#if DEBUG` automation opt-in), never a hard-coded literal. Each row's
 preview routes through the shared `maskedDisplay` gate (a credential or a live
-recording masks to `•` bullets, no new decrypt path). Clicking a row drives the panel VM's
+recording masks to `•` bullets, no new decrypt path); fix-10 made this mask
+trustworthy in a popover-only session too: `AppDelegate` calls the detector's
+one-shot `probeNow()` right before the popover shows, so a recording is caught
+without ever opening the history panel. Clicking a row drives the panel VM's
 gated `pasteRow` by id (`.pasteClip(id)` → reload → deliverGated → onPaste →
 PasteCoordinator), so a credential demands Touch ID and re-places ConcealedType; a
 paste closes the popover. How many rows show is the `menuRecentItemCount` user
 setting (General ▸ Menu bar, range 0-25, default 5; 0 hides the list).
+
+**Locked (fix-10):** the recent-clips block honors the same lock model as the
+panel, through one pure predicate, `PopoverLockPolicy.isLocked` in
+`CopyNestCore/Security`: locked whenever the panel VM is locked, a re-auth is
+pending (`mustAuthenticateOnOpen`), or `requireTouchIDOnOpen` is on (that last
+term is the raw setting, not a per-session flag, since `openPanel` re-locks on
+every open while it's set). While it holds, `refreshMenuBarCount` collapses the
+recent-clips fetch to `LIMIT 0`, zero preview decrypts, not masked-and-hidden
+ones, and the block renders ONE locked placeholder row ("Locked, open history to
+unlock") instead of the clip list; tapping it sends `.openHistory`, the same
+route "Open history…" uses. This distinguishes a locked popover from "no clips
+yet," which still hides the block entirely. Click-to-paste on a real row checks
+the identical predicate: while locked, `pasteClip` never builds an unlocked VM,
+it opens the real panel (where the auth gate applies) instead of pasting. A
+freshly built panel view model is seeded locked whenever either auth setting is
+on, so no caller can ever reach a born-unlocked VM. This also fixed the
+menu-bar badge (§5.1), which previously ignored `requireTouchIDOnOpen`.
 
 **Count is live:** the "CopyNest · N items" header is fed by the metadata-only
 `HistoryQuery.count(now:)` (carries `notExpiredCondition`, no decrypt) on launch,
@@ -229,6 +254,25 @@ surface and a `lastSeenVersion`.
 │  Open history…                         │
 │  ────────────────────────────────────  │
 │  iCloud Sync: Synced                   │  ← cosmetic stub (feature-12)
+│  About CopyNest                        │
+│  Quit                                  │
+└────────────────────────────────────────┘
+```
+
+**Locked state** (fix-10): the recent-clips block collapses to one row, never a
+masked list:
+
+```
+┌────────────────────────────────────────┐
+│  🔒 Locked, open history to unlock     │  ← one row, no previews; tap → .openHistory
+│  ────────────────────────────────────  │
+│  [⏸ Pause] [🔒 Lock] [⚙ Settings]      │  ← quick row still renders
+│  📷 Capture screenshots            (●)  │
+│  ────────────────────────────────────  │
+│  CopyNest · 25 items                   │  ← count still shows (metadata only)
+│  Open history…                         │
+│  ────────────────────────────────────  │
+│  iCloud Sync: Synced                   │
 │  About CopyNest                        │
 │  Quit                                  │
 └────────────────────────────────────────┘

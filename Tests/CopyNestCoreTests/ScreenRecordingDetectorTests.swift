@@ -113,5 +113,108 @@ final class ScreenRecordingDetectorTests: XCTestCase {
         XCTAssertEqual(spy.callCount, afterFirst, "an already-running detector does not re-probe")
         detector.stop()
     }
+
+    // MARK: - fix-10: stop() resets isRecording (root cause F4)
+
+    // S4 (SECURITY): stop() must reset isRecording to false. Before this fix the panel's
+    // stop() (fired on every panel hide, AppDelegate.swift onHide) never cleared the flag, so
+    // the popover's refreshMenuBarCount -- which reads a STOPPED detector's isRecording -- could
+    // see a stale `true` from a recording that ended, masking rows that no longer need masking
+    // (a UX/trust bug, not a leak) or, if the panel later starts fresh while the recording is
+    // actually still live, a stale FALSE risks an unmasked read. Either way, "stopped" must mean
+    // "no live signal," never "whatever the last poll said."
+    func testStopResetsIsRecordingToFalse() {
+        let recorder: [[String: Any]] = [[ownerKey: "QuickTime Player", sharingKey: nonNoneSharing]]
+        let detector = ScreenRecordingDetector(preflight: { true }, windowListProvider: { recorder })
+        XCTAssertTrue(detector.start())
+        XCTAssertTrue(detector.isRecording, "precondition: a recorder-named shared window is detected")
+
+        detector.stop()
+
+        XCTAssertFalse(detector.isRecording, "stop() must clear isRecording, not just the timer")
+    }
+
+    // A stop() while nothing was recording is a no-op on the flag (already false): guards the
+    // "only reset when true" detail so the removeDuplicates sink downstream never logs a phantom
+    // "cleared" transition for a stop that changed nothing.
+    func testStopWhileNotRecordingStaysFalse() {
+        let detector = ScreenRecordingDetector(preflight: { true }, windowListProvider: { [] })
+        XCTAssertTrue(detector.start())
+        XCTAssertFalse(detector.isRecording)
+
+        detector.stop()
+
+        XCTAssertFalse(detector.isRecording)
+    }
+
+    // MARK: - fix-10: probeNow(), the one-shot popover-open refresh (Decision 3)
+
+    // A denied preflight returns the CURRENT value without touching the window list -- the same
+    // ui-15 no-probe guard start() already applies -- so probeNow() can never be the channel that
+    // leaks "something is on the pasteboard/screen" via a permission side effect.
+    func testProbeNowWithDeniedPreflightDoesNotProbeWindowList() {
+        let spy = WindowListSpy()
+        let detector = ScreenRecordingDetector(preflight: { false }, windowListProvider: { spy.provide() })
+
+        detector.probeNow()
+
+        XCTAssertEqual(spy.callCount, 0, "a denied preflight must never probe the window list")
+        XCTAssertFalse(detector.isRecording)
+    }
+
+    // A granted preflight does exactly one fetch and updates isRecording from it -- this is the
+    // "fresh read at popover-open" Decision 3 chose over a lifecycle-managed timer.
+    func testProbeNowWithGrantedPreflightProbesOnceAndUpdates() {
+        let recorder: [[String: Any]] = [[ownerKey: "OBS", sharingKey: nonNoneSharing]]
+        let spy = WindowListSpy(windows: recorder)
+        let detector = ScreenRecordingDetector(preflight: { true }, windowListProvider: { spy.provide() })
+
+        detector.probeNow()
+
+        XCTAssertEqual(spy.callCount, 1, "a granted preflight probes the window list exactly once")
+        XCTAssertTrue(detector.isRecording, "the fresh probe reflects the current recorder-shared window")
+    }
+
+    // probeNow() works independently of start()/stop(): a popover-only session (the detector
+    // never started because no panel opened) still gets a live read on open.
+    func testProbeNowWorksWithoutStartHavingRun() {
+        let recorder: [[String: Any]] = [[ownerKey: "Loom", sharingKey: nonNoneSharing]]
+        let detector = ScreenRecordingDetector(preflight: { true }, windowListProvider: { recorder })
+        XCTAssertFalse(detector.isRecording, "precondition: never started")
+
+        detector.probeNow()
+
+        XCTAssertTrue(detector.isRecording, "a one-shot probe detects a live recording with no prior start()")
+    }
+
+    /// A window-list provider whose returned windows can change between calls, so a test can
+    /// drive a recording that ENDS across successive probes (the fixed WindowListSpy above
+    /// can't). Reference type so the escaping provider closure sees the latest `windows`.
+    private final class MutableWindowListSpy {
+        var windows: [[String: Any]]
+        init(windows: [[String: Any]]) { self.windows = windows }
+        func provide() -> [[String: Any]] { windows }
+    }
+
+    // The "stale-false is covered by the probe at each surface open" half of Decision 3: because
+    // probeNow() re-reads the LIVE window list on every popover open, a recording that ENDED
+    // between opens un-masks -- a fresh probe takes isRecording true -> false. This is the ONLY
+    // test that drives update()'s down-transition through probeNow: stop() clears the flag by a
+    // direct assignment (a different path), and every other probe/start test only goes
+    // false -> true, so without this the popover could keep reporting a recording that is over.
+    func testProbeNowClearsStaleRecordingWhenRecorderEnded() {
+        let recorder: [[String: Any]] = [[ownerKey: "OBS", sharingKey: nonNoneSharing]]
+        let spy = MutableWindowListSpy(windows: recorder)
+        let detector = ScreenRecordingDetector(preflight: { true }, windowListProvider: { spy.provide() })
+
+        detector.probeNow()
+        XCTAssertTrue(detector.isRecording, "precondition: the first probe sees the live recorder")
+
+        spy.windows = []                       // the recording ended between two popover opens
+        detector.probeNow()
+
+        XCTAssertFalse(detector.isRecording,
+                       "a fresh probe reflects current truth: a gone recorder clears the stale true")
+    }
 }
 #endif

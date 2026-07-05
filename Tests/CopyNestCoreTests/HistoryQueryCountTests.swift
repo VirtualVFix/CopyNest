@@ -70,4 +70,25 @@ final class HistoryQueryCountTests: ClipStoreTestCase {
         XCTAssertEqual(count, visible,
                        "even a secret-only store: the header matches the gated visible set")
     }
+
+    // MARK: - fix-10: recent(limit: 0) is the popover's zero-decrypt path when locked
+
+    // 5. `HistoryQuery` holds a concrete `CryptoBox` (no injectable spy seam), so a decrypt-count
+    // proof can't be mechanical. `recent(limit:)` only decrypts a preview per FETCHED row
+    // (`previewText` runs inside the row-mapping loop, never before it), so a `LIMIT 0` fetches
+    // zero rows and therefore performs zero decrypts. This pins that structurally against a
+    // POPULATED store (including a credential row, so a locked popover can't even glimpse that
+    // one exists): `PopoverLockPolicy.recentFetchLimit(isLocked: true, configured:)` always
+    // returns 0, and this proves 0 really means "nothing comes back," not just "nothing shown."
+    func testRecentWithZeroLimitReturnsNothingFromAPopulatedStore() async throws {
+        try await insertTextItem("one")
+        try await insertTextItem("two")
+        try await insertTextItem("ghp_secrettoken000000000000000000000000", primaryType: .credential)
+
+        let zeroLimit = try await query.recent(limit: 0, now: now)
+        XCTAssertTrue(zeroLimit.isEmpty, "a 0 limit returns no rows at all, the popover's locked feed")
+
+        let unlimited = try await query.recent(now: now)
+        XCTAssertEqual(unlimited.count, 3, "precondition: the store really has rows to hide")
+    }
 }

@@ -182,8 +182,28 @@ the pure `detect(windows:)` heuristic (sharing-state + recorder owner-name hints
 
 `bootstrap()` no longer calls `start()`; it only constructs the detector. `openPanel` calls
 `attemptStartRecordingDetector()` after `panel.show()`, and the panel `onHide` calls
-`detector.stop()`. The mask only matters while the panel is visible, so the detector stays
-dormant otherwise (true least-privilege).
+`detector.stop()`. The persistent 2 s timer stays panel-only (true least-privilege): it
+never runs for a popover-only session.
+
+fix-10 closed the gap that left, though. `stop()` only ever cleared the timer, never the
+`isRecording` flag, so a stopped detector kept handing out whatever it last polled; `stop()`
+now resets it to `false` (only when it was `true`, so the recording-mask logging observer in
+`buildPanelIfNeeded` never logs a phantom "cleared" transition for a stop that changed
+nothing). And because the menu-bar
+popover can be opened without ever opening the panel, the detector added a one-shot
+`probeNow()`: same preflight gate as `start()` (a denied preflight returns the current value
+untouched, no window-list read), but a granted one does exactly one `windowListProvider` read
+through `update()` instead of starting a timer. `AppDelegate` calls it right before the popover
+shows, so the popover's masking reflects a live read even when the panel was never opened.
+
+```mermaid
+flowchart TD
+    Show["MenuBarController.onPopoverWillShow"] --> Probe["detector.probeNow()"]
+    Probe --> Pre{"preflight() granted? (CGPreflight, no prompt)"}
+    Pre -->|no| Keep["return -- isRecording unchanged, no window-list read"]
+    Pre -->|yes| Update["update() reads windowListProvider() once"]
+    Update --> Feed["refreshMenuBarCount() feeds isMaskedForRecording"]
+```
 
 ```mermaid
 flowchart TD
@@ -337,7 +357,11 @@ channel ui-13 logs on.
 - `Tests/CopyNestCoreTests/ScreenRecordingDetectorTests.swift`: the preflight gate
   (`testPreflightDeniedDoesNotProbeWindowList` asserts the provider call count is 0),
   `testPreflightGrantedStartsAndDetects`, and `testStartIsIdempotentWhenRunning`; the five pure
-  `detect(windows:)` cases are unchanged.
+  `detect(windows:)` cases are unchanged. fix-10 added the `stop()` reset
+  (`testStopResetsIsRecordingToFalse`, `testStopWhileNotRecordingStaysFalse`) and the
+  `probeNow()` one-shot refresh (`testProbeNowWithDeniedPreflightDoesNotProbeWindowList`,
+  `testProbeNowWithGrantedPreflightProbesOnceAndUpdates`, `testProbeNowWorksWithoutStartHavingRun`,
+  `testProbeNowClearsStaleRecordingWhenRecorderEnded`).
 - `Tests/CopyNestCoreTests/NoticeActionsTests.swift`: the two new per-kind action tables
   (`testClipboardAccessNeededActionsAreData`, `testScreenRecordingNeededActionsAreData`); the
   representative-notice extension carries the two kinds through the generic guard tests.
@@ -354,3 +378,7 @@ channel ui-13 logs on.
 *Generated: 2026-06-28*
 *Based: Sources/CopyNestCore/Capture/CaptureCoordinator.swift, Sources/CopyNestCore/Security/ScreenRecordingDetector.swift, Sources/CopyNestCore/Notifications/{UserNotice,NoticeAction,NoticeCenter}.swift, Sources/CopyNestCore/Logging/{LogMessage,LogStore}.swift, Sources/CopyNestApp/AppDelegate.swift, Sources/CopyNestUI/Settings/PermissionsViewModel.swift, Sources/CopyNestUI/Notifications/UserNoticeView.swift, docs/plan/ui-15-defer-launch-permission-prompts{,-detailed}.md*
 *Prompt: Document the just-shipped ui-15 permission-deferral flow: the detect-first funnel, the .accessUndecided gate position, the ScreenRecordingDetector preflight seam, and the notice -> deep-link -> resolve loop, with mermaid diagrams and cross-links to notifications-arch, logging-arch, ui-settings-arch, design, ui-design, and the ui-15 plan.*
+
+*Updated: 2026-07-05*
+*Based: Sources/CopyNestCore/Security/ScreenRecordingDetector.swift, Sources/CopyNestApp/AppDelegate.swift, docs/plan/fix-10-popover-lock-auth-gating.md*
+*Prompt: fix-10 (root cause F4): stop() now resets isRecording, and a one-shot probeNow() runs right before the menu-bar popover shows, so the recording mask is no longer dead for a popover-only session. Corrected the "mask only matters while the panel is visible" claim and added the probeNow() flow.*

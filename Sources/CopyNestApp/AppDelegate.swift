@@ -126,6 +126,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         if previous.maskWhileRecording && !settings.maskWhileRecording {
             resolvePermissionNotice(.screenRecordingNeeded, log: "Recording mask off; screen-recording notice cleared")
         }
+        // fix-10 review finding 2: requireTouchIDOnOpen feeds popoverIsLocked's predicate directly.
+        // Toggling it without re-feeding would leave pre-toggle plaintext previews (and an unlit
+        // badge) sitting in the stored popover model until the next capture or popover open.
+        if previous.requireTouchIDOnOpen != settings.requireTouchIDOnOpen {
+            refreshMenuBarCount()
+        }
     }
 
     /// Bug E: a permission the user may have just granted (in our prompt or in System Settings)
@@ -401,7 +407,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // Also remember the paste target NOW (the click moment): the previously-focused app is
         // still frontmost, so a one-tap Paste auto-pastes into it, not a stale target. Mirrors
         // the panel's PanelShowPolicy.rememberPasteTarget; rememberActiveApp ignores our own pid.
+        //
+        // fix-10 (Decision 3, root cause F4): probe the recording detector FIRST. The detector
+        // only runs while the panel is visible (start on show, stop on hide), so a popover-only
+        // session would otherwise read a stopped detector's stale last-known state. A one-shot
+        // preflight-gated probe is cheap enough to run at every popover open instead of managing
+        // a second lifecycle for a surface that's up for a few seconds.
         self.menuBar?.onPopoverWillShow = { [weak self] in
+            self?.recordingDetector?.probeNow()
             self?.refreshMenuBarCount()
             self?.pasteCoordinator?.rememberActiveApp()
         }
@@ -418,26 +431,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         GlobalHotkey.registerPanicLock { [weak self] in self?.lockNow(reason: .panic) }
     }
 
+    /// The one popover-lock predicate, read on the main actor from the live VM + auth settings.
+    /// Shared by the feed gate (`refreshMenuBarCount`) and the paste route (`pasteClip`,
+    /// Decision 2); the pure, unit-tested decision lives in `PopoverLockPolicy`.
+    private var popoverIsLocked: Bool {
+        PopoverLockPolicy.isLocked(
+            vmIsLocked: panelVM?.isLocked ?? false,
+            mustAuthenticateOnOpen: mustAuthenticateOnOpen,
+            requireTouchIDOnOpen: settings.requireTouchIDOnOpen
+        )
+    }
+
     /// Refresh the menu-bar header count + popover model from the current store/VM state. The
-    /// count is the metadata-only HistoryQuery.count (no decrypt); the last clip is the newest
-    /// VISIBLE row from the SAME gated recent() read the panel uses (its preview is already
-    /// empty for a secret). Fed on launch, after every capture (via handleCaptureCommitted),
-    /// and on popover-open. The capturing pulse is fired separately by the capture-commit hook.
+    /// count is the metadata-only HistoryQuery.count (no decrypt); the recent clips are the
+    /// newest VISIBLE rows from the SAME gated recent() read the panel uses (each preview is
+    /// already empty for a secret). Fed on launch, after every capture (via
+    /// handleCaptureCommitted), and on popover-open. The capturing pulse is fired separately by
+    /// the capture-commit hook.
+    ///
+    /// fix-10: `PopoverLockPolicy` is the ONE lock predicate (locked VM, a pending re-auth, or
+    /// requireTouchIDOnOpen itself) -- locked collapses the fetch to `LIMIT 0` (zero decrypts,
+    /// `HistoryQuery.recent` only decrypts a row it actually fetches) and feeds `isLocked: true`,
+    /// so the popover renders its locked placeholder instead of previews (root causes F1, F3).
     private func refreshMenuBarCount() {
         guard let query = historyQuery else { return }
-        let recentLimit = settings.menuRecentItemCount   // read on the actor before the detached reads
+        let locked = popoverIsLocked
+        let recentLimit = PopoverLockPolicy.recentFetchLimit(isLocked: locked, configured: settings.menuRecentItemCount)
         Task { [weak self] in
             let now = Date()
             let count = (try? await query.count(now: now)) ?? 0
-            // A 0 limit (the user hid the menu's recent list) is a cheap SQL LIMIT 0 -> [], no guard.
+            // A 0 limit (locked, or the user hid the menu's recent list) is a cheap SQL
+            // LIMIT 0 -> [], no guard.
             let recent = (try? await query.recent(limit: recentLimit, now: now)) ?? []
             guard let self else { return }
+            // fix-10 review finding 1: re-derive at delivery, not just at enqueue -- two feeds can
+            // race (capture-commit vs. panic lockNow), and OR-ing in the live state means a lock
+            // that lands mid-flight always wins over a stale pre-lock delivery.
+            let lockedNow = locked || self.popoverIsLocked
             self.menuBar?.updateState(
                 itemCount: count,
                 paused: self.paused,
                 syncStatus: self.paused ? "Paused" : "Up to date",
-                isLocked: self.panelVM?.isLocked ?? self.mustAuthenticateOnOpen,
-                recentClips: recent,
+                isLocked: lockedNow,
+                recentClips: lockedNow ? [] : recent,
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
                 // Bug G: the popover switch reflects whether ANY screenshot capture is active.
                 screenshotCaptureEnabled: self.settings.captureClipboardImages || self.settings.screenshotAutoCaptureEnabled,
@@ -647,10 +683,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// revealed this session pastes without a second prompt, a nil gate fails closed. The VM is
     /// built + reloaded first (without showing the panel) so `deliverGated`'s secret-shape
     /// check sees the row even on a fresh launch, reusing the one VM (decision 3).
+    ///
+    /// fix-10 (Decision 2): when the SAME `PopoverLockPolicy` that gates the feed holds, this
+    /// does NOT build-and-use the VM at all -- it opens the real panel (which applies the auth
+    /// gate: `opensLocked`, `setLocked`, the auto `requestUnlock`) and returns. No paste-after-
+    /// auth continuation: an auto-paste firing after an auth sheet is a surprise delivery into a
+    /// possibly-changed frontmost app, so the user picks the row in the panel once it unlocks.
     private func pasteClip(id: UUID) {
+        guard !popoverIsLocked else { openPanel(); return }
         buildPanelIfNeeded()                     // sets self.panelVM if it wasn't built yet (only when the query is ready)
         guard let vm = panelVM else { return }
-        // A locked VM no-ops every action (including paste); don't quietly bypass it.
+        // A locked VM no-ops every action (including paste); don't quietly bypass it. Belt and
+        // braces alongside the policy check above (buildPanelIfNeeded also seeds fresh VMs locked).
         guard !vm.isLocked else { return }
         Task {
             await vm.reload()   // refresh allRows so deliverGated re-classifies the row before paste
@@ -775,7 +819,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             onUnlock: { [weak self] in
                 self?.mustAuthenticateOnOpen = false
                 self?.rebuildSearchIndexIfNeeded()
-                self?.refreshMenuBarCount()   // clear the lock badge once unlocked
+                // Re-feed the popover model. This clears the lock badge only when
+                // requireTouchIDOnOpen is off; when it's on, popoverIsLocked stays true by the
+                // unified predicate, so the badge deliberately stays lit through this session
+                // (Decision 1).
+                self?.refreshMenuBarCount()
                 // The gate is deviceOwnerAuthentication (Touch ID or password); LAContext doesn't
                 // reliably report which, so the line stays honest at "Unlocked".
                 self?.appLog?.info("security", "Unlocked")
@@ -787,6 +835,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // before every show. The builder only constructs, so a build-via-paste (the popover's
         // gated path) doesn't touch hint/mode on a panel it never shows.
         self.panelVM = vm
+        // fix-10 (Decision 2, belt and braces): seed the fresh VM locked whenever either auth
+        // setting is on, so NO caller can ever meet a born-unlocked VM. pasteClip's own policy
+        // check already routes to openPanel() before reaching this builder, but this closes the
+        // hole structurally rather than relying on every future caller remembering the check.
+        // A wipe on an empty, never-loaded VM is harmless; openPanel's own setLocked (per-open)
+        // still applies on every real show.
+        vm.setLocked(settings.requireTouchIDOnOpen || mustAuthenticateOnOpen)
         // ui-18: seed the banners with the current Listed slice and route each banner's actions +
         // body-tap through the same per-notice handlers the menu-bar surfaces use. The noticeObserver
         // keeps `listedNotices` live after.

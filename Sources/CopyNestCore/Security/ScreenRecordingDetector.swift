@@ -55,6 +55,19 @@ public final class ScreenRecordingDetector: ObservableObject {
     public func stop() {
         timer?.invalidate()
         timer = nil
+        // fix-10 (F4): a stopped detector must mean "no live signal," not "whatever the last poll
+        // said." Only reset when true so the removeDuplicates sink downstream (AppDelegate) never
+        // logs a phantom "cleared" transition for a stop that changed nothing.
+        if isRecording { isRecording = false }
+    }
+
+    /// fix-10 (Decision 3): a one-shot refresh for a surface that lives a few seconds (the
+    /// popover) -- cheaper than lifecycle-managing a timer for it. Denied preflight returns the
+    /// current value untouched (the same ui-15 no-probe guard `start()` uses: no window-list read,
+    /// no prompt). Granted does exactly one `windowListProvider` fetch through `update()`.
+    public func probeNow() {
+        guard preflight() else { return }
+        update()
     }
 
     private func update() {
