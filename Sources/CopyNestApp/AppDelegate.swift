@@ -285,6 +285,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.pasteCoordinator = PasteCoordinator(
             onPasteboardWrite: { [weak poller] count in await poller?.skipChangeCount(count) }
         )
+        // fix-09 S2: hide the panel just before the synthesized ⌘V. The nonactivating panel
+        // holds key focus without activating CopyNest, so a keystroke posted while it is up
+        // lands in the panel (beep), not the target app. The coordinator fires this only when
+        // a keystroke will actually be sent, so the .notPermitted hint keeps the panel open.
+        // The isVisible guard keeps a popover-initiated paste (panel built but hidden) from
+        // re-running panelDidHide and re-arming the idle lock for nothing.
+        self.pasteCoordinator?.onBeforeKeystroke = { [weak self] in
+            guard let panel = self?.panel, panel.isVisible else { return }
+            panel.hide()
+        }
 
         let recordingDetector = ScreenRecordingDetector()
         self.recordingDetector = recordingDetector
@@ -884,7 +894,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             }
             if result == .notPermitted {
                 self.promptForAccessibilityOnce()
-            } else {
+            } else if self.panel?.isVisible == true {
+                // Still visible only on the no-keystroke paths (.disabled, .eventCreationFailed):
+                // a .posted paste was already hidden by onBeforeKeystroke, and hiding again would
+                // re-run panelDidHide's bookkeeping (idle-lock re-arm) for nothing.
                 self.panel?.hide()
             }
         }

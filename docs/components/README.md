@@ -14,6 +14,7 @@ spec. These component docs are the detail.
 > [[ui-settings-arch]]: the Settings sidebar shell (`SettingsSection` enum + the `selectionDefaultsKey` deep-link seam), the Permissions pane (ui-13): the headless `PermissionsViewModel` (probes → published → pure section builders), the four permission groups and who controls each grant, the status-pip map, and the two metadata-only log lines; plus the ui-14 capture-animation category checklist (the `shouldAnimateCapture` predicate, the `onCapture` escalated-type seam, and the same-visual security rule)
 > [[permission-deferral-arch]]: the ui-15 no-launch-prompt flow: the `.accessUndecided` clipboard defer gate in `CaptureCoordinator`, the `ScreenRecordingDetector` preflight seam that moves the detector off the launch path to first panel open, the two never-suppressible `.permission` notice kinds, and the notice → deep-link → resolve loop
 > [[move-to-secure-arch]]: the feature-14 in-place reclassify (Move to Secure): the VM intent → `onMoveToSecure` closure → AppDelegate → `ClipStore.reclassifyAsCredential` seam, the no-re-encrypt rationale (AAD/HMAC/keyID byte-identical), the search-index drop, keeping the record's original expiry (fix-09), the one-way guard, and the one metadata-only `security` log line (ui-17 is the UI consumer)
+> [[paste-delivery-arch]]: the paste delivery pipeline: `PasteRequest` → `PasteCoordinator` (markers, poller self-write skip, target remembering) → `AutoPaster` ⌘V, and the fix-09 S2 ordering rule (grant checked upfront, the panel hidden via `onBeforeKeystroke` BEFORE the keystroke, `.notPermitted` keeps the panel open for the hint)
 
 ---
 *Generated: 2026-06-27*
@@ -47,3 +48,7 @@ spec. These component docs are the detail.
 *Updated: 2026-07-04*
 *Based: docs/components/move-to-secure-arch.md (fix-09 dropped the credential-TTL recompute)*
 *Prompt: Correct the move-to-secure-arch TOC line: fix-09 replaced the credential-TTL recompute with keeping the record's original expiry.*
+
+*Updated: 2026-07-05*
+*Based: docs/components/paste-delivery-arch.md (fix-09 S2 hide-before-keystroke ordering)*
+*Prompt: Add the paste-delivery-arch component doc to the index.*

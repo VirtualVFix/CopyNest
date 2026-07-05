@@ -125,6 +125,13 @@ final class PasteCoordinatorTests: XCTestCase {
     }
 
     func testOwnProcessFrontmostDoesNotClobberPreviousTarget() throws {
+        // A headless test session can hand out NSRunningApplication.current with pid -1
+        // (not registered with the window server), which breaks this test's "we are
+        // frontmost" stand-in, not the production guard (it compares the REAL ProcessInfo
+        // pid). Skip rather than flap; same escape as someOtherApp().
+        guard NSRunningApplication.current.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
+            throw XCTSkip("NSRunningApplication.current is not this process in this session")
+        }
         let other = try someOtherApp()
         var current: NSRunningApplication? = other
         let coordinator = PasteCoordinator(pasteboard: makePasteboard(), frontmost: { current })
@@ -211,6 +218,113 @@ final class PasteCoordinatorTests: XCTestCase {
         XCTAssertEqual(recorder.values.count, 1, "the poller is told exactly once")
         XCTAssertEqual(recorder.values.first, pb.changeCount,
                        "the reported changeCount matches the write, so the self-write is skipped")
+    }
+
+    // MARK: - fix-09 S2: hide-before-keystroke ordering
+
+    /// Thread-safe event recorder shared by the three delivery closures (the ChangeCountRecorder
+    /// pattern, widened to strings): `onPasteboardWrite` is a non-isolated async closure, the
+    /// other two are MainActor, so the lock covers every context.
+    private final class EventRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [String] = []
+        func note(_ event: String) { lock.lock(); defer { lock.unlock() }; storage.append(event) }
+        var events: [String] { lock.lock(); defer { lock.unlock() }; return storage }
+    }
+
+    private func orderedCoordinator(
+        pasteboard: NSPasteboard,
+        events: EventRecorder,
+        granted: Bool
+    ) -> PasteCoordinator {
+        let coordinator = PasteCoordinator(
+            pasteboard: pasteboard,
+            onPasteboardWrite: { _ in events.note("write") },
+            accessibilityGranted: { granted },
+            sendKeystroke: { events.note("keystroke"); return .posted }
+        )
+        coordinator.onBeforeKeystroke = { events.note("hide") }
+        return coordinator
+    }
+
+    // 4. THE S2 regression pin: the panel-hide hook fires after the clipboard write and BEFORE
+    // the synthesized ⌘V. The history panel is a nonactivating KEY window; a keystroke posted
+    // while it is still up lands in the panel (system beep), never the target app.
+    func testAutoPasteFiresHideHookBeforeKeystroke() async {
+        let pb = makePasteboard()
+        let events = EventRecorder()
+        let coordinator = orderedCoordinator(pasteboard: pb, events: events, granted: true)
+
+        let result = await coordinator.paste(
+            request(formats: [.init(uti: PasteboardUTI.utf8PlainText, data: Data("clip".utf8))],
+                    plainText: "clip", concealed: false),
+            mode: .fullFormats,
+            autoPasteEnabled: true
+        )
+
+        XCTAssertEqual(result, .posted)
+        XCTAssertEqual(events.events, ["write", "hide", "keystroke"],
+                       "the panel must be released (hide hook) after the clipboard write and before the ⌘V")
+    }
+
+    // 5. Missing Accessibility grant: checked UPFRONT, so the hide hook never fires (the panel
+    // must stay open to show the hint), no keystroke is attempted, the result is .notPermitted,
+    // and the clipboard is still written (the user can ⌘V manually).
+    func testMissingGrantSkipsHideAndKeystrokeButWritesClipboard() async {
+        let pb = makePasteboard()
+        let events = EventRecorder()
+        let coordinator = orderedCoordinator(pasteboard: pb, events: events, granted: false)
+
+        let result = await coordinator.paste(
+            request(formats: [], plainText: "clip", concealed: false),
+            mode: .plainTextOnly,
+            autoPasteEnabled: true
+        )
+
+        XCTAssertEqual(result, .notPermitted)
+        XCTAssertEqual(events.events, ["write"],
+                       "no hide (the panel stays open for the Accessibility hint) and no keystroke attempt")
+        XCTAssertEqual(pb.string(forType: .string), "clip", "the clipboard is written regardless")
+    }
+
+    // 5b. The hook is optional: a coordinator with no onBeforeKeystroke wired (the default,
+    // and every non-app caller) still posts the keystroke -- pre-hook behavior unchanged.
+    func testNilHideHookStillPostsKeystroke() async {
+        let pb = makePasteboard()
+        let events = EventRecorder()
+        let coordinator = PasteCoordinator(
+            pasteboard: pb,
+            onPasteboardWrite: { _ in events.note("write") },
+            accessibilityGranted: { true },
+            sendKeystroke: { events.note("keystroke"); return .posted }
+        )
+
+        let result = await coordinator.paste(
+            request(formats: [], plainText: "clip", concealed: false),
+            mode: .plainTextOnly,
+            autoPasteEnabled: true
+        )
+
+        XCTAssertEqual(result, .posted)
+        XCTAssertEqual(events.events, ["write", "keystroke"], "an unwired hook is skipped, not fatal")
+    }
+
+    // 6. Auto-paste off: no hide hook, no keystroke, .disabled, clipboard written. The panel's
+    // close on this path stays with the app's post-result handling, unchanged.
+    func testDisabledAutoPasteNeverFiresHideHook() async {
+        let pb = makePasteboard()
+        let events = EventRecorder()
+        let coordinator = orderedCoordinator(pasteboard: pb, events: events, granted: true)
+
+        let result = await coordinator.paste(
+            request(formats: [], plainText: "clip", concealed: false),
+            mode: .plainTextOnly,
+            autoPasteEnabled: false
+        )
+
+        XCTAssertEqual(result, .disabled)
+        XCTAssertEqual(events.events, ["write"], "no keystroke path is entered at all")
+        XCTAssertEqual(pb.string(forType: .string), "clip", "the clipboard is written regardless")
     }
 }
 #endif

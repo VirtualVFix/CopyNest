@@ -48,9 +48,18 @@ public final class PasteCoordinator {
     private let pasteboard: NSPasteboard
     private let frontmost: () -> NSRunningApplication?
     private let onPasteboardWrite: (Int) async -> Void
+    private let accessibilityGranted: () -> Bool
+    private let sendKeystroke: @MainActor () -> AutoPasteResult
     /// Internal getter (private setter) so the paste-targeting tests can assert which app
     /// was remembered without a live workspace.
     private(set) var capturedActiveApp: NSRunningApplication?
+
+    /// fix-09 S2: fired just before the synthesized ⌘V, and ONLY when a keystroke will
+    /// actually be sent (auto-paste on AND the Accessibility grant present). The app hides
+    /// the history panel here: it is a nonactivating KEY window, so a keystroke posted while
+    /// it is up lands in the panel (system beep), never the target app. Not fired on
+    /// `.disabled`/`.notPermitted`, so the panel stays open for the Accessibility hint.
+    public var onBeforeKeystroke: (() -> Void)?
 
     /// The display name of the remembered paste target, for the metadata-only paste log line
     /// (feature-16). nil before any target is remembered. Never the pasted content, just the app.
@@ -60,14 +69,20 @@ public final class PasteCoordinator {
     /// pasteboard and a stubbed frontmost app instead of mutating the user's real clipboard
     /// or depending on the live workspace. `onPasteboardWrite` reports the changeCount our
     /// own write produced so the poller can skip re-capturing it (default no-op for tests).
+    /// `accessibilityGranted` and `sendKeystroke` are the fix-09 S2 seams: tests pin the
+    /// hide-before-keystroke ordering without posting a real ⌘V into the test runner.
     public init(
         pasteboard: NSPasteboard = .general,
         frontmost: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
-        onPasteboardWrite: @escaping (Int) async -> Void = { _ in }
+        onPasteboardWrite: @escaping (Int) async -> Void = { _ in },
+        accessibilityGranted: @escaping () -> Bool = { AccessibilityPermission.isGranted },
+        sendKeystroke: @escaping @MainActor () -> AutoPasteResult = { AutoPaster.sendCommandV() }
     ) {
         self.pasteboard = pasteboard
         self.frontmost = frontmost
         self.onPasteboardWrite = onPasteboardWrite
+        self.accessibilityGranted = accessibilityGranted
+        self.sendKeystroke = sendKeystroke
     }
 
     /// Snapshot the app to paste back into. Ignore ourselves: when CopyNest is frontmost
@@ -88,9 +103,16 @@ public final class PasteCoordinator {
         // recent item, so a pasted OLDER clip reappears as a duplicate).
         await onPasteboardWrite(writtenChangeCount)
         guard autoPasteEnabled else { return .disabled }
+        // The grant is checked BEFORE the hide hook: on .notPermitted the panel must stay
+        // open to show the Accessibility hint, so nothing may be hidden or activated first.
+        guard accessibilityGranted() else { return .notPermitted }
+        // fix-09 S2: release the panel BEFORE the keystroke. The nonactivating panel holds
+        // key focus without activating CopyNest, so a ⌘V posted while it is up lands in the
+        // panel (system beep), never the target app.
+        onBeforeKeystroke?()
         await restoreActiveApp()
         try? await Task.sleep(nanoseconds: 60_000_000) // 60 ms: let focus settle (§4.5).
-        return AutoPaster.sendCommandV()
+        return sendKeystroke()
     }
 
     /// Copy-without-pasting (ui-07): place the request on the pasteboard with the same

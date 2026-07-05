@@ -436,10 +436,15 @@ public final class HistoryPanelViewModel: ObservableObject {
         guard !isLocked, let id = rowID else { return }
         if revealedContent[id] != nil {
             revealedContent[id] = nil
+            select(id)                // focus follows the row being re-masked (fix-09 follow-up)
             return
         }
         guard let row = allRows.first(where: { $0.id == id }), isSecretShaped(row)
         else { return }               // non-secret rows have nothing to reveal
+        // Focus follows the eye press at once (not after auth), so the row highlights while the
+        // auth sheet is up. View state only: the selection's detail loads through the masked
+        // Core gate, so selecting a secret never decrypts anything.
+        select(id)
         revealTask?.cancel()
         revealTask = Task { [weak self] in
             guard let self else { return }

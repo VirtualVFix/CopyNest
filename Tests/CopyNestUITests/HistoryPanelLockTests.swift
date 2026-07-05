@@ -591,6 +591,52 @@ final class HistoryPanelLockTests: XCTestCase {
         XCTAssertEqual(vm.revealedContent.count, 1, "only one secret is ever revealed at a time")
     }
 
+    // 16c. fix-09 follow-up: pressing the eye (show OR hide) also moves the selection to that
+    // row, so keyboard focus follows the row the user is acting on. On the reveal path the
+    // selection moves at once (on press, not after auth resolves), so the row highlights while
+    // the auth sheet is up; the hide path is instant and follows too. A pure view-state change:
+    // selecting never reveals content (the detail re-derives through the masked Core gate).
+    func testToggleRevealMovesSelectionToTheRow() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let plain = try await insertTextItem("ordinary note", into: store, crypto: crypto)
+        let secret = try await insertCredentialItem("ghp_focusfollowsrow00000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(plain)
+        XCTAssertEqual(vm.selectedID, plain, "precondition: another row is selected")
+
+        vm.toggleReveal(rowID: secret)
+        XCTAssertEqual(vm.selectedID, secret, "pressing the eye focuses its row immediately, before auth resolves")
+        await vm.revealTask?.value
+        XCTAssertNotNil(vm.revealedContent[secret], "the reveal itself still lands")
+
+        vm.select(plain)
+        vm.toggleReveal(rowID: secret)         // hide: instant, unprompted
+        XCTAssertEqual(vm.selectedID, secret, "pressing hide focuses its row too")
+        XCTAssertNil(vm.revealedContent[secret], "the hide still re-masks")
+    }
+
+    // 16d. The focus-follow does NOT fire on the no-op paths: a non-secret row (no eye is
+    // rendered; a stray ⌘R must not yank selection) and a locked VM leave the selection alone.
+    func testToggleRevealNoOpPathsLeaveSelectionAlone() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let a = try await insertTextItem("row a", into: store, crypto: crypto)
+        let b = try await insertTextItem("row b", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(a)
+
+        vm.toggleReveal(rowID: b)              // non-secret: nothing to reveal
+        XCTAssertEqual(vm.selectedID, a, "a no-op reveal on a non-secret row moves no focus")
+
+        vm.toggleReveal(rowID: UUID())         // unknown id: the row-exists guard short-circuits
+        XCTAssertEqual(vm.selectedID, a, "an unknown row id moves no focus")
+
+        vm.setLocked(true)                     // wipes selection with the rest
+        vm.toggleReveal(rowID: b)
+        XCTAssertNil(vm.selectedID, "a locked toggle changes nothing")
+    }
+
     // 17. A reload prunes revealed entries for rows that departed (expired/deleted), so no
     // orphaned plaintext outlives its row.
     func testReloadPrunesRevealedForDepartedRows() async throws {
