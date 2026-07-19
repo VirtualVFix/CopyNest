@@ -57,7 +57,20 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// non-secret row; nil when nothing is selected, the pane is off with no peek, or the
     /// selected row went away. Every close/flip/expiry path nils it.
     @Published public var detail: ItemDetail?
-    @Published public var isMaskedForRecording: Bool = false
+    /// fix-11 D7: on a false->true flip (recording starts), drop any already-revealed plaintext
+    /// and cancel an in-flight reveal. The reveal guard (`!isMaskedForRecording`) only stops
+    /// reveals that BEGIN during recording; one already past it, awaiting its decrypt, would
+    /// otherwise land fresh plaintext into the slot after the flip. `detail` is intentionally
+    /// NOT touched here: the render shims already mask it on-air (recording is an on-screen
+    /// event, not a heap event), and the reveal slot is special only because it exists solely by
+    /// explicit consent. Recording end changes nothing -- the user re-reveals with fresh consent.
+    @Published public var isMaskedForRecording: Bool = false {
+        didSet {
+            guard isMaskedForRecording, !oldValue else { return }
+            revealTask?.cancel()
+            revealedContent = [:]
+        }
+    }
     /// ui-18: the Listed slice (Active ∪ Snoozed) shown as banners above the list, fed by an
     /// AppDelegate subscription to the NoticeCenter (like `isMaskedForRecording`). One banner per
     /// notice; empty = no banners. Replaces ui-12's single `notice`.
@@ -86,6 +99,15 @@ public final class HistoryPanelViewModel: ObservableObject {
     @Published public var displayMode: PanelDisplayMode = .full
     /// View settings the panel renders from. The Settings View tab and the panel's
     /// own view-options popover both edit this; changes re-render the panel live.
+    /// fix-11 review BLOCKER (finding 1): true from `panelDidHide` until the next open re-derives
+    /// state (`requestOpen`/`onAppear`, `openPanel`'s two-call reopen sequence). Guards the two
+    /// decrypt entry points (`loadDetail`, `refreshDetailForSelection`) so a Combine sink that
+    /// fires AFTER hide -- `wipeTransientContent`'s `searchText = ""` re-arms the debounced
+    /// `$searchText` sink, which widens back to `allRows` ~120 ms later -- cannot land a fresh
+    /// decrypt into a hidden panel via the nil-selection fallback in `apply`. Keyed on
+    /// hidden-ness, not on `detailTask` presence (finding 4 owns that), so a real reopen still
+    /// re-derives the detail: reopen clears this BEFORE the reload runs.
+    @Published public private(set) var isPanelHidden: Bool = false
     @Published public var settings: AppSettings {
         didSet {
             // Live-apply the quick-strip toggle: flipping it (popover or Settings) snaps
@@ -122,6 +144,10 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// "within ~1 s" allowance. Internal so tests compute the expected date.
     static let expiryReloadSlack: TimeInterval = 0.1
     private let authGate: AuthGating?
+    /// fix-11 review finding 2: how `toggleReveal` reads the bypass-mask content. Defaults to
+    /// `query` itself (an `HistoryQuery` actor already conforms); tests inject a fake that parks
+    /// the call to pin the post-decrypt re-check. See `RevealBypassing`.
+    private let revealBypass: RevealBypassing
     /// feature-16 seam: the reveal logs a metadata-only "Revealed a credential" line (no content,
     /// no row id). Injected, defaulted nil, like the capture/watcher paths.
     private let appLog: AppLogging?
@@ -186,6 +212,10 @@ public final class HistoryPanelViewModel: ObservableObject {
         cache.countLimit = 300
         return cache
     }()
+    /// fix-11 D8: the in-memory FTS5 haystack (non-secret, mask-gated, 16 K/row) intentionally
+    /// SURVIVES a plain hide -- only the needle (`searchText`, which may itself be a secret
+    /// being typed) drops there. The haystack dies on lock (`lockNow` -> `searchIndex.wipe()`,
+    /// rebuild gated behind auth).
     private let searchIndex: SearchIndexing?
     /// The search-matched superset of `rows` (category filter not yet applied);
     /// `count(for:)` reads it so the pills show live per-category counts of the
@@ -206,6 +236,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         scheduleReload: @escaping ExpiryReloadScheduler = HistoryPanelViewModel.systemExpiryScheduler,
         searchIndex: SearchIndexing? = nil,
         authGate: AuthGating? = nil,
+        revealBypass: RevealBypassing? = nil,
         onClose: @escaping () -> Void = {},
         onSettingsChange: @escaping (AppSettings) -> Void = { _ in },
         onPaste: @escaping (UUID, Bool, TransformID?) -> Void = { _, _, _ in },
@@ -227,6 +258,7 @@ public final class HistoryPanelViewModel: ObservableObject {
         self.scheduleReload = scheduleReload
         self.searchIndex = searchIndex
         self.authGate = authGate
+        self.revealBypass = revealBypass ?? query
         self.onClose = onClose
         self.onSettingsChange = onSettingsChange
         self.onPaste = onPaste
@@ -336,6 +368,21 @@ public final class HistoryPanelViewModel: ObservableObject {
         }
     }
 
+    /// fix-11 Fable re-review MINOR: `AppDelegate.buildPanelIfNeeded` calls this once, right
+    /// after construction, for every VM it builds -- including the headless one-tap-paste path
+    /// (`pasteClip`) that calls `reload()` without ever showing the panel. Without it, a fresh
+    /// VM's `isPanelHidden` defaults false, so `apply`'s nil-selection fallback on that first
+    /// `reload()` would decrypt the newest row's detail into a panel nothing ever displays. Kept
+    /// separate from `isPanelHidden`'s declaration-time default (rather than defaulting it to
+    /// true there) because a large slice of the VM's own unit tests construct a VM directly and
+    /// assert on `reload()`-driven detail load without simulating an open -- flipping the default
+    /// would defeat that whole test class rather than fixing the one caller that actually skips
+    /// the open. `requestOpen()`/`onAppear()` -- always called before any REAL show -- clear the
+    /// flag immediately after, so this only ever gates the never-shown case.
+    public func markNeverOpened() {
+        isPanelHidden = true
+    }
+
     /// The mode a fresh open (from closed) should start in: strip iff quick-strip is on.
     public func openModeForCurrentSettings() -> PanelDisplayMode {
         settings.quickStripMode ? .strip : .full
@@ -346,8 +393,15 @@ public final class HistoryPanelViewModel: ObservableObject {
     /// settings. The app calls this before show, so the panel re-derives its mode on
     /// every open rather than remembering a prior expand. Unlock restores the settings
     /// mode via requestUnlock.
+    ///
+    /// fix-11 review finding 1: also clears `isPanelHidden`. `openPanel` calls this BEFORE
+    /// `onAppear()` (whose `reload()` is the re-derive finding 4 depends on), so clearing here
+    /// guarantees the flag is already false by the time that reload runs. `onAppear` clears it
+    /// too, so either reopen entry point alone is enough (a test, or a future caller, may drive
+    /// only one of the two).
     public func requestOpen() {
         displayMode = isLocked ? .full : openModeForCurrentSettings()
+        isPanelHidden = false
     }
 
     /// The app sets the lock state on EVERY open and on lockNow. Locking wipes:
@@ -361,25 +415,42 @@ public final class HistoryPanelViewModel: ObservableObject {
         wipeInMemoryPlaintext()
     }
 
-    /// Every in-memory plaintext holder the VM owns, dropped in one place (the
-    /// feature-05 wipe list). In-flight tasks are cancelled FIRST so a late result
-    /// cannot repopulate a wiped field.
-    private func wipeInMemoryPlaintext() {
+    /// fix-11 D4: cancels every task that could still land plaintext into a wiped surface,
+    /// THEN drops the transient content holders. Shared by hide (`panelDidHide`) and lock
+    /// (`wipeInMemoryPlaintext`); the row arrays and `lastTransformID` are NOT here -- hide
+    /// deliberately keeps them (Decision 5), only lock wipes them.
+    ///
+    /// fix-11 review finding 4: cancelling `detailTask` is not enough -- it must also be NILED,
+    /// or `reloadClearedOpenDetail`'s `detailTask == nil` guard sees the stale (cancelled but
+    /// non-nil) handle on the next reload and refuses to re-derive the detail, leaving a pane-on
+    /// reopen blank until the selection moves. Paired with finding 1's `isPanelHidden` guard on
+    /// `loadDetail`, so nil-ing this here cannot let a hidden-panel reload decrypt early: the
+    /// guard is keyed on hidden-ness, not on this handle.
+    private func wipeTransientContent() {
         detailTask?.cancel()
+        detailTask = nil
         searchTask?.cancel()
         revealTask?.cancel()
         openURLTask?.cancel()
         pasteGateTask?.cancel()
-        unlockTask?.cancel(); unlockTask = nil   // a resolving gate must not unlock a wiped panel
         detail = nil
         peekedID = nil
         revealedContent = [:]
+        searchText = ""               // a typed needle can itself be sensitive (feature-03 rule)
         imageThumbnailCache.removeAllObjects()
+    }
+
+    /// Every in-memory plaintext holder the VM owns, dropped in one place (the feature-05 wipe
+    /// list, extended by fix-11 D4): `wipeTransientContent()` plus the lock-only extras -- the
+    /// row arrays (mask-gated previews, kept on a plain hide per Decision 5, but not through a
+    /// lock), the pending unlock task, the selection, and the session's last-used transform.
+    private func wipeInMemoryPlaintext() {
+        wipeTransientContent()
+        unlockTask?.cancel(); unlockTask = nil   // a resolving gate must not unlock a wiped panel
         allRows = []
         rows = []
         searchMatchedRows = []
         selectedID = nil
-        searchText = ""               // a typed needle can itself be sensitive (feature-03 rule)
         lastTransformID = nil         // session state: the ⌥⌘↩ memory drops on lock like the rest
     }
 
@@ -452,10 +523,23 @@ public final class HistoryPanelViewModel: ObservableObject {
                 guard await self.authenticate(reason: "reveal a stored credential")
                 else { return }       // fail closed; revealedContent stays empty
             }
-            guard !Task.isCancelled, !self.isLocked,
-                  let text = try? await self.query.revealContentBypassingMask(for: id, now: self.now()),
+            // fix-11 D7: refuse to store fresh plaintext when a recording is active. The didSet
+            // cancels a reveal that was in flight when recording STARTED, but a reveal begun AFTER
+            // it started (the eye/⌘R stay live during a recording) sees no flip, so this guard --
+            // checked before the decrypt, mirroring `!self.isLocked` -- is what keeps the slot empty
+            // and prevents the secret re-appearing on screen the instant recording ends.
+            guard !Task.isCancelled, !self.isLocked, !self.isMaskedForRecording,
+                  let text = try? await self.revealBypass.revealContentBypassingMask(for: id, now: self.now()),
                   !text.isEmpty
             else { return }
+            // fix-11 review finding 2: re-check the SAME three conditions again, immediately
+            // before the store and main-actor-synchronous with it. The guard above runs BEFORE
+            // the decrypt suspends; a lock, a recording start, or a hide can land while it's
+            // parked in the actor's DB read, and without this second check the resumed
+            // continuation would store fresh plaintext into a slot the intervening state change
+            // was supposed to keep empty (mirrors the post-await `!Task.isCancelled, !self.isLocked`
+            // re-check `openLinkRow` already does after ITS decrypt).
+            guard !Task.isCancelled, !self.isLocked, !self.isMaskedForRecording else { return }
             // fix-09 #4: one secret revealed at a time -- an overwrite, not an additive insert,
             // so revealing a second secret re-masks whatever was showing before it.
             self.revealedContent = [id: text]
@@ -631,6 +715,10 @@ public final class HistoryPanelViewModel: ObservableObject {
 
     public func onAppear() {
         idleLockHandle = nil          // the panel is in use; idle starts at the next hide
+        // fix-11 review finding 1: the other reopen entry point (see requestOpen) -- cleared
+        // BEFORE the reload below, so the reload's re-derive (finding 4) is never blocked by a
+        // stale "hidden" flag on a panel that is, in fact, back open.
+        isPanelHidden = false
         guard !isLocked else { return }   // nothing decrypts until auth (ux #9)
         Task { await reload() }
     }
@@ -664,15 +752,27 @@ public final class HistoryPanelViewModel: ObservableObject {
 
     /// Pane on: (re)load the detail for the current selection. Pane off (and no peek,
     /// which the callers guarantee): drop it.
+    ///
+    /// fix-11 review finding 1: also refuses while `isPanelHidden` -- a hidden panel has nothing
+    /// to show a detail TO, and `selectedID`'s didSet (which calls this) can still fire after
+    /// hide via the debounced-search cascade (see `loadDetail`'s guard). Falls through to
+    /// `clearDetail()`, exactly the "nothing to show" branch below, so a hidden panel always
+    /// ends up with no detail rather than a stale one.
     private func refreshDetailForSelection() {
-        guard settings.previewPaneEnabled, let id = selectedID else {
+        guard !isPanelHidden, settings.previewPaneEnabled, let id = selectedID else {
             clearDetail()
             return
         }
         loadDetail(for: id)
     }
 
+    /// fix-11 review finding 1: refuses while `isPanelHidden` -- the SECOND decrypt entry point
+    /// (`showDetails`/`togglePeek`/`reloadClearedOpenDetail` all funnel here too), so the guard
+    /// holds even for a caller that reaches this directly rather than through
+    /// `refreshDetailForSelection`. A real reopen clears the flag before `reload()` runs
+    /// (`requestOpen`/`onAppear`), so this never blocks the legitimate re-derive (finding 4).
     func loadDetail(for id: UUID) {
+        guard !isPanelHidden else { return }
         detailTask?.cancel()
         detailTask = Task { [weak self] in
             guard let self else { return }
@@ -855,21 +955,30 @@ public final class HistoryPanelViewModel: ObservableObject {
         }
     }
 
-    /// The app calls this when the panel window hides. Cancels the pending expiry
-    /// reload so no timer survives a hidden panel; the next open's onAppear -> reload
-    /// re-derives it from fresh rows. Idempotent. `searchTask` is deliberately NOT
-    /// cancelled here: a search finishing against a hidden panel only writes VM state
-    /// nothing renders, and the next open refilters anyway (same rationale as the
-    /// fix-03 fire race). Revealed plaintext re-masks on close (ux #8); the idle
-    /// auto-lock is armed at `now + idleLockSeconds` (0 = Never, and never on an
-    /// already-locked panel) via the same injected scheduler as the expiry reload.
+    /// The app calls this when the panel window hides. Cancels the pending expiry reload (no
+    /// timer survives a hidden panel) and the pending unlock, then wipes the full transient
+    /// content tier via `wipeTransientContent()` (fix-11 D4). That now also cancels `detailTask`
+    /// and `searchTask`, so a hide mid-load or mid-search can no longer let a late result land
+    /// plaintext (or a typed needle) into a hidden panel.
+    ///
+    /// Deliberately KEEPS `rows`/`allRows`/`searchMatchedRows`, `selectedID`, and
+    /// `lastTransformID` (fix-11 D5): the row arrays hold only mask-gated preview strings, the
+    /// same exposure class the popover model carries, and clearing them on every hide (hide
+    /// fires on every paste) would blank the list on every reopen for no secret gained.
+    /// `selectedID` is metadata; the pane re-derives its detail on reopen through the gated
+    /// `loadDetail`. Lock is the structural wipe for those; the idle auto-lock armed below is
+    /// the backstop that converts "hidden and idle" into "locked and wiped". Idempotent.
+    ///
+    /// fix-11 review finding 1: sets `isPanelHidden` FIRST, before the wipe -- `wipeTransientContent`
+    /// clears `searchText`, which re-arms the debounced `$searchText` Combine sink. When that sink
+    /// fires later (the panel now hidden), the guard on `loadDetail`/`refreshDetailForSelection`
+    /// must already be up, or the nil-selection fallback in `apply` could decrypt a fresh detail
+    /// into this now-hidden VM.
     public func panelDidHide() {
+        isPanelHidden = true
         expiryReloadHandle = nil
-        revealedContent = [:]         // revealed plaintext re-masks on close (ux #8)
-        revealTask?.cancel()
-        openURLTask?.cancel()
-        pasteGateTask?.cancel()
         unlockTask?.cancel()          // ⎋ during the auth sheet: drop the pending unlock
+        wipeTransientContent()
         let idle = TimeInterval(settings.idleLockSeconds)
         idleLockHandle = (idle > 0 && !isLocked)
             ? scheduleReload(now().addingTimeInterval(idle)) { [weak self] in self?.onIdleLock() }

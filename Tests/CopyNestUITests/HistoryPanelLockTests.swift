@@ -75,6 +75,26 @@ final class HistoryPanelLockTests: XCTestCase {
         }
     }
 
+    /// A `RevealBypassing` whose `revealContentBypassingMask` SUSPENDS until the test releases it,
+    /// so a reveal can be observed genuinely parked mid-DECRYPT (as opposed to `BlockingAuthGate`,
+    /// which parks mid-AUTH). Mirrors `HistoryPanelSearchTests.BlockingSearchIndex`. `@MainActor`,
+    /// all access on the main actor where the VM's revealTask awaits it.
+    @MainActor
+    final class BlockingRevealBypass: RevealBypassing, @unchecked Sendable {
+        var result: String?
+        private var continuation: CheckedContinuation<String?, Never>?
+        var isWaiting: Bool { continuation != nil }
+        init(result: String? = nil) { self.result = result }
+        func revealContentBypassingMask(for id: UUID, now: Date) async -> String? {
+            await withCheckedContinuation { continuation = $0 }
+        }
+        func release() {
+            let c = continuation
+            continuation = nil
+            c?.resume(returning: result)
+        }
+    }
+
     /// A multi-slot gate: appends every in-flight call's continuation to an array instead of
     /// holding just one, so two OVERLAPPING `authenticate` calls (e.g. a reveal's and a
     /// different row's gated-paste, which live in separate task slots) can both be parked at
@@ -166,7 +186,8 @@ final class HistoryPanelLockTests: XCTestCase {
         onUnlock: @escaping () -> Void = {},
         onIdleLock: @escaping () -> Void = {},
         onPaste: @escaping (UUID, Bool) -> Void = { _, _ in },
-        appLog: AppLogging? = nil
+        appLog: AppLogging? = nil,
+        revealBypass: RevealBypassing? = nil
     ) throws -> (
         vm: HistoryPanelViewModel, store: ClipStore, query: HistoryQuery,
         crypto: CryptoBox, clock: MutableClock, spy: ExpirySchedulerSpy
@@ -182,6 +203,7 @@ final class HistoryPanelLockTests: XCTestCase {
             now: { clock.now },
             scheduleReload: { spy.schedule($0, $1) },
             authGate: gate,
+            revealBypass: revealBypass,
             onPaste: { id, asPlain, _ in onPaste(id, asPlain) },
             onUnlock: onUnlock,
             onIdleLock: onIdleLock,
@@ -259,6 +281,41 @@ final class HistoryPanelLockTests: XCTestCase {
             id: id, body: body, formats: [], sourceAppName: nil, sourceBundleID: nil,
             capturedAt: base, expiresAt: nil, byteSize: 0
         )
+    }
+
+    /// Inserts an image item so a thumbnail-cache test has a non-text row. Mirrors
+    /// `HistoryPanelViewModelTests.insertImageItem`; duplicated here because `private` helpers
+    /// don't cross file boundaries even within the same test target.
+    @discardableResult
+    private func insertImageItem(
+        into store: ClipStore,
+        crypto: CryptoBox,
+        bytes: Data
+    ) async throws -> UUID {
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: .image,
+            byteSize: bytes.count,
+            contentHash: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }),
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        return item.id
+    }
+
+    /// Real, decodable PNG bytes (a small solid swatch) so `thumbnail(for:)` produces and
+    /// caches a thumbnail. Mirrors `HistoryPanelViewModelTests.realPNGBytes`.
+    private static func realPNGBytes() -> Data {
+        let image = NSImage(size: NSSize(width: 4, height: 4))
+        image.lockFocus()
+        NSColor.red.drawSwatch(in: NSRect(x: 0, y: 0, width: 4, height: 4))
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else {
+            return Data()
+        }
+        return png
     }
 
     private func credentialSettings(
@@ -1199,6 +1256,436 @@ final class HistoryPanelLockTests: XCTestCase {
         vm.pasteRow(id: credID, asPlainText: false)
 
         XCTAssertFalse(pasted, "the panel-level lock from the seed wins even with the credential gate off")
+    }
+
+    // MARK: - fix-11: hide wipes content
+
+    // 40. Hide wipes the pane's decrypted detail + the search needle, WITH the preview pane on
+    // (detail follows selectedID).
+    func testPanelDidHideClearsDetailAndSearchTextPaneOn() async throws {
+        var paneOn = AppSettings.default
+        paneOn.previewPaneEnabled = true
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOn)
+        let id = try await insertTextItem("pane detail body", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(id)
+        await vm.detailTask?.value
+        vm.searchText = "needle"
+        XCTAssertNotNil(vm.detail, "precondition: the pane loaded a detail")
+
+        vm.panelDidHide()
+
+        XCTAssertNil(vm.detail, "hide wipes the pane's decrypted detail")
+        XCTAssertNil(vm.peekedID)
+        XCTAssertEqual(vm.searchText, "", "hide drops the search needle (it may itself be a secret being typed)")
+    }
+
+    // 41. Hide wipes the peeked detail and closes the peek, WITH the preview pane off (the
+    // pane-off Space surface).
+    func testPanelDidHideClearsDetailAndPeekPaneOff() async throws {
+        var paneOff = AppSettings.default
+        paneOff.previewPaneEnabled = false
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOff)
+        let id = try await insertTextItem("peeked body", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(id)
+        vm.togglePeek()
+        await vm.detailTask?.value
+        XCTAssertNotNil(vm.detail, "precondition: the peek loaded a detail")
+        XCTAssertEqual(vm.peekedID, id)
+
+        vm.panelDidHide()
+
+        XCTAssertNil(vm.detail, "hide wipes the peeked detail")
+        XCTAssertNil(vm.peekedID, "hide closes the peek")
+    }
+
+    // 42. Hide cancels an in-flight detail load -- closes the hide-mid-load hole: a hide can no
+    // longer let a late detailTask land plaintext into a hidden panel. Mirrors test 2
+    // (`testLockCancelsInFlightDetailLoad`) via `panelDidHide` instead of `setLocked(true)`.
+    func testPanelDidHideCancelsInFlightDetailLoad() async throws {
+        var paneOn = AppSettings.default
+        paneOn.previewPaneEnabled = true
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOn)
+        let id = try await insertTextItem("detail body", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.select(id)                 // starts a detail load
+        let task = vm.detailTask
+        vm.panelDidHide()             // cancels it before it can publish
+        await task?.value
+
+        XCTAssertNil(vm.detail, "a late detail result cannot repopulate a wiped field after hide")
+    }
+
+    // 43. Hide clears the decoded-thumbnail cache: decoded image plaintext keyed by row id
+    // must not survive a hide indefinitely (idleLockSeconds can be 0 = Never).
+    func testPanelDidHideClearsThumbnailCache() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true))
+        let id = try await insertImageItem(into: store, crypto: crypto, bytes: Self.realPNGBytes())
+        await vm.reload()
+        let row = try XCTUnwrap(vm.rows.first(where: { $0.id == id }))
+        let thumb = await vm.thumbnail(for: row)
+        XCTAssertNotNil(thumb, "precondition: the image decoded and was cached")
+        XCTAssertNotNil(vm.cachedThumbnail(for: id), "precondition: the thumbnail is in the cache")
+
+        vm.panelDidHide()
+
+        XCTAssertNil(vm.cachedThumbnail(for: id), "hide clears the decoded thumbnail cache")
+    }
+
+    // 44. fix-11 D5: hide deliberately KEEPS rows/allRows/searchMatchedRows -- mask-gated
+    // preview strings, the same exposure class the popover model carries. Clearing them on
+    // every hide (hide fires on every paste) would blank the list on every reopen for no secret
+    // gained; lock is the structural wipe, the idle auto-lock is the backstop.
+    func testPanelDidHideKeepsRows() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true))
+        try await insertTextItem("stays visible", into: store, crypto: crypto)
+        try await insertCredentialItem("ghp_staysmaskedbutlisted00000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+        XCTAssertEqual(vm.rows.count, 2, "precondition: rows populated")
+
+        vm.panelDidHide()
+
+        XCTAssertEqual(vm.rows.count, 2, "hide keeps rows -- mask-gated previews, not raw plaintext")
+        XCTAssertEqual(vm.count(for: .all), 2, "hide keeps searchMatchedRows too")
+        XCTAssertNotNil(vm.newestRowID, "hide keeps allRows (newestRowID still resolves)")
+    }
+
+    // 45. fix-11 D7: a false->true flip of isMaskedForRecording clears any already-revealed
+    // plaintext AND cancels an in-flight reveal, so a reveal resolving DURING a recording
+    // cannot land fresh plaintext into the slot after the flag flipped.
+    func testRecordingStartClearsRevealedContentAndCancelsInFlightReveal() async throws {
+        let gate = BlockingAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let already = try await insertCredentialItem("ghp_alreadyrevealed00000000000000000000", into: store, crypto: crypto)
+        let inFlight = try await insertCredentialItem("ghp_inflightreveal000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: already)
+        while !gate.isWaiting { await Task.yield() }
+        gate.release()
+        await vm.revealTask?.value
+        XCTAssertNotNil(vm.revealedContent[already], "precondition: a secret is currently revealed")
+
+        vm.toggleReveal(rowID: inFlight)         // a SECOND reveal, parked mid-auth
+        while !gate.isWaiting { await Task.yield() }
+        let parkedReveal = vm.revealTask
+
+        vm.isMaskedForRecording = true           // the false->true flip: the recording-start gap (D7)
+
+        XCTAssertTrue(vm.revealedContent.isEmpty, "recording start clears the already-revealed plaintext")
+
+        gate.release()
+        await parkedReveal?.value
+
+        XCTAssertTrue(vm.revealedContent.isEmpty,
+                     "the in-flight reveal, cancelled by the recording flip, must not store fresh plaintext")
+    }
+
+    // 46. fix-11 D7 (residual gap the didSet does NOT cover): a reveal STARTED while recording is
+    // ALREADY active must store nothing. The didSet only clears on the false->true FLIP; it never
+    // fires for a reveal begun after recording started, and the eye / ⌘R stay live during a
+    // recording (HistoryPanelView gates them on `!isLocked`, not on the recording flag). Without a
+    // guard on the reveal path the plaintext lands in the slot, sits masked on-air, then RE-APPEARS
+    // on screen the instant recording ends (the didSet does not fire on true->false) -- a secret
+    // shown with no fresh consent, contradicting D7's "recording end changes nothing; the user
+    // re-reveals with fresh consent".
+    func testRevealWhileRecordingActiveStoresNothing() async throws {
+        let gate = FakeAuthGate(result: true)
+        let token = "ghp_revealduringrecording000000000000000"
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem(token, into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.isMaskedForRecording = true            // recording already active before the reveal starts
+        vm.toggleReveal(rowID: id)                // the eye / ⌘R are still live during a recording
+        await vm.revealTask?.value
+
+        XCTAssertTrue(vm.revealedContent.isEmpty,
+                     "a reveal resolving while recording is active must not store plaintext into the slot")
+        XCTAssertNil(vm.revealedContent[id])
+    }
+
+    // 47. The didSet is one-directional: a true->false flip (recording ends) is a structural no-op
+    // (the `guard isMaskedForRecording` fails), so it neither re-fetches nor resurrects a slot the
+    // start-of-recording flip cleared. A repeated true->true is likewise a no-op (`guard !oldValue`).
+    func testRecordingEndDoesNotResurrectRevealedContent() async throws {
+        let gate = FakeAuthGate(result: true)
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate)
+        let id = try await insertCredentialItem("ghp_clearedthenrecordingends00000000000", into: store, crypto: crypto)
+        await vm.reload()
+        vm.toggleReveal(rowID: id)
+        await vm.revealTask?.value
+        XCTAssertNotNil(vm.revealedContent[id], "precondition: a secret is revealed")
+
+        vm.isMaskedForRecording = true            // false->true: clears the slot (test 45)
+        XCTAssertTrue(vm.revealedContent.isEmpty, "precondition: recording start cleared the slot")
+        vm.isMaskedForRecording = true            // true->true: structural no-op, nothing changes
+        vm.isMaskedForRecording = false           // true->false: must NOT resurrect the cleared slot
+
+        XCTAssertTrue(vm.revealedContent.isEmpty, "recording end resurrects no plaintext (the user re-reveals)")
+    }
+
+    // 48. fix-11 D4: the decoded-thumbnail cache clear lives in the SHARED wipeTransientContent, so
+    // LOCK clears it too, not just hide (test 43). The lock-completeness test 1 seeds no image, so
+    // this pins the thumbnail leg of the lock superset explicitly.
+    func testSetLockedClearsThumbnailCache() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true))
+        let id = try await insertImageItem(into: store, crypto: crypto, bytes: Self.realPNGBytes())
+        await vm.reload()
+        let row = try XCTUnwrap(vm.rows.first(where: { $0.id == id }))
+        _ = await vm.thumbnail(for: row)
+        XCTAssertNotNil(vm.cachedThumbnail(for: id), "precondition: the thumbnail is cached")
+
+        vm.setLocked(true)
+
+        XCTAssertNil(vm.cachedThumbnail(for: id), "lock clears the decoded thumbnail cache via the shared helper")
+    }
+
+    // 49. Lock-then-hide ordering: `panelDidHide` on an already-locked panel keeps everything wiped
+    // and arms NO idle lock (the `!isLocked` guard on the idle arming). Pins that the fix-11
+    // restructure of panelDidHide preserved the never-arm-when-locked rule.
+    func testPanelDidHideOnLockedPanelArmsNoIdleLock() async throws {
+        let (vm, store, _, crypto, _, spy) = try makeVM(gate: FakeAuthGate(result: true),
+                                                        settings: credentialSettings(idleSeconds: 300))
+        try await insertTextItem("row", into: store, crypto: crypto)
+        await vm.reload()
+        vm.setLocked(true)
+        XCTAssertTrue(vm.rows.isEmpty, "precondition: lock wiped the rows")
+
+        vm.panelDidHide()
+
+        XCTAssertTrue(spy.scheduledDates.isEmpty, "a hide on an already-locked panel arms no idle lock")
+        XCTAssertTrue(vm.rows.isEmpty, "and leaves the locked panel wiped")
+    }
+
+    // 50. fix-11 D4: wipeTransientContent cancels pasteGateTask too, so a gated paste whose auth
+    // sheet is still up when the panel hides must NOT fire onPaste when the gate later resolves.
+    // The pasteGate leg of the five-task cancel set (mirror of test 34's revealTask, test 42's
+    // detailTask), all now funneling through the one shared helper.
+    func testPanelDidHideCancelsInFlightGatedPaste() async throws {
+        let gate = BlockingAuthGate(result: true)
+        var pasted = false
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: gate, onPaste: { _, _ in pasted = true })
+        let id = try await insertCredentialItem("ghp_hidecancelspaste00000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.pasteRow(id: id, asPlainText: false)
+        while !gate.isWaiting { await Task.yield() }
+        let task = vm.pasteGateTask
+
+        vm.panelDidHide()                 // cancels pasteGateTask via wipeTransientContent
+        gate.release()                    // auth resolves true only AFTER the hide
+        await task?.value
+
+        XCTAssertFalse(pasted, "a hide mid-auth cancels the gated paste; the late success must not fire onPaste")
+    }
+
+    // 51. wipeTransientContent is idempotent: a second hide with nothing left to wipe is a safe
+    // no-op (the holders are already nil/empty), so repeated hides never crash or resurrect content.
+    func testPanelDidHideIsIdempotent() async throws {
+        var paneOn = AppSettings.default
+        paneOn.previewPaneEnabled = true
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOn)
+        let id = try await insertTextItem("body", into: store, crypto: crypto)
+        await vm.reload()
+        vm.select(id)
+        await vm.detailTask?.value
+        vm.searchText = "needle"
+        XCTAssertNotNil(vm.detail, "precondition: a detail loaded")
+
+        vm.panelDidHide()
+        vm.panelDidHide()                 // second hide: nothing to wipe, must stay clean
+
+        XCTAssertNil(vm.detail)
+        XCTAssertNil(vm.peekedID)
+        XCTAssertEqual(vm.searchText, "")
+        XCTAssertTrue(vm.revealedContent.isEmpty)
+    }
+
+    // MARK: - fix-11 security review (BLOCKER + MAJOR): post-hide decrypt races
+
+    // 52. FINDING 1 (BLOCKER): wipeTransientContent sets searchText = "" as part of the hide wipe,
+    // which re-arms the debounced $searchText Combine sink. When that sink eventually fires (here
+    // simulated via `refilter`, the documented 120ms-debounce-bypass test seam -- see its doc
+    // comment), the nil-selection fallback in `apply` picks the newest row, and the resulting
+    // `selectedID` didSet used to decrypt a fresh detail straight into the now-HIDDEN panel.
+    // `isPanelHidden` must block both decrypt entry points until the next real open.
+    func testDebouncedRefilterAfterHideDoesNotDecryptIntoHiddenPanel() async throws {
+        var paneOn = AppSettings.default
+        paneOn.previewPaneEnabled = true
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOn)
+        try await insertTextItem("newest row body", into: store, crypto: crypto)
+        await vm.reload()
+        await vm.detailTask?.value
+        XCTAssertNotNil(vm.selectedID, "precondition: pane-on reload selected a row")
+        XCTAssertNotNil(vm.detail, "precondition: the pane loaded that row's detail")
+
+        // A needle matching nothing empties rows AND the selection via apply()'s nil-fallback.
+        vm.refilter(searchText: "no-such-needle-xyz", filter: .all)
+        await vm.searchTask?.value
+        XCTAssertNil(vm.selectedID, "precondition: the dead-end search cleared the selection")
+        XCTAssertNil(vm.detail, "precondition: nothing is selected, so nothing is shown")
+
+        vm.panelDidHide()          // wipeTransientContent sets searchText = "", re-arming the debounce
+        XCTAssertTrue(vm.isPanelHidden, "precondition: the panel is now hidden")
+
+        // Simulate the debounced sink finally firing with the emptied needle (production would
+        // deliver this ~120ms later via the Combine pipeline; refilter is the documented bypass).
+        vm.refilter(searchText: "", filter: vm.activeFilter)
+        let task = vm.detailTask
+        await task?.value
+
+        XCTAssertNil(vm.detail, "a post-hide debounce cascade must never decrypt into the hidden panel")
+    }
+
+    // 53. FINDING 4 (functional regression from the finding-1 fix's naive form): a plain
+    // hide -> reopen must RE-DERIVE the pane's detail, not leave it permanently blank.
+    // wipeTransientContent cancelled detailTask but never nilled it; reloadClearedOpenDetail
+    // guards on `detailTask == nil`, so it silently refused to reload on every reopen. Verifies
+    // the finding-1/finding-4 interaction: isPanelHidden (cleared by requestOpen, BEFORE the
+    // reload) does not itself block this legitimate re-derive.
+    func testPanelDidHideThenReopenRederivesDetailForPaneOnUser() async throws {
+        var paneOn = AppSettings.default
+        paneOn.previewPaneEnabled = true
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOn)
+        let id = try await insertTextItem("body that must come back", into: store, crypto: crypto)
+        await vm.reload()
+        await vm.detailTask?.value
+        XCTAssertNotNil(vm.detail, "precondition: the pane loaded a detail")
+
+        vm.panelDidHide()
+        XCTAssertNil(vm.detail, "precondition: hide wiped the detail")
+
+        // Simulate reopen deterministically: requestOpen (clears isPanelHidden) then the reload
+        // onAppear's `Task { await reload() }` performs -- awaited directly here instead of
+        // through the untracked Task onAppear spawns, mirroring how testReloadWhileLockedStaysEmpty
+        // treats a direct reload() as onAppear's guarded reload path (fix-03: awaitable, no sleeps).
+        vm.requestOpen()
+        XCTAssertFalse(vm.isPanelHidden, "precondition: requestOpen cleared the hidden flag")
+        await vm.reload()
+        await vm.detailTask?.value
+
+        XCTAssertNotNil(vm.detail, "a plain hide -> reopen must re-derive the pane detail, not leave it blank")
+        XCTAssertEqual(vm.detail?.id, id)
+    }
+
+    // MARK: - fix-11 Fable re-review MINOR: a never-opened VM must not decrypt on reload()
+
+    // 57. AppDelegate.pasteClip headless-builds the panel VM (buildPanelIfNeeded, which now
+    // calls markNeverOpened() right after construction) and calls reload() for a popover
+    // one-tap paste WITHOUT ever calling requestOpen()/onAppear() -- the panel is never shown.
+    // Pre-fix (no markNeverOpened() seam at all), `isPanelHidden` defaulted false for a fresh
+    // VM, so `apply`'s nil-selection fallback on this first `reload()` picked the newest row and
+    // its `selectedID` didSet decrypted that row's detail straight into a VM nothing ever
+    // displays -- reproduced below by simply omitting the markNeverOpened() call a caller would
+    // otherwise make. markNeverOpened() itself (called here exactly as buildPanelIfNeeded calls
+    // it) is the fix: a freshly built, never-opened VM must behave like a hidden one, and
+    // reload() must NOT populate `detail`.
+    func testFreshlyBuiltVMDoesNotDecryptDetailOnReloadWithoutAnOpen() async throws {
+        var paneOn = AppSettings.default
+        paneOn.previewPaneEnabled = true
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOn)
+        try await insertTextItem("newest row body", into: store, crypto: crypto)
+        vm.markNeverOpened()   // exactly what AppDelegate.buildPanelIfNeeded does post-construction
+
+        await vm.reload()
+        await vm.detailTask?.value
+
+        XCTAssertNotNil(vm.selectedID, "precondition: apply's nil-selection fallback still picks the newest row")
+        XCTAssertNil(vm.detail, "a never-opened VM must not decrypt a detail nothing ever shows")
+    }
+
+    // 58. Companion: the SAME reload(), after a real open via requestOpen() (the deterministic
+    // reopen pattern test 53 above documents), DOES populate detail -- proving requestOpen()
+    // clears exactly the flag markNeverOpened() sets, so the fix blocks only the never-opened
+    // case, not the legitimate build-then-open-then-reload path (buildPanelIfNeeded always calls
+    // markNeverOpened(); openPanel always calls requestOpen()/onAppear() before any real show).
+    func testOpenedVMDoesDecryptDetailOnReload() async throws {
+        var paneOn = AppSettings.default
+        paneOn.previewPaneEnabled = true
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true), settings: paneOn)
+        let id = try await insertTextItem("newest row body", into: store, crypto: crypto)
+        vm.markNeverOpened()   // buildPanelIfNeeded's post-construction seed
+
+        vm.requestOpen()       // openPanel's real-open entry point clears it again
+        await vm.reload()
+        await vm.detailTask?.value
+
+        XCTAssertEqual(vm.selectedID, id, "precondition: apply's nil-selection fallback picked the only row")
+        XCTAssertNotNil(vm.detail, "a real open must still decrypt the pane's detail")
+        XCTAssertEqual(vm.detail?.id, id)
+    }
+
+    // 54-56. FINDING 2 (MAJOR): the reveal's plaintext store must re-check isCancelled/isLocked/
+    // isMaskedForRecording IMMEDIATELY before the store, not just before the decrypt await. The
+    // pre-fix guard only checked those three facts BEFORE suspending in the decrypt; a state
+    // change landing while parked there resumed straight into an unconditional store. Gate OFF
+    // (requireTouchIDForCredentials = false) so the decrypt call is revealTask's ONLY suspension
+    // point, giving a clean single place to park.
+
+    private func revealRaceSettings() -> AppSettings {
+        var s = AppSettings.default
+        s.requireTouchIDForCredentials = false
+        return s
+    }
+
+    func testToggleRevealDoesNotStoreWhenRecordingStartsDuringDecrypt() async throws {
+        let bypass = BlockingRevealBypass(result: "ghp_racedbyrecording0000000000000000000")
+        let (vm, store, _, crypto, _, _) = try makeVM(
+            gate: nil, settings: revealRaceSettings(), revealBypass: bypass
+        )
+        let id = try await insertCredentialItem("ghp_placeholder0000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        while !bypass.isWaiting { await Task.yield() }
+
+        vm.isMaskedForRecording = true     // flips mid-decrypt, after the pre-await guard passed
+        bypass.release()
+        await vm.revealTask?.value
+
+        XCTAssertTrue(vm.revealedContent.isEmpty,
+                     "a recording flip mid-decrypt must drop the plaintext, not store it after the fact")
+    }
+
+    func testToggleRevealDoesNotStoreWhenLockedDuringDecrypt() async throws {
+        let bypass = BlockingRevealBypass(result: "ghp_racedbylock000000000000000000000000")
+        let (vm, store, _, crypto, _, _) = try makeVM(
+            gate: nil, settings: revealRaceSettings(), revealBypass: bypass
+        )
+        let id = try await insertCredentialItem("ghp_placeholder0000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        while !bypass.isWaiting { await Task.yield() }
+
+        vm.setLocked(true)                 // flips mid-decrypt
+        bypass.release()
+        await vm.revealTask?.value
+
+        XCTAssertTrue(vm.revealedContent.isEmpty,
+                     "a lock mid-decrypt must drop the plaintext, not store it after the fact")
+    }
+
+    func testToggleRevealDoesNotStoreWhenPanelHidesDuringDecrypt() async throws {
+        let bypass = BlockingRevealBypass(result: "ghp_racedbyhide000000000000000000000000")
+        let (vm, store, _, crypto, _, _) = try makeVM(
+            gate: nil, settings: revealRaceSettings(), revealBypass: bypass
+        )
+        let id = try await insertCredentialItem("ghp_placeholder0000000000000000000000000", into: store, crypto: crypto)
+        await vm.reload()
+
+        vm.toggleReveal(rowID: id)
+        while !bypass.isWaiting { await Task.yield() }
+
+        vm.panelDidHide()                  // flips mid-decrypt (cancels revealTask, among other things)
+        bypass.release()
+        await vm.revealTask?.value
+
+        XCTAssertTrue(vm.revealedContent.isEmpty,
+                     "a hide mid-decrypt must drop the plaintext, not store it after the fact")
     }
 }
 #endif

@@ -444,7 +444,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // a second lifecycle for a surface that's up for a few seconds.
         self.menuBar?.onPopoverWillShow = { [weak self] in
             self?.recordingDetector?.probeNow()
-            self?.refreshMenuBarCount()
+            // fix-11 D9: popover.isShown is still false at this instant (will-show, not shown
+            // yet), so the visibility gate needs the override -- without it this very feed would
+            // read as "closed" and fetch nothing.
+            self?.refreshMenuBarCount(popoverOpening: true)
             self?.pasteCoordinator?.rememberActiveApp()
         }
         // ui-18: the popover inbox + fallback-menu actions route through the same per-notice handler
@@ -482,10 +485,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// requireTouchIDOnOpen itself) -- locked collapses the fetch to `LIMIT 0` (zero decrypts,
     /// `HistoryQuery.recent` only decrypts a row it actually fetches) and feeds `isLocked: true`,
     /// so the popover renders its locked placeholder instead of previews (root causes F1, F3).
-    private func refreshMenuBarCount() {
+    ///
+    /// fix-11 D9: the fetch also collapses to `LIMIT 0` while the popover is CLOSED, so a capture
+    /// landing while nobody is looking at it no longer decrypts previews for a surface nobody can
+    /// see. `popoverOpening` covers the one instant `MenuBarController.isPopoverShown` is still
+    /// false (will-show); every other caller reads the live flag via the default `false`.
+    private func refreshMenuBarCount(popoverOpening: Bool = false) {
         guard let query = historyQuery else { return }
         let locked = popoverIsLocked
-        let recentLimit = PopoverLockPolicy.recentFetchLimit(isLocked: locked, configured: settings.menuRecentItemCount)
+        let popoverVisible = popoverOpening || menuBar?.isPopoverShown == true
+        let recentLimit = PopoverLockPolicy.recentFetchLimit(
+            isLocked: locked, popoverVisible: popoverVisible, configured: settings.menuRecentItemCount
+        )
         Task { [weak self] in
             let now = Date()
             let count = (try? await query.count(now: now)) ?? 0
@@ -497,12 +508,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             // race (capture-commit vs. panic lockNow), and OR-ing in the live state means a lock
             // that lands mid-flight always wins over a stale pre-lock delivery.
             let lockedNow = locked || self.popoverIsLocked
+            // fix-11 review finding 3: re-derive VISIBILITY at delivery too, the same way lock is
+            // re-derived above -- `popoverVisible` (used only to pick `recentLimit` before this
+            // Task started) can go stale if the user closes the popover while the fetch is in
+            // flight; without this re-check a feed that was visible at enqueue would still
+            // deliver decrypted previews into a model nobody can see anymore.
+            let visibleNow = self.menuBar?.isPopoverShown == true
             self.menuBar?.updateState(
                 itemCount: count,
                 paused: self.paused,
                 syncStatus: self.paused ? "Paused" : "Up to date",
                 isLocked: lockedNow,
-                recentClips: lockedNow ? [] : recent,
+                recentClips: (lockedNow || !visibleNow) ? [] : recent,
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
                 // Bug G: the popover switch reflects whether ANY screenshot capture is active.
                 screenshotCaptureEnabled: self.settings.captureClipboardImages || self.settings.screenshotAutoCaptureEnabled,
@@ -868,6 +885,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // before every show. The builder only constructs, so a build-via-paste (the popover's
         // gated path) doesn't touch hint/mode on a panel it never shows.
         self.panelVM = vm
+        // fix-11 Fable re-review MINOR: seed the fresh VM as never-opened. pasteClip can reach
+        // this builder and call reload() for a popover one-tap paste WITHOUT ever showing the
+        // panel; openPanel's own requestOpen()/onAppear() (called right after, on every real
+        // show) clear this immediately, so a legitimate open is unaffected.
+        vm.markNeverOpened()
         // fix-10 (Decision 2, belt and braces): seed the fresh VM locked whenever either auth
         // setting is on, so NO caller can ever meet a born-unlocked VM. pasteClip's own policy
         // check already routes to openPanel() before reaching this builder, but this closes the

@@ -56,6 +56,10 @@ struct HistoryRowView: View {
     var thumbnailProvider: ((HistoryRow) async -> NSImage?)? = nil
 
     @State private var isHovered = false
+    /// fix-11 D6: accepted residue. The panel window is built once and hidden via `orderOut`,
+    /// so this survives a plain hide even after the VM's `imageThumbnailCache` clears (no
+    /// `onDisappear` fires in a hidden retained hierarchy). Lock clears it structurally
+    /// (`rows = []` destroys this row's identity); do not add a per-view wipe hook for it.
     @State private var thumbnail: NSImage?
 
     private var metrics: RowDensityMetrics { RowDensityMetrics.forDensity(density) }

@@ -54,6 +54,11 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     public private(set) var paused: Bool = false
     public private(set) var itemCount: Int = 0
     public private(set) var syncStatus: String = "Up to date"
+    /// fix-11 D9: read-only visibility seam so AppDelegate can gate the recent-clips feed on
+    /// whether the popover is actually up. `popover.isShown` is still false at will-show time
+    /// (the moment `onPopoverWillShow` fires), which is why `refreshMenuBarCount` also takes a
+    /// `popoverOpening` override rather than relying on this alone.
+    public var isPopoverShown: Bool { popover.isShown }
     /// Called when the popover is about to show, so the app can refresh the count/model.
     public var onPopoverWillShow: (() -> Void)?
     /// ui-18: a user choice on a SPECIFIC notice from the popover inbox or the fallback menu. Wired
@@ -213,9 +218,14 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     /// Drop the click->popover focus when the popover closes so a later open doesn't resurrect a
-    /// stale highlight.
+    /// stale highlight. fix-11 D9(b): also empty the retained recent-clip previews and drop the
+    /// hosting-view tree, so neither outlives the popover they were rendered in. Accepted UX:
+    /// the next open's recent block appears one async hop after the popover (the will-show feed
+    /// is a Task); `recentBlockState` already renders `.hidden` for the empty frame in between.
     public func popoverDidClose(_ notification: Notification) {
         focusedNoticeID = nil
+        popoverModel.recentClips = []
+        popover.contentViewController = nil
     }
 
     /// Right-click escape hatch: the few "just get me out" commands, in case the popover can't

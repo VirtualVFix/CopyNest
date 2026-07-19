@@ -41,10 +41,39 @@ final class HistoryPanelSearchTests: XCTestCase {
         }
     }
 
+    /// A `SearchIndexing` whose `matchingIDs` SUSPENDS until the test releases it, so a search can
+    /// be observed genuinely in-flight when the panel hides (fix-11: `panelDidHide` must cancel
+    /// `searchTask`). Mirrors `HistoryPanelLockTests.BlockingAuthGate`. `@MainActor`, all access on
+    /// the main actor where the VM's searchTask awaits it.
+    @MainActor
+    final class BlockingSearchIndex: SearchIndexing, @unchecked Sendable {
+        var result: Set<UUID>?
+        private var continuation: CheckedContinuation<Set<UUID>?, Never>?
+        var isWaiting: Bool { continuation != nil }
+        init(result: Set<UUID>? = nil) { self.result = result }
+        func add(id: UUID, text: String) async {}
+        func remove(ids: [UUID]) async {}
+        func matchingIDs(for needle: String) async -> Set<UUID>? {
+            // fix-11 review MINOR 6: a second call while one is still parked would overwrite
+            // `continuation` and leak the first CheckedContinuation (GRDB/Swift Concurrency traps
+            // a leaked continuation at process exit, but by then the failure is far from its
+            // cause). Test-only fixture, so a hard precondition -- not a production guard -- is
+            // the right weight here: it fails the offending test at the call site instead.
+            precondition(continuation == nil,
+                        "BlockingSearchIndex.matchingIDs called again while a prior call is still parked")
+            return await withCheckedContinuation { continuation = $0 }
+        }
+        func release() {
+            let c = continuation
+            continuation = nil
+            c?.resume(returning: result)
+        }
+    }
+
     // MARK: - Harness
 
     private func makeVM(
-        index: FakeSearchIndex?,
+        index: SearchIndexing?,
         settings: AppSettings = .default
     ) throws -> (vm: HistoryPanelViewModel, store: ClipStore, query: HistoryQuery, crypto: CryptoBox) {
         let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
@@ -261,6 +290,36 @@ final class HistoryPanelSearchTests: XCTestCase {
         XCTAssertEqual(String(attributed.characters), text, "the text is unchanged")
         let anyEmphasis = attributed.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized }
         XCTAssertFalse(anyEmphasis, "an empty needle returns the plain attributed text, no highlighting")
+    }
+
+    // MARK: - fix-11: hide cancels an in-flight search
+
+    // A search parked in the index when the panel hides must not land its (now stale) result:
+    // `panelDidHide` -> `wipeTransientContent` cancels `searchTask`, and the cancelled task's
+    // `guard !Task.isCancelled` drops the late answer. Mirror of the detail-load cancel
+    // (HistoryPanelLockTests test 42) on the search path. The stale index answer here ([]) WOULD
+    // have narrowed the two rows to none, so a landed result is observable as an emptied list.
+    func testPanelDidHideCancelsInFlightSearchAndStaleResultIsDropped() async throws {
+        let index = BlockingSearchIndex(result: [])   // a stale answer that WOULD narrow rows to none
+        var settings = AppSettings.default
+        settings.idleLockSeconds = 0                  // hide arms no real idle timer in this hermetic test
+        let (vm, store, _, crypto) = try makeVM(index: index, settings: settings)
+        try await insertTextItem("row one", into: store, crypto: crypto)
+        try await insertTextItem("row two", into: store, crypto: crypto)
+        await vm.reload()
+        XCTAssertEqual(vm.rows.count, 2, "precondition: both rows are listed")
+
+        vm.refilter(searchText: "needle", filter: .all)   // spawns searchTask, parks inside the index
+        while !index.isWaiting { await Task.yield() }
+        let task = vm.searchTask
+
+        vm.panelDidHide()                 // cancels searchTask via wipeTransientContent
+        index.release()                   // the index answers only AFTER the hide
+        await task?.value
+
+        XCTAssertEqual(vm.rows.count, 2,
+                       "the stale search result never lands: hide keeps the rows, the cancelled search does not narrow them")
+        XCTAssertEqual(vm.searchText, "", "hide dropped the needle")
     }
 }
 #endif

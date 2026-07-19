@@ -99,6 +99,8 @@ private struct StripCell: View {
     var fragments: MaskFragments? = nil
     var typeIndicator: TypeIndicator = .chip
     var thumbnailProvider: ((HistoryRow) async -> NSImage?)? = nil
+    /// fix-11 D6: accepted residue, same as `HistoryRowView`'s -- survives a plain hide (the
+    /// retained window never fires `onDisappear`); lock destroys the cell's identity instead.
     @State private var thumbnail: NSImage?
 
     private static let width: CGFloat = 104

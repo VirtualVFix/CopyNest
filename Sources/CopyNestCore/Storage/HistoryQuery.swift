@@ -125,7 +125,17 @@ public struct ItemDetail: Equatable, Sendable {
     }
 }
 
-public actor HistoryQuery {
+/// fix-11 review finding 2: the one seam `HistoryPanelViewModel.toggleReveal`'s decrypt goes
+/// through, mirroring `SearchIndexing` above -- production always resolves to the real
+/// `HistoryQuery` (an actor, already a structural match), tests inject a fake that PARKS the
+/// call so the post-decrypt re-check (state can flip while the read is in flight) can be pinned
+/// deterministically, with no sleep. Not a general HistoryQuery abstraction: every other query
+/// call stays on the concrete actor.
+public protocol RevealBypassing: Sendable {
+    func revealContentBypassingMask(for id: UUID, now: Date) async throws -> String?
+}
+
+public actor HistoryQuery: RevealBypassing {
     private let dbQueue: DatabaseQueue
     private let crypto: CryptoBox
 

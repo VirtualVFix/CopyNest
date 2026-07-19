@@ -320,18 +320,28 @@ and no permission. The permanent SE key returns `-34018` from any non-signed bin
 path is verified manually in the signed app. Locations: `Security/SecureEnclaveMasterKeyStore.swift`,
 `Security/SecureEnclaveKeyWrap.swift`, `Security/MasterKeyStoreFactory.swift`.
 
-**Touch ID, lock, panic**: surfaces #8 and #9. Three pieces, all Planned:
+**Touch ID, lock, panic**: surfaces #8 and #9. Three pieces, Shipped (feature-05,
+extended by fix-09/fix-10/fix-24/fix-11):
 
-- **Touch-ID-to-open** (#9): when `requireTouchIDOnOpen` is set, open the panel
-  locked and gate it on `LAContext.evaluatePolicy(.deviceOwnerAuthentication...)`.
-  The flag exists in `Settings.swift` but nothing reads it.
-- **Inline credential reveal** (#8): a per-row reveal that runs the same
-  `LAContext` check, shows the decrypted value until the panel closes, then
-  re-masks. The masking render exists in `HistoryRowView`; the reveal and the
-  `LocalAuthentication` call do not.
-- **Idle auto-lock + panic** (`⌃⌥⌘L`): `AppDelegate.lockNow` currently only hides
-  the panel. It must also purge the in-memory plaintext LRU and the FTS5 index, and
-  force re-auth on next open. Pairs with the FTS5 work above.
+- **Touch-ID-to-open** (#9): when `requireTouchIDOnOpen` is on, `openPanel` seeds
+  the view model locked and re-locks on every open while the setting stays on;
+  unlocking runs `LAContext.evaluatePolicy(.deviceOwnerAuthentication...)`. A panic
+  or Lock Now also sets `mustAuthenticateOnOpen`, so the next open re-authenticates
+  even with the setting off.
+- **Inline credential reveal** (#8): focusing a secret row and pressing `⌘R` runs
+  the same `LAContext` check, then shows the decrypted value until the panel
+  hides, locks, or another row is revealed (fix-09 fixed a click-away-during-the-
+  sheet false cancel; fix-11 additionally refuses a reveal that starts while a
+  recording is active, and clears an already-revealed value the instant one
+  starts).
+- **Idle auto-lock + panic** (`⌃⌥⌘L`): `AppDelegate.lockNow` hides the panel, sets
+  the view model locked (which wipes its in-memory plaintext), and wipes the FTS5
+  search index; the next open re-authenticates. fix-11 split the view-model wipe
+  into a shared `wipeTransientContent()` (tasks, detail, peek, reveal, search
+  needle, thumbnail cache) that a plain hide now also runs, with lock as a strict
+  superset that additionally drops the row arrays, selection, and last-used
+  transform; the idle-lock timer converts a hidden-and-forgotten panel into a
+  locked one.
 
 `LocalAuthentication` needs no entitlement on macOS. Risk: low. Locations:
 `Panel/HistoryRowView.swift`, `HistoryPanelViewModel.swift`, `AppDelegate.swift`,
@@ -519,6 +529,14 @@ which previously ignored `requireTouchIDOnOpen`. Fixed alongside: `ScreenRecordi
 `isRecording`, and a one-shot `probeNow()` runs on popover-open, so the
 recording mask reflects live state even in a popover-only session (previously
 the detector, and therefore the mask, only ran while the panel was open).
+**fix-11 (plaintext memory hygiene, popover half):** the recent-clips fetch also
+collapses to `LIMIT 0` whenever the popover isn't visible, not just while locked,
+through `PopoverLockPolicy.recentFetchLimit(isLocked:popoverVisible:configured:)`;
+`MenuBarController.isPopoverShown` plus a `popoverOpening` override (needed
+because `popover.isShown` is still false at will-show time) supply the
+visibility. `popoverDidClose` also empties `popoverModel.recentClips` and nils
+`popover.contentViewController`, so a closed popover retains neither the preview
+data nor its hosting-view tree.
 
 **Settings: View tab + sidebar nav**: Shipped. The View tab shipped in ui-01; the
 sidebar shipped in ui-09. The chrome moved from a top `TabView` to a
@@ -759,3 +777,7 @@ A suggested order that respects dependencies. Each step is independently shippab
 *Updated: 2026-07-05*
 *Based: feature-17 mid-flight revision "fragments as stored metadata" (`docs/plan/feature-17-secret-mask-options.md` R1-R9), Security/SecretMaskPolicy.swift, ClipStore.swift (v5 migration, touchLastSeen, clearMaskFragments, reclassifyAsCredential), CaptureCoordinator.swift, HistoryPanelViewModel.swift, MenuBarPopoverContent.swift*
 *Prompt: Re-sync the Credential masking render and Secret display rows, and the Move to Secure backfill note, to the revised architecture: mask_head/mask_tail are now capture-time plaintext columns (v5 migration), display is zero-decrypt via SecretMaskPolicy.renderFragments, the 28-glyph cap is gone (real-size bounds at previewCharBudget/140), the popover has full fragment parity with the panel, and recording renders a constant 16 bullets.*
+
+*Updated: 2026-07-05*
+*Based: fix-11 (HistoryPanelViewModel.wipeTransientContent/wipeInMemoryPlaintext, PopoverLockPolicy.recentFetchLimit(isLocked:popoverVisible:configured:), MenuBarController.isPopoverShown/popoverDidClose, AppDelegate.refreshMenuBarCount(popoverOpening:)), docs/plan/fix-11-plaintext-memory-hygiene.md*
+*Prompt: Correct the stale "Planned" status on Touch ID / lock / panic (shipped via feature-05, fix-09, fix-10, fix-24) and add the fix-11 plaintext-memory-hygiene facts: a plain hide now runs a shared content wipe that lock strictly extends, a reveal is refused while recording, and the popover stops decrypting previews while closed.*

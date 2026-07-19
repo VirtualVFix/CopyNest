@@ -189,6 +189,8 @@ public actor CaptureCoordinator {
         }
         clearClipboardBlockIfNeeded()
 
+        // fix-11 D2: transient plaintext -- lives to the end of this call; must never be
+        // captured by a handler closure, a Task, or a log line.
         let text = snapshot.string(forType: PasteboardUTI.utf8PlainText)
         let outcome = classifier.classify(text: text, types: types)
         if outcome.rule == .drop {

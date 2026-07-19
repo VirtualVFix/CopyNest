@@ -227,6 +227,19 @@ PasteCoordinator), so a credential demands Touch ID and re-places ConcealedType;
 paste closes the popover. How many rows show is the `menuRecentItemCount` user
 setting (General ▸ Menu bar, range 0-25, default 5; 0 hides the list).
 
+**Closed = zero-decrypt (fix-11).** Before this fix, `refreshMenuBarCount` re-fed
+decrypted previews into the popover model on every capture whether or not the
+popover was open, so closing it hid the view but kept the data. The recent-clips
+fetch now also collapses to `LIMIT 0` whenever the popover isn't visible, through
+`PopoverLockPolicy.recentFetchLimit(isLocked:popoverVisible:configured:)` (locked
+still wins). Visibility comes from `MenuBarController.isPopoverShown` plus a
+one-shot `popoverOpening` override the will-show callback passes, since
+`popover.isShown` is still false at that instant. `popoverDidClose` also empties
+`popoverModel.recentClips` and nils the popover's `contentViewController`,
+dropping the retained hosting-view tree; the next open's recent block appears one
+async hop after the popover itself, covered by the existing `.hidden` empty-frame
+state.
+
 **Locked (fix-10):** the recent-clips block honors the same lock model as the
 panel, through one pure predicate, `PopoverLockPolicy.isLocked` in
 `CopyNestCore/Security`: locked whenever the panel VM is locked, a re-auth is
@@ -347,7 +360,7 @@ The TTL countdown renders from the stored expiry.
 - Pinned items get an extra `[pin]` tag before the type tag.
 - Second line shows source app name, relative time, byte size, and the TTL countdown when the item has one (size and TTL coexist). Times are coarse single units: `Ns ago` / `Nm ago` / `Nh ago` / `Nd ago` for capture time, and a bare `Ns` / `Nm` / `Nh` / `Nd` for the TTL countdown (buckets 1-59s, 1-59m, 1-23h, 1-99d).
 - The selected row is marked by a faint accent background tint, not a left-edge bar.
-- The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes. Any hide of the panel (Esc, the global hotkey, or a click-away) or a lock wipes the revealed value; the one exception is a click-away while the Touch ID/password prompt itself is in flight (fix-09), which is suppressed so the sheet taking key doesn't read as a click-away and cancel the reveal. Revealing another row re-masks this one, only one secret is ever shown at a time. Pressing the eye (show or hide) also moves the selection to that row, immediately on press, so the row the auth sheet is about is the highlighted one.
+- The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes. Any hide of the panel (Esc, the global hotkey, or a click-away) or a lock wipes the revealed value; the one exception is a click-away while the Touch ID/password prompt itself is in flight (fix-09), which is suppressed so the sheet taking key doesn't read as a click-away and cancel the reveal. Revealing another row re-masks this one, only one secret is ever shown at a time. Pressing the eye (show or hide) also moves the selection to that row, immediately on press, so the row the auth sheet is about is the highlighted one. **Hide's wipe is broader than just the reveal (fix-11):** the shared `wipeTransientContent()` also drops the open detail body, the peek, the search needle, and the thumbnail cache, and cancels any in-flight detail/search/reveal load so a late decrypt can't land into a hidden panel. It deliberately keeps the row list itself, which holds only mask-gated preview strings, so a hide doesn't blank the list on every reopen; a lock is the structural wipe for the rows, and the idle-lock timer is the backstop that turns a hidden-and-forgotten panel into a locked one.
 - **Secret display (feature-17, 2026-07-05 revision: fragments as stored metadata).** The masked bullets default to 16 (not the old effective 8), for every masked-shape row (credential, redacted, or PII-adjacent secret) across the list, strip, detail, and popover; the old fixed 28-glyph cap is gone. Two opt-in disclosures live in Settings ▸ Security ▸ "Secret display" (§8.2): a mask-style picker (hide all, default; show tail `••••567`; show head `1234••••`; show both ends `1234••••6789`) and a "show real secret length" toggle. Both the real character count and the partial-style head/tail fragments come from plaintext metadata columns (`char_count`, `mask_head`, `mask_tail`) written at CAPTURE time, from the plaintext already in hand, not from a display-time decrypt. A short-secret guard (at least 4 characters stay masked, at most half ever visible) is enforced when those columns are written and re-checked defensively when they render. With real size on, the total rendered run is capped at 140 characters (`HistoryQuery.previewCharBudget`, the same budget every text preview uses) and native line truncation ("…") handles anything longer, not a bespoke length limit. Every surface (list, strip, detail, and the popover) now renders identically through the one shared shim, fragments included: there is no fragment-free carve-out left anywhere (§5.2). While screen recording, every masked row renders the constant 16 bullets regardless of style or real-size setting. The detail pane also shows a "N characters" line under a masked body, but only when real size is on and the row carries a usable count; the line is hidden entirely (not just the bullet run) while the recording mask or the panel lock is active, so neither state can leak a secret's exact length even though the bullets already collapse to the constant 16. This is identification, not reveal: the auth-gated `⌘R` full reveal above is unchanged.
 - Image rows show an inline decoded thumbnail (aspect-fit, ≤96 pt) in place of the
   preview text, loaded lazily off the encrypted payload and cached (NSCache) so scrolling
@@ -496,7 +509,11 @@ rows, strip cells, the preview pane, and the peek all mask and the
 would trip the Screen Recording TCC prompt; see `feature-implementation.md` for the
 known heuristic blind spots). The Touch-ID per-item re-reveal shipped separately in
 feature-05 (the eye affordance / ⌘R), and the recording mask deliberately beats a
-reveal, so a revealed credential re-masks the instant a recording starts.
+reveal, so a revealed credential re-masks the instant a recording starts. fix-11
+made this a memory fact, not just a render one: the flip to masked clears the
+already-revealed plaintext and cancels an in-flight reveal, and any reveal that
+begins while a recording is active is refused before it decrypts, so the secret
+cannot resurface the instant the recording stops.
 
 When `SCStream`/`CGDisplayStream` is detected as active, the panel switches to
 masked mode automatically:
