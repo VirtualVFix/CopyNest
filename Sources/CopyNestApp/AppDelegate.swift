@@ -316,10 +316,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.poller = poller
         startPolling(poller, coordinator: coordinator)
 
-        // Report each paste write's changeCount to the poller so our own re-place isn't
-        // re-captured as a duplicate top row.
+        // fix-13 D5: register the self-write with the poller BEFORE the synchronous pasteboard
+        // write (onBeforePasteboardWrite -> beginSelfWrite), then confirm its changeCount after
+        // (onPasteboardWrite -> endSelfWrite), so no poll tick can land in between and re-capture
+        // our own re-place as a duplicate top row.
         self.pasteCoordinator = PasteCoordinator(
-            onPasteboardWrite: { [weak poller] count in await poller?.skipChangeCount(count) }
+            onBeforePasteboardWrite: { [weak poller] in await poller?.beginSelfWrite() },
+            onPasteboardWrite: { [weak poller] count in await poller?.endSelfWrite(count) }
         )
         // fix-09 S2: hide the panel just before the synthesized ⌘V. The nonactivating panel
         // holds key focus without activating CopyNest, so a keystroke posted while it is up

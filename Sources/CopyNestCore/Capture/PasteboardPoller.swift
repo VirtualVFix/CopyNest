@@ -66,6 +66,11 @@ public actor PasteboardPoller {
     /// changeCounts produced by CopyNest's own paste write, to advance past without ticking
     /// so we never re-capture what we just re-placed. Pruned as the count moves past them.
     private var skipChangeCounts: Set<Int> = []
+    /// fix-13 D5: count of in-flight self-writes (registered via `beginSelfWrite()`, closed by
+    /// `endSelfWrite(_:)`). While > 0 the poll loop refuses to tick at all, closing the race
+    /// where a tick lands between `PasteCoordinator`'s synchronous pasteboard write and the
+    /// actor hop that registers its changeCount here.
+    private var selfWritesInFlight = 0
 
     public init(snapshot: PasteboardSnapshotting = SystemPasteboardSnapshot(), settings: AppSettings = .default) {
         self.snapshot = snapshot
@@ -93,13 +98,23 @@ public actor PasteboardPoller {
         boostedUntil = Date().addingTimeInterval(settings.pollingBoostSeconds)
     }
 
-    /// Mark a changeCount as CopyNest's own paste write so the next poll advances past it
-    /// without ticking. Registered before the synthesized ⌘V, so it wins the race with the
-    /// poll timer in practice. Pruning happens in the poll loop, so a paste made while
-    /// capture is paused leaves an entry until polling resumes — bounded by pastes-while-
-    /// paused and cleared on the first resumed tick (everything `<= current` is dropped).
-    public func skipChangeCount(_ count: Int) {
+    /// fix-13 D5: register intent to write the pasteboard ourselves, BEFORE the write happens.
+    /// Pairs with `endSelfWrite(_:)`. A counter (not a Bool) so two interleaved pastes can't have
+    /// the first confirm reopen the window the second is still inside.
+    public func beginSelfWrite() {
+        selfWritesInFlight += 1
+    }
+
+    /// Confirm a self-write: mark `count` (the changeCount our write produced) as CopyNest's own
+    /// so the next poll advances past it without ticking, then close the in-flight window opened
+    /// by `beginSelfWrite()`. Floored at zero so a bare call (no matching begin) is still valid.
+    /// Registered before the synthesized ⌘V, so it wins the race with the poll timer in
+    /// practice. Pruning happens in the poll loop, so a paste made while capture is paused
+    /// leaves an entry until polling resumes — bounded by pastes-while-paused and cleared on the
+    /// first resumed tick (everything `<= current` is dropped).
+    public func endSelfWrite(_ count: Int) {
         skipChangeCounts.insert(count)
+        if selfWritesInFlight > 0 { selfWritesInFlight -= 1 }
     }
 
     private func currentHz() -> Double {
@@ -114,6 +129,11 @@ public actor PasteboardPoller {
         while !Task.isCancelled {
             let interval = 1.0 / currentHz()
             try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            // fix-13 D5: refuse to tick at all while a self-write is in flight (registered via
+            // beginSelfWrite, not yet confirmed via endSelfWrite). lastChangeCount is not advanced
+            // during the window, so the write's changeCount is evaluated fresh once the window
+            // closes, on the SAME path (skipChangeCounts lookup) as any other self-write.
+            if selfWritesInFlight > 0 { continue }
             let current = snapshot.changeCount
             if current != lastChangeCount {
                 lastChangeCount = current

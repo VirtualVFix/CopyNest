@@ -1595,6 +1595,377 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertEqual(ignored?.level, .debug, "a duplicate skip is the .debug tier")
         XCTAssertEqual(ignored?.message, "Ignored copy from Notes · duplicate")
     }
+
+    // MARK: - fix-13: single-read snapshot (TOCTOU)
+
+    // fix-13 SECURITY PIN 1: a password manager writes a ConcealedType-marked secret AFTER the
+    // initial types() gate passed but WHILE handle() is still reading payloads. The types()
+    // snapshot at the top can never see this (it's read exactly once, before any content read),
+    // so the ONLY thing standing between this secret and a stored row is the changeCount
+    // recheck at the end of handle().
+    func testMarkerAppearingMidReadDiscardsTheWholeCapture() async {
+        let snapshot = MutatingPasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+            mutateAfterReads: 1
+        ) {
+            (
+                types: [PasteboardMarker.concealed.rawValue, PasteboardUTI.utf8PlainText],
+                data: [
+                    PasteboardMarker.concealed.rawValue: Data([0]),
+                    PasteboardUTI.utf8PlainText: Data("sk_live_totallyASecretPassword".utf8)
+                ],
+                changeCount: 2
+            )
+        }
+        let store = FakeStore()
+        let index = FakeSearchIndex()
+        let skipped = SkipRecorder()
+        let failed = FailureRecorder()
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: index,
+            onSkip: { reason, _ in skipped.record(reason) },
+            onFailure: { f, _ in failed.record(f) },
+            onCapture: { category in captured.record(category) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skipped.last, .staleRead, "a mid-read pasteboard mutation must discard as staleRead")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0, "the swapped-in secret must never reach the store")
+        let added = await index.added
+        XCTAssertTrue(added.isEmpty, "no index entry for a discarded capture")
+        XCTAssertNil(failed.last, "a stale read is a routine discard, not a failure")
+        XCTAssertNil(captured.last, "onCapture must not fire for a discarded capture")
+    }
+
+    // fix-13 SECURITY PIN 2: same window, but only the BYTES change (types list identical) --
+    // e.g. a second pasteboard generation lands between phase-1 (utf8) and the phase-2 read of a
+    // second representation (rtf). Without the recheck this stores a Frankenstein clip: utf8
+    // bytes from generation N glued to rtf bytes from generation N+1.
+    func testContentSwapMidReadDiscardsTheWholeCapture() async {
+        let snapshot = MutatingPasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.rtf],
+            data: [
+                PasteboardUTI.utf8PlainText: Data("original text".utf8),
+                PasteboardUTI.rtf: Data("original-rtf".utf8)
+            ],
+            mutateAfterReads: 1
+        ) {
+            (
+                types: [PasteboardUTI.utf8PlainText, PasteboardUTI.rtf],
+                data: [
+                    PasteboardUTI.utf8PlainText: Data("original text".utf8),
+                    PasteboardUTI.rtf: Data("SWAPPED-rtf-from-a-different-copy".utf8)
+                ],
+                changeCount: 2
+            )
+        }
+        let store = FakeStore()
+        let index = FakeSearchIndex()
+        let skipped = SkipRecorder()
+        let failed = FailureRecorder()
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: index,
+            onSkip: { reason, _ in skipped.record(reason) },
+            onFailure: { f, _ in failed.record(f) },
+            onCapture: { category in captured.record(category) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skipped.last, .staleRead, "a mid-read byte swap must discard as staleRead")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0, "no Frankenstein clip made of two changeCount generations may be stored")
+        let added = await index.added
+        XCTAssertTrue(added.isEmpty)
+        XCTAssertNil(failed.last)
+        XCTAssertNil(captured.last)
+    }
+
+    // fix-13 SECURITY PIN 3: a lazy-data provider that returns different bytes on every read,
+    // with NO changeCount bump (D3.4's residual the recheck cannot see). Read-once is what
+    // closes this: the classifier and the stored ref must be the SAME single read, not two
+    // reads that can disagree.
+    func testClassifiedTextEqualsStoredBytesUnderALyingProvider() async {
+        let snapshot = LyingPasteboard(types: [PasteboardUTI.utf8PlainText])
+        let store = FakeStore()
+        let classifier = RecordingClassifier()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: classifier,
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let item = await store.lastInsertedItem
+        let storedText = item?.contentRefs.first(where: { $0.uti == PasteboardUTI.utf8PlainText })
+            .flatMap { ref -> String? in
+                if case .inline(let data) = ref.storage { return String(data: data, encoding: .utf8) }
+                return nil
+            }
+        XCTAssertNotNil(storedText)
+        XCTAssertEqual(classifier.receivedText, storedText,
+                       "the classifier must see the SAME bytes that get stored, not a second re-read")
+    }
+
+    // fix-13 D7.3: the image-disabled gate is now a no-read gate (moved up before phase-1), so
+    // it costs ZERO content reads -- before this fix it cost one (the pre-gate text read).
+    func testClipboardImageDisabledSkipsWithoutContentRead() async {
+        var settings = AppSettings.default
+        settings.captureClipboardImages = false
+        let snapshot = ContentReadRecordingPasteboard(types: [PasteboardUTI.png])
+        let store = FakeStore()
+        let skip = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skip.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.last, .clipboardImageDisabled)
+        XCTAssertEqual(snapshot.contentReads, [], "the disabled-image gate is type-only and must read no content")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+    }
+
+    // fix-13 D6/D7.4: pins the exact read sequence for a stored two-representation text clip --
+    // each advertised type read exactly once, utf8 reused from phase 1 (not re-read in phase 2),
+    // and no `string(...)` call anywhere in the capture path.
+    func testReadCountSequenceForStoredTwoRepTextClip() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.rtf],
+            data: [
+                PasteboardUTI.utf8PlainText: Data("hello".utf8),
+                PasteboardUTI.rtf: Data("rtf-bytes".utf8)
+            ]
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1)
+        XCTAssertEqual(snapshot.contentReads, ["data(\(PasteboardUTI.utf8PlainText))", "data(\(PasteboardUTI.rtf))"],
+                       "utf8 read once (phase 1, reused in phase 2), rtf read once, no string(...) call")
+    }
+
+    // fix-13 D6/D7.4: an image-only clip never advertises utf8, so it must never be read.
+    func testReadCountSequenceForImageOnlyClipNeverTouchesUtf8() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.png],
+            data: [PasteboardUTI.png: makeFakePNG()]
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1)
+        XCTAssertEqual(snapshot.contentReads, ["data(\(PasteboardUTI.png))"],
+                       "an image-only clip never reads the utf8 representation it doesn't advertise")
+    }
+
+    // fix-13 D6/D7.4: a classifier drop costs exactly the phase-1 read (today it was already 1;
+    // this pins it stays 1, not 2, and never enters the phase-2 loop).
+    func testReadCountSequenceForClassifierDropIsOneRead() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("anything".utf8)]
+        )
+        let store = FakeStore()
+        let skip = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: DropClassifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skip.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.last, .classifierDrop)
+        XCTAssertEqual(snapshot.contentReads, ["data(\(PasteboardUTI.utf8PlainText))"])
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+    }
+
+    // Security review MINOR-2 (fix-13 follow-up): `NSPasteboard.types` isn't known to ever repeat
+    // a UTI, but the read-once discipline is meant to be structural, not merely coincidental. A
+    // duplicate advertised type -- utf8 (reused from the phase-1 cache) or a non-utf8 UTI (read via
+    // `data(forType:)`) -- must be processed only on its FIRST occurrence; later repeats are skipped
+    // outright, so refs/hashInput never double-count a duplicate and it can never inflate the dedupe
+    // MAC. Advertised order is otherwise preserved (rtf's single read still lands after utf8's).
+    func testDuplicateAdvertisedTypeReadOnce() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.rtf, PasteboardUTI.rtf, PasteboardUTI.utf8PlainText],
+            data: [
+                PasteboardUTI.utf8PlainText: Data("hello".utf8),
+                PasteboardUTI.rtf: Data("rtf-bytes".utf8)
+            ]
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1)
+        XCTAssertEqual(
+            snapshot.contentReads,
+            ["data(\(PasteboardUTI.utf8PlainText))", "data(\(PasteboardUTI.rtf))"],
+            "utf8 read once (phase 1, reused in phase 2), rtf read once despite being advertised twice, both repeats skipped without a read"
+        )
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.contentRefs.count, 2, "a duplicated advertised type must not double-count into refs")
+    }
+
+    // fix-13 D2.8 ORDERING PIN: the changeCount recheck runs BEFORE the empty/unreadable-image
+    // evaluation. An image-only clip whose live pasteboard is replaced mid-read (leaving no
+    // readable bytes AND bumping the count) must discard as the silent `.staleRead`, never surface
+    // as `.unreadableImage` -- which is a non-suppressible action-needed notice. If the recheck were
+    // ordered after the refs.isEmpty branch, this stale capture would nag the user about a "capture
+    // failed" that never happened. Also the first content read for an image-only clip is in phase 2
+    // (no utf8 advertised, so phase 1 is skipped), so this pins the stale-read path when the very
+    // first read is the one that races.
+    func testImageOnlyStaleReadDiscardsAsStaleNotUnreadableFailure() async {
+        let snapshot = MutatingPasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.png],
+            data: [:],                                            // png advertised but no bytes: the read returns nil
+            mutateAfterReads: 1
+        ) {
+            (types: [PasteboardUTI.png], data: [:], changeCount: 2)   // a new generation lands on that read
+        }
+        let store = FakeStore()
+        let index = FakeSearchIndex()
+        let skipped = SkipRecorder()
+        let failed = FailureRecorder()
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: index,
+            onSkip: { reason, _ in skipped.record(reason) },
+            onFailure: { f, _ in failed.record(f) },
+            onCapture: { category in captured.record(category) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skipped.reasons, [.staleRead],
+                       "a stale image-only read discards as staleRead exactly once, not as an unreadable-image failure")
+        XCTAssertNil(failed.last, "the recheck runs before the refs.isEmpty branch, so no unreadableImage notice fires")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        let added = await index.added
+        XCTAssertTrue(added.isEmpty, "no index entry for a discarded capture")
+        XCTAssertNil(captured.last, "onCapture must not fire for a discarded capture")
+    }
+
+    // fix-13: the mid-read mutation can land DEEP in the phase-2 loop, after earlier representations
+    // were already read and appended to `refs`. The single recheck after the loop must still discard
+    // the WHOLE capture -- a half-built multi-representation clip (png from one generation, tiff from
+    // the next) must never be stored just because `refs` is already non-empty when the count moves.
+    func testStaleReadBetweenImageRepsDiscardsPartiallyBuiltCapture() async {
+        let snapshot = MutatingPasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.png, PasteboardUTI.tiff],
+            data: [PasteboardUTI.png: makeFakePNG(), PasteboardUTI.tiff: makeFakePNG()],
+            mutateAfterReads: 2                                   // fire only after the SECOND rep read, once png is in refs
+        ) {
+            (
+                types: [PasteboardUTI.png, PasteboardUTI.tiff],
+                data: [PasteboardUTI.png: makeFakePNG(), PasteboardUTI.tiff: makeFakePNG()],
+                changeCount: 2
+            )
+        }
+        let store = FakeStore()
+        let index = FakeSearchIndex()
+        let skipped = SkipRecorder()
+        let failed = FailureRecorder()
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: index,
+            onSkip: { reason, _ in skipped.record(reason) },
+            onFailure: { f, _ in failed.record(f) },
+            onCapture: { category in captured.record(category) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skipped.reasons, [.staleRead], "a mid-loop count move discards the whole capture, exactly once")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0, "a capture half-built from two changeCount generations must not be stored")
+        let added = await index.added
+        XCTAssertTrue(added.isEmpty)
+        XCTAssertNil(failed.last)
+        XCTAssertNil(captured.last)
+    }
+
+    // fix-13 D1.4 / D2.6: the dedupe MAC (`hashInput`) is assembled inline in the phase-2 loop
+    // from each read payload in `types` advertised order. Two identical multi-representation copies
+    // (same bytes, same order) must produce the same fingerprint and dedupe -- pinning that the
+    // single read pass preserves advertised order and never appends in an unstable order (which
+    // would scramble the MAC between two identical copies and re-insert instead of deduping).
+    func testIdenticalMultiRepCopiesDedupeThroughFrozenOrder() async {
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.rtf],
+            data: [
+                PasteboardUTI.utf8PlainText: Data("same text".utf8),
+                PasteboardUTI.rtf: Data("same-rtf".utf8)
+            ]
+        )
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the second identical multi-rep copy dedupes via the frozen-order MAC")
+        XCTAssertEqual(skipped.last, .duplicate)
+    }
 }
 
 private struct FakeStoreError: Error {}
@@ -1632,12 +2003,17 @@ private actor InsertOKPurgeThrowsStore: ClipStoring {
 private final class ContentReadRecordingPasteboard: PasteboardSnapshotting, @unchecked Sendable {
     let changeCount: Int = 1
     private let _types: [String]
+    private let _data: [String: Data]
     let pasteboardAccess: PasteboardAccess
     private let lock = NSLock()
     private var _contentReads: [String] = []
 
-    init(types: [String], pasteboardAccess: PasteboardAccess = .unknown) {
+    /// `data` defaults to empty (every read returns nil), the shape every existing skip-before-
+    /// read test relies on. fix-13 D7.4 passes real bytes so a test can pin the exact read
+    /// SEQUENCE for a path that does proceed to read content.
+    init(types: [String], data: [String: Data] = [:], pasteboardAccess: PasteboardAccess = .unknown) {
         self._types = types
+        self._data = data
         self.pasteboardAccess = pasteboardAccess
     }
 
@@ -1647,8 +2023,8 @@ private final class ContentReadRecordingPasteboard: PasteboardSnapshotting, @unc
     }
 
     func types() -> [String] { _types }
-    func data(forType type: String) -> Data? { note("data", type); return nil }
-    func string(forType type: String) -> String? { note("string", type); return nil }
+    func data(forType type: String) -> Data? { note("data", type); return _data[type] }
+    func string(forType type: String) -> String? { note("string", type); return _data[type].flatMap { String(data: $0, encoding: .utf8) } }
 
     private func note(_ accessor: String, _ type: String) {
         lock.lock(); defer { lock.unlock() }
@@ -1672,6 +2048,100 @@ private final class FakePasteboard: PasteboardSnapshotting, @unchecked Sendable 
     func types() -> [String] { _types }
     func data(forType type: String) -> Data? { _data[type] }
     func string(forType type: String) -> String? { _data[type].flatMap { String(data: $0, encoding: .utf8) } }
+}
+
+/// fix-13: settable types/data/changeCount, with a mutation that fires after N content reads
+/// (`data(forType:)` calls). Models a concurrent writer (e.g. a password manager) replacing the
+/// pasteboard's content and bumping changeCount WHILE `handle()` is still mid-read -- the TOCTOU
+/// window this fix closes. The single changeCount recheck at the end of `handle()` must discard
+/// the whole capture regardless of what the mutation swapped in.
+private final class MutatingPasteboard: PasteboardSnapshotting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _changeCount: Int
+    private var _types: [String]
+    private var _data: [String: Data]
+    private var reads = 0
+    private var mutated = false
+    private let mutateAfterReads: Int
+    private let mutation: () -> (types: [String], data: [String: Data], changeCount: Int)
+
+    init(
+        changeCount: Int,
+        types: [String],
+        data: [String: Data],
+        mutateAfterReads: Int,
+        mutation: @escaping () -> (types: [String], data: [String: Data], changeCount: Int)
+    ) {
+        self._changeCount = changeCount
+        self._types = types
+        self._data = data
+        self.mutateAfterReads = mutateAfterReads
+        self.mutation = mutation
+    }
+
+    var changeCount: Int { lock.lock(); defer { lock.unlock() }; return _changeCount }
+    func types() -> [String] { lock.lock(); defer { lock.unlock() }; return _types }
+
+    func data(forType type: String) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        let payload = _data[type]
+        reads += 1
+        if !mutated, reads >= mutateAfterReads {
+            mutated = true
+            let swap = mutation()
+            _types = swap.types
+            _data = swap.data
+            _changeCount = swap.changeCount
+        }
+        return payload
+    }
+
+    func string(forType type: String) -> String? { data(forType: type).flatMap { String(data: $0, encoding: .utf8) } }
+}
+
+/// fix-13: returns DIFFERENT bytes on every `data(forType:)` call, with NO changeCount bump -- the
+/// "lying lazy provider" residual (D3.4) the changeCount recheck cannot see. Proves read-once,
+/// not the recheck, is what keeps classification and storage looking at the same bytes.
+private final class LyingPasteboard: PasteboardSnapshotting, @unchecked Sendable {
+    let changeCount: Int = 1
+    private let _types: [String]
+    private let lock = NSLock()
+    private var calls = 0
+
+    init(types: [String]) { self._types = types }
+
+    func types() -> [String] { _types }
+
+    func data(forType type: String) -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        calls += 1
+        return Data("call-\(calls)".utf8)
+    }
+
+    func string(forType type: String) -> String? { data(forType: type).flatMap { String(data: $0, encoding: .utf8) } }
+}
+
+/// Always returns `.drop`, regardless of text -- lets a read-count test pin the classifier-drop
+/// path deterministically without depending on `Classifier`'s real format/entropy heuristics.
+private struct DropClassifier: ClassifierProtocol {
+    func classify(text: String?, types: [String]) -> ClassificationOutcome {
+        ClassificationOutcome(labels: [], rule: .drop, reason: "test-drop")
+    }
+}
+
+/// Records the `text` argument `ClassifierProtocol.classify` was called with, so a test can
+/// compare it against what actually got stored.
+private final class RecordingClassifier: ClassifierProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _receivedText: String?
+
+    func classify(text: String?, types: [String]) -> ClassificationOutcome {
+        lock.lock(); _receivedText = text; lock.unlock()
+        return .none
+    }
+
+    var receivedText: String? { lock.lock(); defer { lock.unlock() }; return _receivedText }
 }
 
 private actor FakeStore: ClipStoring {

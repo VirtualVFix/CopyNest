@@ -220,6 +220,39 @@ final class PasteCoordinatorTests: XCTestCase {
                        "the reported changeCount matches the write, so the self-write is skipped")
     }
 
+    // fix-13 D5/D7.6: onBeforePasteboardWrite (the poller's begin-self-write registration) must
+    // fire BEFORE the confirmed changeCount is reported, not after -- proves the seams are wired
+    // in the order that closes the self-write race, not just that both fire.
+    //
+    // Recording only "begin"/"write" labels is vacuous: it never observes the actual pasteboard
+    // write, so a regression that reorders the write to happen BEFORE `onBeforePasteboardWrite`
+    // (reopening the exact actor-hop race fix-13 D5 closes) would still leave the label sequence
+    // ["begin", "write"] unchanged. Instead, read the live pasteboard changeCount from inside the
+    // begin closure and assert it still matches the pre-write count: proof the write had not yet
+    // landed when begin fired, not just that begin was called before onPasteboardWrite.
+    func testOnBeforePasteboardWriteFiresBeforeTheReportedChangeCount() async {
+        let pb = makePasteboard()
+        let preWriteChangeCount = pb.changeCount
+        let events = EventRecorder()
+        let coordinator = PasteCoordinator(
+            pasteboard: pb,
+            onBeforePasteboardWrite: { events.note("begin@\(pb.changeCount)") },
+            onPasteboardWrite: { _ in events.note("write") }
+        )
+        await coordinator.copyToClipboard(
+            request(
+                formats: [.init(uti: PasteboardUTI.utf8PlainText, data: Data("x".utf8))],
+                plainText: "x",
+                concealed: false
+            )
+        )
+        XCTAssertEqual(
+            events.events,
+            ["begin@\(preWriteChangeCount)", "write"],
+            "begin must fire while the pasteboard changeCount is still the pre-write value, proving the write had not landed yet"
+        )
+    }
+
     // MARK: - fix-09 S2: hide-before-keystroke ordering
 
     /// Thread-safe event recorder shared by the three delivery closures (the ChangeCountRecorder
@@ -239,6 +272,7 @@ final class PasteCoordinatorTests: XCTestCase {
     ) -> PasteCoordinator {
         let coordinator = PasteCoordinator(
             pasteboard: pasteboard,
+            onBeforePasteboardWrite: { events.note("begin") },
             onPasteboardWrite: { _ in events.note("write") },
             accessibilityGranted: { granted },
             sendKeystroke: { events.note("keystroke"); return .posted }
@@ -249,7 +283,9 @@ final class PasteCoordinatorTests: XCTestCase {
 
     // 4. THE S2 regression pin: the panel-hide hook fires after the clipboard write and BEFORE
     // the synthesized ⌘V. The history panel is a nonactivating KEY window; a keystroke posted
-    // while it is still up lands in the panel (system beep), never the target app.
+    // while it is still up lands in the panel (system beep), never the target app. fix-13 D5:
+    // "begin" (the poller's self-write registration) must precede everything else, including the
+    // write itself -- the property that closes the self-write race.
     func testAutoPasteFiresHideHookBeforeKeystroke() async {
         let pb = makePasteboard()
         let events = EventRecorder()
@@ -263,13 +299,14 @@ final class PasteCoordinatorTests: XCTestCase {
         )
 
         XCTAssertEqual(result, .posted)
-        XCTAssertEqual(events.events, ["write", "hide", "keystroke"],
-                       "the panel must be released (hide hook) after the clipboard write and before the ⌘V")
+        XCTAssertEqual(events.events, ["begin", "write", "hide", "keystroke"],
+                       "begin precedes the write, hide is released after the write and before the ⌘V")
     }
 
     // 5. Missing Accessibility grant: checked UPFRONT, so the hide hook never fires (the panel
     // must stay open to show the hint), no keystroke is attempted, the result is .notPermitted,
-    // and the clipboard is still written (the user can ⌘V manually).
+    // and the clipboard is still written (the user can ⌘V manually). "begin" still fires: the
+    // self-write registration is unconditional, ahead of the grant check.
     func testMissingGrantSkipsHideAndKeystrokeButWritesClipboard() async {
         let pb = makePasteboard()
         let events = EventRecorder()
@@ -282,7 +319,7 @@ final class PasteCoordinatorTests: XCTestCase {
         )
 
         XCTAssertEqual(result, .notPermitted)
-        XCTAssertEqual(events.events, ["write"],
+        XCTAssertEqual(events.events, ["begin", "write"],
                        "no hide (the panel stays open for the Accessibility hint) and no keystroke attempt")
         XCTAssertEqual(pb.string(forType: .string), "clip", "the clipboard is written regardless")
     }
@@ -323,7 +360,7 @@ final class PasteCoordinatorTests: XCTestCase {
         )
 
         XCTAssertEqual(result, .disabled)
-        XCTAssertEqual(events.events, ["write"], "no keystroke path is entered at all")
+        XCTAssertEqual(events.events, ["begin", "write"], "no keystroke path is entered at all")
         XCTAssertEqual(pb.string(forType: .string), "clip", "the clipboard is written regardless")
     }
 }

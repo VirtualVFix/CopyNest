@@ -47,6 +47,10 @@ public final class PasteCoordinator {
 
     private let pasteboard: NSPasteboard
     private let frontmost: () -> NSRunningApplication?
+    /// fix-13 D5: fired BEFORE the synchronous pasteboard write, pairing with `onPasteboardWrite`
+    /// as the confirm after it. Closes the self-write race: the poller registers intent here
+    /// (refusing to tick) before the write, rather than only after it.
+    private let onBeforePasteboardWrite: () async -> Void
     private let onPasteboardWrite: (Int) async -> Void
     private let accessibilityGranted: () -> Bool
     private let sendKeystroke: @MainActor () -> AutoPasteResult
@@ -74,12 +78,14 @@ public final class PasteCoordinator {
     public init(
         pasteboard: NSPasteboard = .general,
         frontmost: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
+        onBeforePasteboardWrite: @escaping () async -> Void = {},
         onPasteboardWrite: @escaping (Int) async -> Void = { _ in },
         accessibilityGranted: @escaping () -> Bool = { AccessibilityPermission.isGranted },
         sendKeystroke: @escaping @MainActor () -> AutoPasteResult = { AutoPaster.sendCommandV() }
     ) {
         self.pasteboard = pasteboard
         self.frontmost = frontmost
+        self.onBeforePasteboardWrite = onBeforePasteboardWrite
         self.onPasteboardWrite = onPasteboardWrite
         self.accessibilityGranted = accessibilityGranted
         self.sendKeystroke = sendKeystroke
@@ -97,8 +103,12 @@ public final class PasteCoordinator {
     }
 
     public func paste(_ request: PasteRequest, mode: Mode, autoPasteEnabled: Bool) async -> AutoPasteResult {
+        // fix-13 D5: register the self-write BEFORE the synchronous pasteboard write, so a poll
+        // tick can never land in the gap between the write and the (former) after-write-only
+        // registration.
+        await onBeforePasteboardWrite()
         let writtenChangeCount = writeToPasteboard(request, mode: mode)
-        // Tell the poller to skip this changeCount BEFORE the keystroke so our own re-place
+        // Confirm the changeCount our write produced, BEFORE the keystroke, so our own re-place
         // isn't re-captured as a new top row (it would otherwise dedupe only against the most
         // recent item, so a pasted OLDER clip reappears as a duplicate).
         await onPasteboardWrite(writtenChangeCount)
@@ -121,6 +131,7 @@ public final class PasteCoordinator {
     /// structural difference from paste(...) IS the feature; keep this method free of
     /// AutoPaster forever.
     public func copyToClipboard(_ request: PasteRequest) async {
+        await onBeforePasteboardWrite()
         let writtenChangeCount = writeToPasteboard(request, mode: .fullFormats)
         await onPasteboardWrite(writtenChangeCount)
     }
