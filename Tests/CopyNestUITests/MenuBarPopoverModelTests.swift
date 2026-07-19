@@ -44,27 +44,45 @@ final class MenuBarPopoverModelTests: XCTestCase {
         id: UUID = UUID(),
         primaryType: PrimaryType = .text,
         redacted: Bool = false,
-        preview: String = "hello world"
+        preview: String = "hello world",
+        charCount: Int? = nil,
+        maskHead: String? = nil,
+        maskTail: String? = nil
     ) -> HistoryRow {
         HistoryRow(
             id: id, primaryType: primaryType, sourceBundleID: nil, sourceAppName: nil,
             capturedAt: base, expiresAt: nil, pinned: false, redacted: redacted,
-            byteSize: 0, preview: preview, labels: []
+            byteSize: 0, preview: preview, labels: [], charCount: charCount,
+            maskHead: maskHead, maskTail: maskTail
         )
     }
 
     /// The masking decision the popover makes for its current model, byte-identical to
-    /// `MenuBarPopoverContent.clipPreview`.
+    /// `MenuBarPopoverContent.clipPreview` (feature-17 R7: the popover now follows the panel's
+    /// mask rules, fragments included -- fed from the model's own `secretMaskStyle`/
+    /// `showRealSecretSize`, not a hard-coded false/nil).
     private func display(for model: MenuBarPopoverModel) -> RowDisplayText? {
         guard let row = model.recentClips.first else { return nil }
-        return maskedDisplay(for: row, isMasked: model.isMaskedForRecording)
+        return maskedDisplay(
+            for: row, isMasked: model.isMaskedForRecording, realSize: model.showRealSecretSize,
+            fragments: SecretMaskPolicy.renderFragments(
+                style: model.secretMaskStyle, head: row.maskHead, tail: row.maskTail, charCount: row.charCount
+            )
+        )
     }
 
     /// The masking decision the popover makes for EVERY recent row, in order. The `ForEach`
     /// in `clipPreview` runs `maskedDisplay` per row, so this mirrors the whole list, not just
     /// the head row -- a secret at any position must mask.
     private func displays(for model: MenuBarPopoverModel) -> [RowDisplayText] {
-        model.recentClips.map { maskedDisplay(for: $0, isMasked: model.isMaskedForRecording) }
+        model.recentClips.map { row in
+            maskedDisplay(
+                for: row, isMasked: model.isMaskedForRecording, realSize: model.showRealSecretSize,
+                fragments: SecretMaskPolicy.renderFragments(
+                    style: model.secretMaskStyle, head: row.maskHead, tail: row.maskTail, charCount: row.charCount
+                )
+            )
+        }
     }
 
     // MARK: - Last-clip masking (the shared gate, no fork)
@@ -94,6 +112,62 @@ final class MenuBarPopoverModelTests: XCTestCase {
         guard case .masked = display(for: model) else {
             return XCTFail("a redacted last clip must mask")
         }
+    }
+
+    // 2d. feature-17 R7 (2026-07-05 revision supersedes the earlier fragment-free posture): the
+    // popover follows the SAME mask rules as the panel now -- real-size ON renders the row's real
+    // charCount, exactly like `HistoryRowView`/`DetailPaneView` would for the identical row.
+    // Compatible with the popover's zero-decrypt posture because fragments are row metadata.
+    func testCredentialLastClipRealSizeMatchesThePanelShimForTheSameRow() {
+        let row = makeRow(primaryType: .credential, preview: "", charCount: 6)
+        let model = MenuBarPopoverModel(recentClips: [row], showRealSecretSize: true)
+        guard case .masked(let spec) = display(for: model) else {
+            return XCTFail("a credential last clip must mask")
+        }
+        let panelSpec = secretMaskSpec(realSize: true, charCount: row.charCount, fragments: nil)
+        XCTAssertEqual(spec, panelSpec, "the popover's real-size MaskSpec must match the panel shim's, byte-identical")
+        XCTAssertEqual(spec, MaskSpec(bulletCount: 6, head: nil, tail: nil))
+    }
+
+    // 2e. Popover parity, partial style + real size: a row carrying stored fragments renders the
+    // SAME MaskSpec through the popover as it would through the panel's `rowMaskFragments` ->
+    // `maskedDisplay` path for the identical row.
+    func testCredentialLastClipPartialStylePlusRealSizeMatchesThePanelShim() {
+        let row = makeRow(primaryType: .credential, preview: "", charCount: 16, maskHead: "1234", maskTail: "3456")
+        let model = MenuBarPopoverModel(recentClips: [row], secretMaskStyle: .showEnds, showRealSecretSize: true)
+        guard case .masked(let spec) = display(for: model) else {
+            return XCTFail("a credential last clip must mask")
+        }
+        let panelFragments = SecretMaskPolicy.renderFragments(style: .showEnds, head: row.maskHead, tail: row.maskTail, charCount: row.charCount)
+        let panelSpec = secretMaskSpec(realSize: true, charCount: row.charCount, fragments: panelFragments)
+        XCTAssertEqual(spec, panelSpec)
+        XCTAssertEqual(spec, MaskSpec(bulletCount: 8, head: "1234", tail: "3456"))
+    }
+
+    // 2f. Default settings (hideAll, real-size off) still render the flat default-16, matching
+    // the pre-revision behavior for a user who never opts in.
+    func testCredentialLastClipDefaultSettingsStillRendersFlatSixteen() {
+        let model = MenuBarPopoverModel(recentClips: [
+            makeRow(primaryType: .credential, preview: "", charCount: 6, maskHead: nil, maskTail: "abc")
+        ])
+        guard case .masked(let spec) = display(for: model) else {
+            return XCTFail("a credential last clip must mask")
+        }
+        XCTAssertEqual(spec, MaskSpec(bulletCount: 16, head: nil, tail: nil),
+                       "hideAll (the default) ignores stored fragments/charCount entirely")
+    }
+
+    // 2g. Recording beats fragments/real-size: the constant 16, no fragments, matching the panel.
+    func testRecordingRendersConstantSixteenIgnoringFragmentsAndRealSize() {
+        let row = makeRow(primaryType: .credential, preview: "", charCount: 16, maskHead: "1234", maskTail: "3456")
+        let model = MenuBarPopoverModel(
+            recentClips: [row], isMaskedForRecording: true, secretMaskStyle: .showEnds, showRealSecretSize: true
+        )
+        guard case .masked(let spec) = display(for: model) else {
+            return XCTFail("a credential last clip must mask")
+        }
+        XCTAssertEqual(spec, MaskSpec(bulletCount: 16, head: nil, tail: nil),
+                       "recording ignores fragments/realSize entirely, same as the panel")
     }
 
     // 2c. A credential anywhere in the list masks, not just the head row: the popover renders

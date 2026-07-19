@@ -256,12 +256,23 @@ final class HistoryPanelViewModelTests: XCTestCase {
     private func makeRow(
         primaryType: PrimaryType = .text,
         redacted: Bool = false,
-        preview: String = "x"
+        preview: String = "x",
+        charCount: Int? = nil
     ) -> HistoryRow {
         HistoryRow(
             id: UUID(), primaryType: primaryType, sourceBundleID: nil, sourceAppName: nil,
             capturedAt: Date(), expiresAt: nil, pinned: false, redacted: redacted,
-            byteSize: 0, preview: preview, labels: []
+            byteSize: 0, preview: preview, labels: [], charCount: charCount
+        )
+    }
+
+    /// The detail counterpart of a masked row: an `ItemDetail` whose body is `.masked` (the
+    /// Core gate already fired, no content), matching `row.id` so `detailRealCount`'s
+    /// `row(for:)` lookup resolves it.
+    private func makeMaskedDetail(for row: HistoryRow) -> ItemDetail {
+        ItemDetail(
+            id: row.id, body: .masked, formats: [], sourceAppName: nil, sourceBundleID: nil,
+            capturedAt: row.capturedAt, expiresAt: nil, byteSize: row.byteSize
         )
     }
 
@@ -647,14 +658,99 @@ final class HistoryPanelViewModelTests: XCTestCase {
         XCTAssertEqual(maskedDisplay(for: row, isMasked: false), .text("(empty)"))
     }
 
-    // 14. The masked block count is clamped to [8, 28], so it never reveals the true
-    // length of the underlying secret beyond the clamp (same guard the shipped row uses).
-    func testMaskedDisplayCountClamped() {
+    // 14. feature-17: the credential/redacted branch's default rendering (real-size off, no
+    // fragments) is the FLAT default 16, regardless of the row's preview length -- the branch
+    // now reads `row.charCount`, never `row.preview`, so a stray long/short preview can no
+    // longer leak (even approximately) the secret's real size.
+    func testMaskedDisplayDefaultIgnoresPreviewLength() {
         let long = makeRow(primaryType: .credential, preview: String(repeating: "a", count: 100))
-        XCTAssertEqual(maskedDisplay(for: long, isMasked: false), .masked(count: 28))
+        XCTAssertEqual(maskedDisplay(for: long, isMasked: false), .masked(count: 16))
 
         let short = makeRow(primaryType: .credential, preview: "ab")
-        XCTAssertEqual(maskedDisplay(for: short, isMasked: false), .masked(count: 8))
+        XCTAssertEqual(maskedDisplay(for: short, isMasked: false), .masked(count: 16))
+    }
+
+    // 14b. R6.6 (2026-07-05 revision): the recording branch (isMasked: true) renders the
+    // CONSTANT default 16 for every row, regardless of preview length -- the old preview-derived
+    // clamp (floor 16, cap 28) is gone. Zero on-air length signal, matching detailDisplay's
+    // recording branch.
+    func testMaskedDisplayRecordingRendersConstantSixteenRegardlessOfPreviewLength() {
+        let long = makeRow(primaryType: .text, preview: String(repeating: "a", count: 100))
+        XCTAssertEqual(maskedDisplay(for: long, isMasked: true), .masked(count: 16))
+
+        let short = makeRow(primaryType: .text, preview: "ab")
+        XCTAssertEqual(maskedDisplay(for: short, isMasked: true), .masked(count: 16))
+
+        let empty = makeRow(primaryType: .text, preview: "")
+        XCTAssertEqual(maskedDisplay(for: empty, isMasked: true), .masked(count: 16))
+    }
+
+    // MARK: - fix-25 (F1): detailRealCount must not leak a masked secret's length while the
+    // recording mask or the panel lock is active, even though the bullet count already
+    // collapses to the constant `SecretMaskDefaults.hiddenCount`. `detailRealCount` is the ONE
+    // accessor both DetailPaneView call sites (pane-on and peek) read for the "N characters"
+    // caption, so gating it here closes both at once. Composed with `secretCharCountLine`
+    // (the exact call DetailPaneView.maskedBody makes) to pin the actually-rendered caption,
+    // not just the intermediate accessor.
+
+    func testDetailRealCountReturnsCountWhenUnlockedNotRecordingAndRealSizeOn() throws {
+        var settings = AppSettings.default
+        settings.showRealSecretSize = true
+        let vm = try makeViewModel(settings: settings)
+        let row = makeRow(primaryType: .credential, redacted: true, charCount: 43)
+        vm.rows = [row]
+        vm.detail = makeMaskedDetail(for: row)
+
+        XCTAssertEqual(vm.detailRealCount, 43)
+        XCTAssertEqual(secretCharCountLine(charCount: vm.detailRealCount, realSize: vm.settings.showRealSecretSize),
+                       "43 characters")
+    }
+
+    func testDetailRealCountNilWhenRealSizeOff() throws {
+        let vm = try makeViewModel()   // .default: showRealSecretSize is off
+        let row = makeRow(primaryType: .credential, redacted: true, charCount: 43)
+        vm.rows = [row]
+        vm.detail = makeMaskedDetail(for: row)
+
+        XCTAssertEqual(vm.detailRealCount, 43, "the accessor itself still returns the count; realSize gates the caption, not the accessor")
+        XCTAssertNil(secretCharCountLine(charCount: vm.detailRealCount, realSize: vm.settings.showRealSecretSize),
+                     "realSize off must hide the caption even though detailRealCount has a value")
+    }
+
+    // The bug scenario: maskWhileRecording + showRealSecretSize both on, a credential detail is
+    // open, then a screen recording starts -- the bullets already collapse to the constant
+    // mask (maskedBody -> detailDisplay's isMasked branch), but before this fix the caption
+    // still read the row's real charCount, so "43 characters" sat right under 16 constant bullets.
+    func testDetailRealCountNilWhileMaskedForRecording() throws {
+        var settings = AppSettings.default
+        settings.showRealSecretSize = true
+        let vm = try makeViewModel(settings: settings)
+        let row = makeRow(primaryType: .credential, redacted: true, charCount: 43)
+        vm.rows = [row]
+        vm.detail = makeMaskedDetail(for: row)
+        XCTAssertEqual(vm.detailRealCount, 43, "precondition: unmasked, the accessor returns the row's real count")
+
+        vm.isMaskedForRecording = true
+
+        XCTAssertNil(vm.detailRealCount, "F1: a live recording must drop the length signal, not just the bullet count")
+        XCTAssertNil(secretCharCountLine(charCount: vm.detailRealCount, realSize: vm.settings.showRealSecretSize),
+                     "the rendered caption must not leak '43 characters' while the bullets show the constant mask")
+    }
+
+    // Defense in depth (mirrors rowMaskFragments' own locked/recording gate): re-populating
+    // detail/rows AFTER locking proves detailRealCount itself refuses a count, not merely that
+    // setLocked happens to have wiped them.
+    func testDetailRealCountNilWhileLocked() throws {
+        var settings = AppSettings.default
+        settings.showRealSecretSize = true
+        let vm = try makeViewModel(settings: settings)
+        let row = makeRow(primaryType: .credential, redacted: true, charCount: 43)
+
+        vm.setLocked(true)
+        vm.rows = [row]
+        vm.detail = makeMaskedDetail(for: row)
+
+        XCTAssertNil(vm.detailRealCount, "F1: a locked panel must never surface a real count, even with stale state re-populated")
     }
 
     // MARK: - Auto-paste result -> Accessibility hint
@@ -835,17 +931,18 @@ final class HistoryPanelViewModelTests: XCTestCase {
         )
     }
 
-    // 10. A masked body renders blocks with the CONSTANT count 12 (no length signal),
-    // never text -- defense in depth on top of the Core gate that already dropped content.
+    // 10. A masked body renders blocks with the default count 16 (feature-17 raised it from 12;
+    // no length signal without real-size), never text -- defense in depth on top of the Core
+    // gate that already dropped content.
     func testDetailDisplayMasksCredentialDetail() {
         let d = detail(body: .masked)
-        XCTAssertEqual(detailDisplay(for: d, isMasked: false), .masked(count: 12))
+        XCTAssertEqual(detailDisplay(for: d, isMasked: false), .masked(count: 16))
     }
 
     // 11. Recording-masked mode masks the pane body regardless of type (the on-air guard).
     func testDetailDisplayMasksWhenRecording() {
         let d = detail(body: .text("plain"))
-        XCTAssertEqual(detailDisplay(for: d, isMasked: true), .masked(count: 12), "recording masks even a plain body")
+        XCTAssertEqual(detailDisplay(for: d, isMasked: true), .masked(count: 16), "recording masks even a plain body")
     }
 
     // 12. No over-masking: a non-secret body shows its full text (newlines kept), and an

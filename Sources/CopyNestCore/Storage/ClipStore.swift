@@ -91,11 +91,30 @@ public final class ClipStore: ClipStoring {
             // Newest-first reads and the age purge both order/filter by timestamp.
             try db.create(index: "app_log_timestamp_idx", on: "app_log", columns: ["timestamp"])
         }
+        // v4: the feature-17 character-count column, same nullable-add shape as v2's file_name.
+        // Written at capture from the decoded plain-text representation; NULL for an older row
+        // or a clip with no plain-text rep (image-only). Metadata only, read by recent()'s
+        // SELECT -- no decrypt.
+        migrator.registerMigration("v4") { db in
+            try db.alter(table: "items") { t in
+                t.add(column: "char_count", .integer)
+            }
+        }
+        // v5: the feature-17 partial-identification fragment columns, same nullable-add shape as
+        // v2/v4. NULL means "no stored fragment on that side"; never an empty string (the write
+        // policy emits nil, and the render layer treats "" as nil defensively). Written by the
+        // same statement as char_count (insert, dedupe bump, reclassify), so they cannot drift.
+        migrator.registerMigration("v5") { db in
+            try db.alter(table: "items") { t in
+                t.add(column: "mask_head", .text)
+                t.add(column: "mask_tail", .text)
+            }
+        }
         // Capture which identifiers actually ran this launch so AppDelegate can emit a one-line
         // "Database migrated (vN)". DatabaseMigrator does not surface "what I just ran", so diff the
         // applied set across migrate(). `appliedIdentifiers` order is not registration order, so we
         // filter our own ordered list to log newly-applied migrations in registration order.
-        let registered = ["v1", "v2", "v3"]
+        let registered = ["v1", "v2", "v3", "v4", "v5"]
         let before = try dbQueue.read { try Set(migrator.appliedIdentifiers($0)) }
         try migrator.migrate(dbQueue)
         let after = try dbQueue.read { try Set(migrator.appliedIdentifiers($0)) }
@@ -112,8 +131,9 @@ public final class ClipStore: ClipStoring {
             try db.execute(sql: """
                 INSERT OR REPLACE INTO items
                 (id, captured_at, last_seen_at, expires_at, primary_type, source_bundle_id, source_app_name,
-                 source_device, pinned, redacted, byte_size, content_hash, labels_json, key_id, cloud_state, file_name)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 source_device, pinned, redacted, byte_size, content_hash, labels_json, key_id, cloud_state, file_name,
+                 char_count, mask_head, mask_tail)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [
                     item.id.uuidString,
                     item.capturedAt.timeIntervalSince1970,
@@ -130,7 +150,10 @@ public final class ClipStore: ClipStoring {
                     labelsJSON,
                     item.encryption.keyID.uuidString,
                     item.cloudSyncState.rawValue,
-                    item.fileName
+                    item.fileName,
+                    item.charCount,
+                    item.maskHead,
+                    item.maskTail
                 ])
 
             for ref in item.contentRefs {
@@ -218,11 +241,34 @@ public final class ClipStore: ClipStoring {
         }
     }
 
-    public func touchLastSeen(hash: Data) async throws {
+    /// feature-17 R3.1: a dedupe bump refreshes `char_count`/`mask_head`/`mask_tail` alongside
+    /// `last_seen_at`, from the SAME `SecretMaskPolicy.storedFragments` call the capture path
+    /// used for this re-copy. A bump under `.hideAll` writes NULLs (purge-by-bump, since the
+    /// caller's fragments are nil under that style); a bump under a partial style backfills or
+    /// refreshes to the current style's guard-legal output. Accepted edge case: a row the user
+    /// manually escalated to Secure (feature-14) while its CONTENT still classifies non-secret
+    /// gets its mask columns NULLed on a later bump of identical content (the incoming re-copy
+    /// computes non-secret-shaped at the capture side, R2.3) -- the failure direction is LESS
+    /// disclosure (hide-all render), so this is accepted with no special case.
+    public func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {
         try await dbQueue.write { db in
             try db.execute(
-                sql: "UPDATE items SET last_seen_at = ? WHERE content_hash = ?",
-                arguments: [Date().timeIntervalSince1970, hash]
+                sql: "UPDATE items SET last_seen_at = ?, char_count = ?, mask_head = ?, mask_tail = ? WHERE content_hash = ?",
+                arguments: [Date().timeIntervalSince1970, charCount, maskHead, maskTail, hash]
+            )
+        }
+    }
+
+    /// feature-17 R4: purge every stored partial-identification fragment when the user switches
+    /// the mask style back to `.hideAll` (`SecretMaskPolicy.purgesStoredFragments` gates the
+    /// call). Leaves `char_count` and `primary_type` untouched; a later capture or bump under a
+    /// new partial style repopulates naturally. Deliberately NOT on `ClipStoring` -- same
+    /// reasoning as `reclassifyAsCredential`: this is an app-level settings reaction, not part of
+    /// the capture seam.
+    public func clearMaskFragments() async throws {
+        try await dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE items SET mask_head = NULL, mask_tail = NULL WHERE mask_head IS NOT NULL OR mask_tail IS NOT NULL"
             )
         }
     }
@@ -326,18 +372,49 @@ public final class ClipStore: ClipStoring {
     /// reclassifies (same call as `setExpiry`/`setPinned`). `now` gates the notExpiredCondition:
     /// an expired-but-unpurged unpinned row is a no-op (same discipline as `attachOCRText`); a
     /// pinned row is exempt, since pinning is the "keep past TTL" override.
-    public func reclassifyAsCredential(id: UUID, now: Date = Date()) async throws -> Bool {
+    /// `style` (feature-17 R3.3, default `.hideAll`): the caller passes the live
+    /// `settings.secretMaskStyle` (AppDelegate's one call site). Backfills `char_count` and/or
+    /// the mask columns inside the SAME write transaction, decrypting at most once, and only
+    /// when needed: `char_count IS NULL` OR (`style` is partial AND both mask columns are NULL).
+    /// The UPDATE's `COALESCE(column, ?)` form fills a NULL column and leaves a non-NULL one
+    /// untouched in one statement, whether or not this call actually decrypted -- "fill only when
+    /// NULL, never refresh" (same posture as the pre-existing char_count backfill; the
+    /// legitimacy argument carries over verbatim: the row is still non-secret at entry, so this
+    /// is a write-side metadata fix, not a render-path decrypt).
+    public func reclassifyAsCredential(id: UUID, style: SecretMaskStyle = .hideAll, now: Date = Date()) async throws -> Bool {
         try await dbQueue.write { db in
             guard let row = try Row.fetchOne(
                 db,
-                sql: "SELECT primary_type FROM items WHERE id = ? AND \(HistoryQuery.notExpiredCondition)",
+                sql: "SELECT primary_type, char_count, mask_head, mask_tail FROM items WHERE id = ? AND \(HistoryQuery.notExpiredCondition)",
                 arguments: [id.uuidString, now.timeIntervalSince1970]
             ) else { return false }                                   // gone or expired (purged/deleted/past TTL)
             let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
             guard primaryType != .credential else { return false }    // one-way: already secret
+
+            let charCountIsNull = (row["char_count"] as Int?) == nil
+            let maskColumnsAreNull = (row["mask_head"] as String?) == nil && (row["mask_tail"] as String?) == nil
+            let needsDecrypt = charCountIsNull || (style != .hideAll && maskColumnsAreNull)
+
+            var newCharCount: Int?
+            var fragments: MaskFragments?
+            if needsDecrypt {
+                // The 140-char whitespace-collapsed preview is NOT a valid source (it lies for
+                // long or multiline text), so this reuses the canonical decryptPreviewText, the
+                // SAME transient decrypt char_count's own backfill already relied on.
+                let text = HistoryQuery.decryptPreviewText(db: db, itemID: id, crypto: self.crypto)
+                newCharCount = text?.count
+                fragments = text.flatMap { SecretMaskPolicy.storedFragments(text: $0, style: style) }
+            }
+
             try db.execute(
-                sql: "UPDATE items SET primary_type = ? WHERE id = ?",
-                arguments: [PrimaryType.credential.rawValue, id.uuidString]
+                sql: """
+                    UPDATE items SET primary_type = ?,
+                        char_count = COALESCE(char_count, ?),
+                        mask_head = COALESCE(mask_head, ?),
+                        mask_tail = COALESCE(mask_tail, ?)
+                     WHERE id = ?
+                    """,
+                arguments: [PrimaryType.credential.rawValue, newCharCount, fragments?.head, fragments?.tail, id.uuidString]
             )
             return true
         }

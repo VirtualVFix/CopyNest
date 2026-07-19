@@ -31,7 +31,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 14 | [Move to Secure reclassify](feature-14-move-to-secure-reclassify.md) | Done (2026-06-28; in-place reclassify to credential, no re-encrypt, one-way, search-index drop; engine only, inline UI is ui-17) | none |
 | 15 | [Generic notice engine (actions as data)](feature-15-notice-engine.md) | Done (2026-06-27; engine + 4-state lifecycle + onLog seam; rendering is ui-18) | none |
 | 16 | [Notice + app log store](feature-16-notice-log-store.md) | Done (2026-06-27; app_log table, build-keyed retention, onLog + AppLog instrumentation; metadata only) | F15 |
-| 17 | [Secret mask options (length, real size, partial styles)](feature-17-secret-mask-options.md) | Planned (order 40.5, after fix-10) | fix-09, fix-10, F1, F5 |
+| 17 | [Secret mask options (length, real size, partial styles)](feature-17-secret-mask-options.md) | Done* (2026-07-05; revised to stored-metadata fragments, no display decrypt, popover/strip parity; review F1-F4 fixed; user live pass pending) | fix-09, fix-10, F1, F5 |
 
 ## UI track
 

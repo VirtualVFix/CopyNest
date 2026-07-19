@@ -198,10 +198,15 @@ final class HistoryPanelLockTests: XCTestCase {
         labels: Set<ClassifierLabel> = [],
         expiresAt: Date? = nil,
         pinned: Bool = false,
+        maskStyle: SecretMaskStyle? = nil,
         into store: ClipStore,
         crypto: CryptoBox
     ) async throws -> UUID {
         let bytes = Data(text.utf8)
+        // feature-17: mirrors CaptureCoordinator's write policy so a test can exercise
+        // `rowMaskFragments` end to end. `maskStyle` non-nil computes the SAME
+        // storedFragments a live capture under that style would have written.
+        let stored = maskStyle.flatMap { SecretMaskPolicy.storedFragments(text: text, style: $0) }
         let item = ClipItem(
             contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
             primaryType: primaryType,
@@ -211,7 +216,10 @@ final class HistoryPanelLockTests: XCTestCase {
             byteSize: bytes.count,
             contentHash: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }),
             classifierLabels: labels,
-            encryption: EncryptionMetadata(keyID: crypto.keyID)
+            encryption: EncryptionMetadata(keyID: crypto.keyID),
+            charCount: maskStyle != nil ? text.count : nil,
+            maskHead: stored?.head,
+            maskTail: stored?.tail
         )
         try await store.insert(item)
         return item.id
@@ -224,10 +232,12 @@ final class HistoryPanelLockTests: XCTestCase {
         _ text: String,
         expiresAt: Date? = nil,
         pinned: Bool = false,
+        maskStyle: SecretMaskStyle? = nil,
         into store: ClipStore,
         crypto: CryptoBox
     ) async throws -> UUID {
-        try await insertTextItem(text, primaryType: .credential, expiresAt: expiresAt, pinned: pinned, into: store, crypto: crypto)
+        try await insertTextItem(text, primaryType: .credential, expiresAt: expiresAt, pinned: pinned,
+                                 maskStyle: maskStyle, into: store, crypto: crypto)
     }
 
     private func makeRow(
@@ -254,12 +264,14 @@ final class HistoryPanelLockTests: XCTestCase {
     private func credentialSettings(
         requireForCredentials: Bool = true,
         quickStrip: Bool = false,
-        idleSeconds: Int = 300
+        idleSeconds: Int = 300,
+        secretMaskStyle: SecretMaskStyle = .hideAll
     ) -> AppSettings {
         var s = AppSettings.default
         s.requireTouchIDForCredentials = requireForCredentials
         s.quickStripMode = quickStrip
         s.idleLockSeconds = idleSeconds
+        s.secretMaskStyle = secretMaskStyle
         return s
     }
 
@@ -268,9 +280,14 @@ final class HistoryPanelLockTests: XCTestCase {
     // 1. THE wipe-completeness test: setLocked(true) drops EVERY in-memory plaintext
     // holder the VM owns. Seed every holder, lock, assert each is empty.
     func testSetLockedWipesEveryPlaintextHolder() async throws {
-        let (vm, store, _, crypto, _, _) = try makeVM(gate: FakeAuthGate(result: true))
+        let (vm, store, _, crypto, _, _) = try makeVM(
+            gate: FakeAuthGate(result: true),
+            settings: credentialSettings(secretMaskStyle: .showTail)
+        )
         let plain = try await insertTextItem("a note", into: store, crypto: crypto)
-        let secret = try await insertCredentialItem("ghp_secrettokenvalue00000000000000000000", into: store, crypto: crypto)
+        let secret = try await insertCredentialItem(
+            "ghp_secrettokenvalue00000000000000000000", maskStyle: .showTail, into: store, crypto: crypto
+        )
         await vm.reload()
 
         // Seed a detail, a peek, a reveal, a search needle, and a selection.
@@ -282,6 +299,10 @@ final class HistoryPanelLockTests: XCTestCase {
         await vm.revealTask?.value
         XCTAssertEqual(vm.revealedContent.count, 1, "precondition: a credential was revealed")
         XCTAssertFalse(vm.rows.isEmpty, "precondition: rows are populated")
+        // feature-17: fragments are ordinary row metadata now (no VM map); the precondition is
+        // that rowMaskFragments renders something for the secret row WHILE unlocked.
+        let secretRow = vm.rows.first(where: { $0.id == secret })!
+        XCTAssertNotNil(vm.rowMaskFragments(secretRow), "precondition: fragments render (style != hideAll)")
 
         vm.setLocked(true)
 
@@ -290,6 +311,8 @@ final class HistoryPanelLockTests: XCTestCase {
         XCTAssertNil(vm.peekedID, "peekedID wiped")
         XCTAssertTrue(vm.rows.isEmpty, "rows wiped")
         XCTAssertTrue(vm.revealedContent.isEmpty, "revealedContent wiped")
+        XCTAssertNil(vm.rowMaskFragments(secretRow),
+                     "rowMaskFragments must return nil once locked, defense in depth (R6.2)")
         XCTAssertEqual(vm.searchText, "", "searchText (a typed needle can be sensitive) wiped")
         XCTAssertNil(vm.selectedID, "selectedID wiped")
         XCTAssertEqual(vm.count(for: .all), 0, "searchMatchedRows wiped")
@@ -684,6 +707,20 @@ final class HistoryPanelLockTests: XCTestCase {
                        "a revealed secret renders its plaintext through the detail slot")
     }
 
+    // 20f. feature-17: the recording mask BEATS a partial-identification fragment too -- passing
+    // a real fragment/realSize alongside isMasked: true must still render the neutral clamp with
+    // NO head/tail, on both shims. "Recording never consumes fragments or charCount" (Decision 5).
+    func testRecordingMaskTrumpsFragmentsAndRealSize() {
+        let row = makeRow(primaryType: .credential, preview: "")
+        let fragments = MaskFragments(head: "1234", tail: "6789")
+        let rowSpec = maskedDisplay(for: row, isMasked: true, realSize: true, fragments: fragments)
+        XCTAssertEqual(rowSpec, .masked(count: 16), "recording ignores fragments/realSize entirely")
+
+        let d = detail(body: .masked)
+        let detailSpec = detailDisplay(for: d, isMasked: true, realSize: true, fragments: fragments, realCount: 16)
+        XCTAssertEqual(detailSpec, .masked(count: 16), "recording ignores fragments/realSize on the detail shim too")
+    }
+
     // 20b. An unmasked image row shows the image (a thumbnail), not "(empty)" text.
     func testMaskedDisplayImageRowShowsImage() {
         let row = makeRow(primaryType: .image, preview: "")
@@ -693,7 +730,7 @@ final class HistoryPanelLockTests: XCTestCase {
     // 20c. SECURITY: a redacted image row masks (never .image), and the recording mask hides it.
     func testMaskedDisplayImageRowMasksWhenRedactedOrRecording() {
         let redactedImage = makeRow(primaryType: .image, redacted: true, preview: "")
-        XCTAssertEqual(maskedDisplay(for: redactedImage, isMasked: false), .masked(count: 8),
+        XCTAssertEqual(maskedDisplay(for: redactedImage, isMasked: false), .masked(count: 16),
                        "a redacted image masks, never previews")
         let plainImage = makeRow(primaryType: .image, preview: "")
         if case .image = maskedDisplay(for: plainImage, isMasked: true) {
@@ -716,6 +753,97 @@ final class HistoryPanelLockTests: XCTestCase {
                        "shot.png")
         XCTAssertEqual(imageDisplayName(for: makeRow(primaryType: .image, preview: "", fileName: nil)),
                        "Image", "an unnamed image falls back to a generic label")
+    }
+
+    // MARK: - feature-17 (2026-07-05 revision): rowMaskFragments -- fragments as row metadata
+
+    // Fragments are ordinary `HistoryRow` columns now (`maskHead`/`maskTail`), derived on demand
+    // by `rowMaskFragments`, never fetched, cached, or decrypted by the VM. So there is no more
+    // fetch-task/map lifecycle to pin (R5); these tests instead pin `rowMaskFragments`'s own
+    // gates (style, locked, recording) directly.
+
+    // 22. hideAll never renders a fragment, even when the row carries stored columns (a defensive
+    // belt: capture itself never writes columns under hideAll, R2.2, but render re-derives too).
+    func testRowMaskFragmentsNilWhenStyleIsHideAll() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: nil, settings: credentialSettings(secretMaskStyle: .hideAll))
+        let id = try await insertCredentialItem("ghp_hideallstyle00000000000000000000000", maskStyle: .showTail,
+                                                into: store, crypto: crypto)
+        await vm.reload()
+        let row = vm.rows.first(where: { $0.id == id })!
+
+        XCTAssertNil(vm.rowMaskFragments(row), "hideAll must never render a fragment")
+    }
+
+    // 23. A visible secret-shaped row renders its stored fragment when the style opts in.
+    func testRowMaskFragmentsRendersForVisibleSecretRowWhenStyleOptsIn() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: nil, settings: credentialSettings(secretMaskStyle: .showTail))
+        let id = try await insertCredentialItem("ghp_showtailstyle0000000000000000000000", maskStyle: .showTail,
+                                                into: store, crypto: crypto)
+        await vm.reload()
+        let row = vm.rows.first(where: { $0.id == id })!
+
+        XCTAssertEqual(vm.rowMaskFragments(row)?.tail, "000", "the tail fragment renders for the visible secret row")
+    }
+
+    // 24. A non-secret row never carries stored columns (capture's write policy, R2.3), so
+    // rowMaskFragments has nothing to derive from.
+    func testRowMaskFragmentsNilForNonSecretRow() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: nil, settings: credentialSettings(secretMaskStyle: .showTail))
+        let id = try await insertTextItem("an ordinary note", into: store, crypto: crypto) // no maskStyle: no columns
+        await vm.reload()
+        let row = vm.rows.first(where: { $0.id == id })!
+
+        XCTAssertNil(vm.rowMaskFragments(row), "a plain text row carries no stored fragment to render")
+    }
+
+    // 25. A locked VM never renders a fragment: defense in depth, since a locked panel holds no
+    // rows to begin with (setLocked(true) wipes rows/allRows).
+    func testRowMaskFragmentsNilWhenLocked() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: nil, settings: credentialSettings(secretMaskStyle: .showTail))
+        let id = try await insertCredentialItem("ghp_lockedstyle00000000000000000000000", maskStyle: .showTail,
+                                                into: store, crypto: crypto)
+        await vm.reload()
+        let row = vm.rows.first(where: { $0.id == id })!
+        XCTAssertNotNil(vm.rowMaskFragments(row), "precondition: fragments render while unlocked")
+
+        vm.setLocked(true)
+
+        XCTAssertNil(vm.rowMaskFragments(row), "a locked VM must never render a fragment")
+    }
+
+    // 26. A live recording never renders a fragment, even with a non-hideAll style: the shim's
+    // recording branch never consumes fragments anyway, but rowMaskFragments itself also refuses.
+    func testRowMaskFragmentsNilWhenRecording() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: nil, settings: credentialSettings(secretMaskStyle: .showTail))
+        let id = try await insertCredentialItem("ghp_recordingstyle000000000000000000000", maskStyle: .showTail,
+                                                into: store, crypto: crypto)
+        await vm.reload()
+        let row = vm.rows.first(where: { $0.id == id })!
+        XCTAssertNotNil(vm.rowMaskFragments(row), "precondition: fragments render before recording started")
+
+        vm.isMaskedForRecording = true
+
+        XCTAssertNil(vm.rowMaskFragments(row), "a live recording must never render a fragment")
+    }
+
+    // 27. Because fragments are derived on demand (no cache), a style change takes effect
+    // IMMEDIATELY, with no reload needed -- a strict improvement over the old decrypt-and-cache
+    // architecture, where a settings flip alone triggered no re-fetch.
+    func testRowMaskFragmentsReflectsStyleChangeImmediatelyWithoutReload() async throws {
+        let (vm, store, _, crypto, _, _) = try makeVM(gate: nil, settings: credentialSettings(secretMaskStyle: .hideAll))
+        // n >= 16 so the SAME stored superset (head4+tail4) serves every style retroactively.
+        let id = try await insertCredentialItem("ghp_flipstylexxxx0000000000000000000000", maskStyle: .showEnds,
+                                                into: store, crypto: crypto)
+        await vm.reload()
+        let row = vm.rows.first(where: { $0.id == id })!
+        XCTAssertNil(vm.rowMaskFragments(row), "precondition: hideAll renders nothing")
+
+        var toTail = vm.settings
+        toTail.secretMaskStyle = .showTail
+        vm.settings = toTail
+
+        XCTAssertEqual(vm.rowMaskFragments(row)?.tail, "000",
+                       "the style flip renders immediately from the SAME stored columns, no reload needed")
     }
 
     // MARK: - Gated paste

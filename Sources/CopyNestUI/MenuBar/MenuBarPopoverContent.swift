@@ -15,6 +15,11 @@ struct MenuBarPopoverModel: Equatable {
     // Newest first, capped at AppSettings.menuRecentItemCount (0...25). Empty = hide the block.
     var recentClips: [HistoryRow] = []
     var isMaskedForRecording: Bool = false
+    // feature-17 R7: the popover now follows the SAME mask rules as the panel (fragments are row
+    // metadata, compatible with the popover's zero-decrypt posture). Both conservative-by-default,
+    // fed from `self.settings` on every refresh, same as `screenshotCaptureEnabled`.
+    var secretMaskStyle: SecretMaskStyle = .hideAll
+    var showRealSecretSize: Bool = false
     var paused: Bool = false
     // The master "screenshot/image capture is on" state for the popover switch (bug G): fed as
     // `captureClipboardImages || screenshotAutoCaptureEnabled` on every popover open (refreshMenuBarCount
@@ -171,9 +176,18 @@ struct MenuBarPopoverContent: View {
     }
 
     @ViewBuilder private func clipPreview(_ row: HistoryRow) -> some View {
-        switch maskedDisplay(for: row, isMasked: model.isMaskedForRecording) {
-        case .masked(let count):
-            MaskedBlocks(count: count, fontSize: 12)
+        // feature-17 R7: the popover renders through the SAME shim as the panel, fragments
+        // included -- fragments are stored row metadata (not a decrypt), so this is compatible
+        // with the popover's zero-decrypt-when-locked posture from fix-10 (a locked feed carries
+        // no rows to begin with, via PopoverLockPolicy's LIMIT 0).
+        switch maskedDisplay(
+            for: row, isMasked: model.isMaskedForRecording, realSize: model.showRealSecretSize,
+            fragments: SecretMaskPolicy.renderFragments(
+                style: model.secretMaskStyle, head: row.maskHead, tail: row.maskTail, charCount: row.charCount
+            )
+        ) {
+        case .masked(let spec):
+            MaskedBlocks(count: spec.bulletCount, head: spec.head, tail: spec.tail, fontSize: 12, lineLimit: 2)
         case .text(let preview):
             Text(preview)
                 .lineLimit(2)

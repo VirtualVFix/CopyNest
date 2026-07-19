@@ -409,7 +409,7 @@ private actor FakeStore: ClipStoring {
         lastHash = item.contentHash
     }
     func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data) async throws {}
+    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {

@@ -1198,6 +1198,226 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertNil(item?.fileName, "a text clip carries no file name")
     }
 
+    // MARK: - charCount (feature-17): written at capture next to hasPlainText
+
+    func testTextClipCharCountMatchesPlainTextLength() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("hello world".utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.charCount, 11, "charCount is the plain-text CHARACTER count, not the byte count")
+    }
+
+    func testImageOnlyClipHasNilCharCount() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let store = FakeStore()
+        let coordinator = imageCoordinator(settings: .default, store: store,
+                                           skip: SkipRecorder(), failure: FailureRecorder())
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertNil(item?.charCount, "an image-only clip (no plain-text representation) carries no char count")
+    }
+
+    // charCount is String.count (grapheme clusters), NOT the byte count and NOT the scalar count.
+    // A ZWJ family emoji is one grapheme built from many scalars/bytes. This pins the capture-side
+    // semantics so they match the reclassify backfill, which takes .count on the SAME decrypted
+    // String (ClipStoreReclassifyTests.testReclassifyBackfillCountsGraphemeClusters) -- a row
+    // counted at capture and one backfilled later can never disagree on a secret's real size.
+    func testCharCountCountsGraphemeClustersNotBytes() async {
+        let secret = "a👨‍👩‍👧b"   // a + one ZWJ family grapheme + b = 3 characters
+        XCTAssertEqual(secret.count, 3, "sanity: the family emoji is a single grapheme cluster")
+        let bytes = Data(secret.utf8)
+        XCTAssertGreaterThan(bytes.count, 3, "sanity: its byte count is much larger than 3")
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: bytes])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.charCount, 3, "charCount counts grapheme clusters (String.count)")
+        XCTAssertNotEqual(item?.charCount, bytes.count, "charCount is never the byte count")
+    }
+
+    // MARK: - mask_head/mask_tail write policy (feature-17 2026-07-05 revision, R2)
+
+    /// A real GitHub-token shape (44 chars, n>=16) so a partial style stores the retroactive
+    /// superset (head4+tail4).
+    private static func credentialToken(_ filler: Character = "A") -> String {
+        "ghp_" + String(repeating: filler, count: 40)
+    }
+
+    func testInsertUnderPartialStyleStoresMaskColumnsForSecretShapedRow() async {
+        var settings = AppSettings.default
+        settings.secretMaskStyle = .showTail
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(Self.credentialToken("A").utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings, store: store, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .credential, "precondition: the token classifies as a credential")
+        XCTAssertEqual(item?.maskHead, "ghp_", "n>=16 stores the retroactive superset (head4), not just showTail's own width")
+        XCTAssertEqual(item?.maskTail, "AAAA")
+    }
+
+    func testInsertUnderHideAllStoresNilMaskColumnsForSecretShapedRow() async {
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(Self.credentialToken("B").utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: store, classifier: Classifier(), // .default is .hideAll
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .credential)
+        XCTAssertNil(item?.maskHead, "hideAll (the default) never stores a fragment, even for a secret-shaped row")
+        XCTAssertNil(item?.maskTail)
+    }
+
+    // A previewable (non-secret-shaped) row must NEVER grow new at-rest plaintext: its preview
+    // is decrypted per query, not stored, so mask columns would be a new leak surface.
+    func testInsertPreviewableTextRowStoresNilMaskColumnsEvenUnderPartialStyle() async {
+        var settings = AppSettings.default
+        settings.secretMaskStyle = .showEnds
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("just an ordinary note, quite long indeed".utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings, store: store, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .text, "precondition: a previewable, non-secret-shaped row")
+        XCTAssertNil(item?.maskHead, "a previewable row must never grow new at-rest plaintext")
+        XCTAssertNil(item?.maskTail)
+    }
+
+    func testInsertImageOnlyClipStoresNilMaskColumns() async {
+        var settings = AppSettings.default
+        settings.secretMaskStyle = .showEnds
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.png],
+                                      data: [PasteboardUTI.png: makeFakePNG()])
+        let store = FakeStore()
+        let coordinator = imageCoordinator(settings: settings, store: store,
+                                           skip: SkipRecorder(), failure: FailureRecorder())
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let item = await store.lastInsertedItem
+        XCTAssertNil(item?.maskHead, "an image-only clip has no text to slice")
+        XCTAssertNil(item?.maskTail)
+    }
+
+    // Dedupe-bump refresh: a second identical copy under a partial style backfills the SAME
+    // storedFragments the fresh-insert path would have written, via touchLastSeen.
+    func testDedupeBumpUnderPartialStyleRefreshesMaskColumns() async {
+        var settings = AppSettings.default
+        settings.secretMaskStyle = .showHead
+        let token = Self.credentialToken("C")
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings, store: store, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil) // dedupe bump
+
+        let calls = await store.touchLastSeenCalls
+        XCTAssertEqual(calls.count, 1, "precondition: the second copy deduped, not re-inserted")
+        XCTAssertEqual(calls.first?.charCount, token.count)
+        XCTAssertEqual(calls.first?.maskHead, "ghp_", "n>=16 backfills the retroactive superset head")
+        XCTAssertEqual(calls.first?.maskTail, "CCCC")
+    }
+
+    // A second copy under hideAll NULLs any fragment the bump would otherwise carry (there is
+    // none to carry in the first place, since hideAll never computes fragments -- this pins that
+    // the touchLastSeen call itself passes nil/nil, not a stale non-nil value).
+    func testDedupeBumpUnderHideAllPassesNilMaskColumns() async {
+        let token = Self.credentialToken("D")
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: store, classifier: Classifier(), // .hideAll
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let calls = await store.touchLastSeenCalls
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertNil(calls.first?.maskHead)
+        XCTAssertNil(calls.first?.maskTail)
+    }
+
+    // F2b: a style-switch TOCTOU. `handle()` used to compute `maskFragments` from the
+    // actor's settings BEFORE the `await store.recentHash()` suspension, then carry that
+    // pre-suspension value across the suspension into the insert -- so a settings write that
+    // lands DURING the suspension (updateSettings runs on the same actor and can interleave at
+    // any await point) got silently dropped, and a stale partial-style fragment reached storage
+    // even though the coordinator had already moved to hideAll. This pins that the insert
+    // reflects the style live AT THE RESUME POINT, not the one live when `handle()` started.
+    func testStyleSwitchDuringRecentHashSuspensionDropsStaleFragments() async {
+        var settings = AppSettings.default
+        settings.secretMaskStyle = .showHead   // a partial style in effect when handle() starts
+        let token = Self.credentialToken("E")
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = GatedRecentHashStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings, store: store, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+
+        let handleTask = Task {
+            await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        }
+        // Wait until handle() is genuinely parked inside store.recentHash() -- the exact
+        // suspension point the old code carried its pre-computed maskFragments across.
+        while await !store.isWaiting { await Task.yield() }
+
+        // Flip to hideAll WHILE handle() is suspended: the F2b race window.
+        var hideAll = settings
+        hideAll.secretMaskStyle = .hideAll
+        await coordinator.updateSettings(hideAll)
+        await store.release()
+        await handleTask.value
+
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .credential, "precondition: the token still classifies as a credential")
+        XCTAssertNil(item?.maskHead,
+                     "the style flipped to hideAll during the recentHash suspension; the insert must not carry the pre-suspension partial-style fragments")
+        XCTAssertNil(item?.maskTail)
+    }
+
     // MARK: - feature-16: metadata-only app-action logging
 
     // Test 1 (RELEASE BLOCKER): capturing a SECRET logs only its shape (source app + credential +
@@ -1301,7 +1521,7 @@ private actor ThrowingStore: ClipStoring {
     private(set) var ocrAttaches: [(id: UUID, text: String)] = []
     func insert(_ item: ClipItem) async throws { throw FakeStoreError() }
     func recentHash() async -> Data? { nil }
-    func touchLastSeen(hash: Data) async throws {}
+    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {
@@ -1316,7 +1536,7 @@ private actor InsertOKPurgeThrowsStore: ClipStoring {
     private var lastHash: Data?
     func insert(_ item: ClipItem) async throws { lastHash = item.contentHash }
     func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data) async throws {}
+    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { throw FakeStoreError() }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }
@@ -1386,6 +1606,10 @@ private actor FakeStore: ClipStoring {
     private(set) var ocrAttaches: [(id: UUID, text: String)] = []
     var attachReturns: Bool = true
 
+    /// feature-17: every `touchLastSeen` call (a dedupe-bump), so a test can assert the SAME
+    /// storedFragments-derived values the fresh-insert path would have written.
+    private(set) var touchLastSeenCalls: [(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?)] = []
+
     func setAttachReturns(_ value: Bool) { attachReturns = value }
 
     func insert(_ item: ClipItem) async throws {
@@ -1396,12 +1620,50 @@ private actor FakeStore: ClipStoring {
         ops.append("insert")
     }
     func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data) async throws {}
+    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {
+        touchLastSeenCalls.append((hash, charCount, maskHead, maskTail))
+    }
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { ops.append("enforceCapacity"); return [] }
     func purgeExpired(now: Date) async throws -> [UUID] { ops.append("purgeExpired"); return [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {
         ocrAttaches.append((itemID, text))
         return attachReturns
+    }
+}
+
+/// F2b (style-switch TOCTOU): a store whose `recentHash()` suspends until the test calls
+/// `release()`, parking `handle()` at exactly the await feature-17's mask-fragment computation
+/// used to precede. `isWaiting` lets a test poll (a `Task.yield()` loop, no sleep -- mirrors
+/// `BlockingAuthGate.isWaiting` in HistoryPanelLockTests) until `handle()` is genuinely parked
+/// here before flipping the coordinator's style and releasing, proving the resume path re-reads
+/// the LIVE style rather than trusting a value computed before this suspension.
+private actor GatedRecentHashStore: ClipStoring {
+    private(set) var lastInsertedItem: ClipItem?
+    private(set) var touchLastSeenCalls: [(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?)] = []
+    private var lastHash: Data?
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    var isWaiting: Bool { continuation != nil }
+
+    func insert(_ item: ClipItem) async throws {
+        lastInsertedItem = item
+        lastHash = item.contentHash
+    }
+    func recentHash() async -> Data? {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in continuation = c }
+        return lastHash
+    }
+    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {
+        touchLastSeenCalls.append((hash, charCount, maskHead, maskTail))
+    }
+    func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
+    func purgeExpired(now: Date) async throws -> [UUID] { [] }
+    func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }
+
+    func release() {
+        let c = continuation
+        continuation = nil
+        c?.resume()
     }
 }
 
@@ -1467,7 +1729,7 @@ private actor ReportingStore: ClipStoring {
 
     func insert(_ item: ClipItem) async throws { lastHash = item.contentHash }
     func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data) async throws {}
+    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { capacityReturns }
     func purgeExpired(now: Date) async throws -> [UUID] { purgeReturns }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }

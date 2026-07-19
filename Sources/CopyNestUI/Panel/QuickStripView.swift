@@ -69,6 +69,8 @@ public struct QuickStripView: View {
                         quickNumber: index + 1,
                         isSelected: viewModel.selectedID == row.id,
                         isMasked: viewModel.isMaskedForRecording,
+                        realSize: viewModel.settings.showRealSecretSize,
+                        fragments: viewModel.rowMaskFragments(row),
                         typeIndicator: viewModel.settings.typeIndicator,
                         thumbnailProvider: { await viewModel.thumbnail(for: $0) }
                     )
@@ -93,6 +95,8 @@ private struct StripCell: View {
     let quickNumber: Int
     let isSelected: Bool
     let isMasked: Bool
+    var realSize: Bool = false
+    var fragments: MaskFragments? = nil
     var typeIndicator: TypeIndicator = .chip
     var thumbnailProvider: ((HistoryRow) async -> NSImage?)? = nil
     @State private var thumbnail: NSImage?
@@ -128,9 +132,11 @@ private struct StripCell: View {
     }
 
     @ViewBuilder private var previewText: some View {
-        switch maskedDisplay(for: row, isMasked: isMasked) {
-        case .masked(let count):
-            MaskedBlocks(count: count, fontSize: 11.5, lineLimit: 2)
+        // feature-17 revision (2026-07-05): the strip now renders fragments too, same as every
+        // other surface (fragments are row metadata, not a decrypt) -- one rule, no carve-out.
+        switch maskedDisplay(for: row, isMasked: isMasked, realSize: realSize, fragments: fragments) {
+        case .masked(let spec):
+            MaskedBlocks(count: spec.bulletCount, head: spec.head, tail: spec.tail, fontSize: 11.5, lineLimit: 2)
         case .text(let preview):
             Text(preview)
                 .font(.system(size: 11.5))

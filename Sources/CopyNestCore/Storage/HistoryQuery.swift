@@ -21,9 +21,19 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
     /// Display name for image/file clips (a screenshot's filename or a synthesized "Image.png");
     /// nil for text. Plaintext metadata, not clipboard content.
     public let fileName: String?
+    /// feature-17: the plain-text character count written at capture, or nil for an image-only
+    /// clip or an older row. Metadata read only (the `char_count` column); never a decrypt.
+    public let charCount: Int?
+    /// feature-17 (2026-07-05 revision): the stored partial-identification fragments (the
+    /// `mask_head`/`mask_tail` columns), or nil/nil for a non-secret row, a hideAll-styled
+    /// capture, or a row whose length failed the short-secret guard. Metadata read only; never a
+    /// decrypt. Render-time slicing (e.g. showTail's 3-of-4 suffix) happens in
+    /// `SecretMaskPolicy.renderFragments`, not here.
+    public let maskHead: String?
+    public let maskTail: String?
 
-    // Explicit init so `fileName` can default to nil; otherwise the synthesized memberwise init
-    // would force every existing call site (and test) to pass it.
+    // Explicit init so the feature-17 fields can default; otherwise the synthesized memberwise
+    // init would force every existing call site (and test) to pass them.
     public init(
         id: UUID,
         primaryType: PrimaryType,
@@ -36,7 +46,10 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
         byteSize: Int,
         preview: String,
         labels: Set<ClassifierLabel>,
-        fileName: String? = nil
+        fileName: String? = nil,
+        charCount: Int? = nil,
+        maskHead: String? = nil,
+        maskTail: String? = nil
     ) {
         self.id = id
         self.primaryType = primaryType
@@ -50,6 +63,9 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
         self.preview = preview
         self.labels = labels
         self.fileName = fileName
+        self.charCount = charCount
+        self.maskHead = maskHead
+        self.maskTail = maskTail
     }
 }
 
@@ -115,7 +131,10 @@ public actor HistoryQuery {
 
     // Preview is built from the plain-text payload only; never from rtf/html/image/file UTIs.
     private static let previewUTI = PasteboardUTI.utf8PlainText
-    private static let previewCharBudget = 140
+    /// feature-17 R6.4: promoted to public so the render layer (CopyNestUI) can reuse the SAME
+    /// 140-char bound as the real-size glyph-run cap, instead of a second constant. No other
+    /// caller may treat this as anything but "the preview truncation budget."
+    public static let previewCharBudget = 140
 
     /// Decode the stored `labels_json` blob into the typed set, tolerating malformed JSON.
     /// Internal (not private) so ClipStore.attachOCRText can reconstruct a row's labels to run the
@@ -154,7 +173,8 @@ public actor HistoryQuery {
         try await dbQueue.read { db in
             var sql = """
                 SELECT items.id, primary_type, source_bundle_id, source_app_name,
-                       captured_at, expires_at, pinned, redacted, byte_size, labels_json, file_name
+                       captured_at, expires_at, pinned, redacted, byte_size, labels_json, file_name, char_count,
+                       mask_head, mask_tail
                   FROM items
             """
             var args: [DatabaseValueConvertible] = []
@@ -207,7 +227,10 @@ public actor HistoryQuery {
                     byteSize: row["byte_size"],
                     preview: preview,
                     labels: labels,
-                    fileName: row["file_name"]
+                    fileName: row["file_name"],
+                    charCount: row["char_count"],
+                    maskHead: row["mask_head"],
+                    maskTail: row["mask_tail"]
                 )
             }
         }
@@ -532,7 +555,11 @@ public actor HistoryQuery {
 
     /// The plain-text (`previewUTI`) specialization of `decryptPayloadText`, shared by
     /// `previewText` (collapses + caps) and `fullText` (verbatim). Same mask-gate contract.
-    private static func decryptPreviewText(db: Database, itemID: UUID, crypto: CryptoBox) -> String? {
+    /// Internal (not private) so `ClipStore.reclassifyAsCredential` can run the SAME decrypt
+    /// to backfill `char_count`, mirroring the `decodeLabels` precedent: one canonical decrypt,
+    /// not a second one that could drift (the row's 140-char preview is NOT a valid substitute,
+    /// since it truncates and whitespace-collapses long/multiline text).
+    static func decryptPreviewText(db: Database, itemID: UUID, crypto: CryptoBox) -> String? {
         decryptPayloadText(db: db, itemID: itemID, uti: previewUTI, crypto: crypto)
     }
 

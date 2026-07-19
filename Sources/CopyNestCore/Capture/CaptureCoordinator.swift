@@ -12,7 +12,9 @@ import os
 public protocol ClipStoring: Sendable {
     func insert(_ item: ClipItem) async throws
     func recentHash() async -> Data?
-    func touchLastSeen(hash: Data) async throws
+    /// feature-17: refreshes `char_count`/`mask_head`/`mask_tail` alongside `last_seen_at` on a
+    /// dedupe bump, from the SAME `SecretMaskPolicy.storedFragments` call the insert path used.
+    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws
     /// Returns the evicted ids so the caller can prune the search index.
     @discardableResult
     func enforceCapacity(maxItems: Int) async throws -> [UUID]
@@ -260,6 +262,10 @@ public actor CaptureCoordinator {
         // Computed from the stored refs (not the snapshot string) so it matches exactly
         // what indexableEntries will later find decryptable for this row.
         let hasPlainText = refs.contains { $0.uti == PasteboardUTI.utf8PlainText }
+        // feature-17: the character count (not byte count) of the plain-text representation,
+        // for the masked-row hidden-length render. nil for a clip with no plain-text rep
+        // (image-only); `text` is already the decoded string read above.
+        let charCount = text?.count
 
         // The committed category, escalated exactly as the stored row's primaryType is (below): a
         // credential/PII label wins over the raw type. Computed ONCE here, before the dedup check, so
@@ -272,6 +278,12 @@ public actor CaptureCoordinator {
           : outcome.labels.contains(where: { $0.isPII }) ? .personalInfo
           : primary
 
+        // feature-17 R2: whether this row is secret-shaped -- the SAME predicate `maskedDisplay`'s
+        // `row.redacted || .credential` branch uses. Pure (derived from the classification already
+        // done above), so it's safe to fix before the suspension below; only the STYLE-dependent
+        // fragments themselves must be recomputed after it (see the TOCTOU note there).
+        let isSecretShaped = committedType == .credential || outcome.rule == .storeMasked
+
         // Keyed fingerprint (HMAC) rather than a bare SHA-256: the on-disk hash can't be
         // used to confirm "was value X copied?" without the Keychain key. Dedupe is
         // unaffected because identical content yields the same MAC under the same key.
@@ -280,8 +292,25 @@ public actor CaptureCoordinator {
         // meaning any old SHA-256 row simply won't dedupe against a new MAC row. If a release
         // ships before this lands, add a one-time history clear or re-fingerprint pass instead.
         let hashDigest = crypto.mac(hashInput)
-        if await store.recentHash() == hashDigest {
-            try? await store.touchLastSeen(hash: hashDigest)
+        let isDuplicate = await store.recentHash() == hashDigest
+
+        // F2b fix: recompute AFTER the suspension above, from the LIVE actor settings, not
+        // before it. `updateSettings` runs on this same actor and can land while `handle()` was
+        // suspended in `recentHash()`, so a value computed earlier (pre-suspension) could carry a
+        // style the coordinator already abandoned into storage -- a partial-style fragment
+        // surviving a switch to hideAll. `text` is still the already-decoded local from above, so
+        // recomputing here costs nothing extra. It is reused by BOTH the dedupe-bump path below and
+        // the fresh-insert path, so the two can never disagree on what a re-copy would have stored
+        // under the style live right now. Written ONLY for secret-shaped rows, so a previewable
+        // row never grows new at-rest plaintext (its preview is decrypted per query, never
+        // stored); image-only or non-secret clips fall through to nil/nil.
+        let maskFragments: MaskFragments? = (isSecretShaped ? text : nil)
+            .flatMap { SecretMaskPolicy.storedFragments(text: $0, style: settings.secretMaskStyle) }
+
+        if isDuplicate {
+            try? await store.touchLastSeen(
+                hash: hashDigest, charCount: charCount, maskHead: maskFragments?.head, maskTail: maskFragments?.tail
+            )
             // A re-copy of the same content is still a user copy: signal it so the icon pulses
             // and the open panel refreshes, even though no new row is added.
             onCapture?(committedType)
@@ -314,7 +343,10 @@ public actor CaptureCoordinator {
             contentHash: hashDigest,
             classifierLabels: outcome.labels,
             encryption: EncryptionMetadata(keyID: crypto.keyID),
-            fileName: Self.displayName(suggestedName: suggestedName, primary: primary, refs: refs)
+            fileName: Self.displayName(suggestedName: suggestedName, primary: primary, refs: refs),
+            charCount: charCount,
+            maskHead: maskFragments?.head,
+            maskTail: maskFragments?.tail
         )
 
         // ONLY the insert may raise a capture failure: a throw here means the copy was lost.

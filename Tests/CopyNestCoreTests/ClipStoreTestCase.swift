@@ -40,7 +40,8 @@ class ClipStoreTestCase: XCTestCase {
         sourceBundleID: String? = nil,
         capturedAt: Date = Date(),
         expiresAt: Date? = nil,
-        pinned: Bool = false
+        pinned: Bool = false,
+        charCount: Int? = nil
     ) async throws -> UUID {
         let bytes = Data(text.utf8)
         let item = ClipItem(
@@ -54,7 +55,8 @@ class ClipStoreTestCase: XCTestCase {
             byteSize: bytes.count,
             contentHash: Self.randomHash(),
             classifierLabels: labels,
-            encryption: EncryptionMetadata(keyID: crypto.keyID)
+            encryption: EncryptionMetadata(keyID: crypto.keyID),
+            charCount: charCount
         )
         try await store.insert(item)
         return item.id

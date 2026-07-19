@@ -14,17 +14,20 @@ Move to Secure escalates one already-stored clip to the Secrets category
 (`PrimaryType.credential`) after capture, for the secret the automatic classifier
 missed (an internal URL, a passphrase the entropy layer let through). It is the engine
 behind the row-action shield; the inline button and menu item that call it are ui-17.
-The whole operation is one atomic metadata UPDATE plus a search-index drop: it flips
+The whole operation is one write transaction plus a search-index drop: it flips
 `primary_type` to credential and leaves `expires_at` untouched (fix-09: a secured clip
 keeps its original expiry, pinned or not), and then every existing
 `primary_type == .credential` read gate masks the row, gates its reveal/paste/copy
 behind Touch ID, and stamps `ConcealedType` on paste. No re-encryption, one-way, no
-content logged.
+content logged. **feature-17** added one exception to "metadata UPDATE only": the same
+transaction backfills `char_count` and, when the live mask style is partial, the
+`mask_head`/`mask_tail` fragment columns too, with one shared transient decrypt when
+those columns are still NULL (see "The char_count + mask fragment backfill" below).
 
 ## Links
 **Internal**:
 
-- Sources/CopyNestCore/Storage/ClipStore.swift (`reclassifyAsCredential(id:now:)`)
+- Sources/CopyNestCore/Storage/ClipStore.swift (`reclassifyAsCredential(id:style:now:)`)
 - Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift (`moveToSecure(rowID:)` + `onMoveToSecure` + the Secrets-filter follow)
 - Sources/CopyNestUI/Panel/HistoryRowView.swift (the `lock.shield` inline button, ui-17)
 - Sources/CopyNestUI/Panel/RowMenuModel.swift (the `move-to-secure` entry, ui-17)
@@ -38,6 +41,13 @@ content logged.
 - docs/plan/feature-14-move-to-secure-reclassify-detailed.md (implementation plan)
 - docs/plan/ui-17-inline-move-to-secure.md (the UI consumer)
 - docs/plan/fix-09-secrets-reveal-ux.md (dropped the `expires_at` recompute, see below)
+- docs/plan/feature-17-secret-mask-options.md (the `char_count` column, the v5 `mask_head`/`mask_tail`
+  columns added by the 2026-07-05 revision, and the reclassify backfill for both)
+- Sources/CopyNestCore/Security/SecretMaskPolicy.swift (`storedFragments`, the capture/backfill-side
+  write policy; `renderFragments`, the display-side derive that never decrypts)
+- Tests/CopyNestCoreTests/ClipStoreCharCountTests.swift (v4 migration, insert round-trip, char_count backfill)
+- Tests/CopyNestCoreTests/ClipStoreMaskFragmentsTests.swift (v5 migration, insert/`touchLastSeen`
+  round-trip, `clearMaskFragments`, the panic-wipe pin)
 
 ## The seam
 
@@ -50,7 +60,7 @@ layer owns one concern.
 | Surface (ui-17) | `HistoryRowView` `lock.shield` button, `RowMenuModel` "Move to Secure" entry (⌃click + `⌘.`) | the click; both call the one `viewModel.moveToSecure(rowID:)`. Both gate on `!isSecretShaped(row)`. Not feature-14. |
 | View model | `HistoryPanelViewModel.moveToSecure(rowID:)` | the guards (locked / already `.credential` / id gone), clears `revealedContent[rowID]` and any open detail (pane selection / peek), the ui-17 Secrets-filter follow, forwards through `onMoveToSecure`. No store, no crypto. |
 | App | `AppDelegate.moveToSecure(rowID:)` | the store call, the search-index drop, the one log line, the panel reload. No TTL policy here since fix-09 (it used to compute `now + categoryTTLs[.credential]`). |
-| Store | `ClipStore.reclassifyAsCredential(id:now:)` | the one atomic write (`primary_type` only) and the one-way guard. `expires_at` is untouched (fix-09). Returns `Bool`. |
+| Store | `ClipStore.reclassifyAsCredential(id:style:now:)` | the one atomic write (`primary_type`, plus a `char_count` + `mask_head`/`mask_tail` backfill since feature-17, `style` defaulting to `.hideAll` and passed by the caller as the live `settings.secretMaskStyle`) and the one-way guard. `expires_at` is untouched (fix-09). Returns `Bool`. |
 
 `reclassifyAsCredential` is deliberately NOT on the `ClipStoring` protocol: that
 protocol is the capture seam, and capture never reclassifies. This matches the call
@@ -77,7 +87,7 @@ flowchart TD
         direction TB
         Store["ClipStore.reclassifyAsCredential (one write txn)"]
         OneWay["one-way guard: gone -> false · already .credential -> false"]
-        Update["UPDATE primary_type=credential only; expires_at (fix-09) and crypto columns untouched"]
+        Update["UPDATE primary_type=credential (+ char_count / mask_head / mask_tail backfill if NULL, feature-17); expires_at (fix-09) and crypto columns untouched"]
         Store --> OneWay --> Update
     end
 
@@ -158,6 +168,8 @@ untouched.
 | `ciphertext`, `nonce`, `tag` | byte-identical | reclassify is not re-encryption |
 | `content_hash` (HMAC) | byte-identical | the fingerprint is over payload bytes, not the category, so dedupe stays intact (no duplicate path, no confirmation oracle) |
 | `key_id` | byte-identical | the same master key sealed the payload |
+| `char_count` | NULL -> the decrypted plain-text's character count (feature-17); already-set -> untouched | write-side metadata backfill, not a render-path decrypt (see below) |
+| `mask_head`, `mask_tail` | NULL -> `SecretMaskPolicy.storedFragments` output for the live style, from the SAME transient decrypt as `char_count` (feature-17, 2026-07-05 revision); already-set -> untouched; `.hideAll` style leaves both NULL | write-side metadata backfill under the SAME "fill only when NULL" rule as `char_count` (see below) |
 
 Because the payload bytes and the AAD are unchanged, the row still decrypts to its
 original plaintext after the flip (`ClipStoreReclassifyTests` pins the crypto columns
@@ -165,6 +177,38 @@ byte-for-byte and re-decrypts through `pasteRequest`). This is the deliberate tr
 of metadata-in-cleartext storage today: the category column is cleartext, so a secret
 escalated after the fact is masked at every read gate, but its `primary_type` is not
 itself encrypted until SQLCipher whole-DB encryption lands (see [[design]] §6.2).
+
+## The char_count + mask fragment backfill (feature-17)
+
+The one exception to "reclassify never decrypts": when the row's `char_count` column is
+still NULL, OR the live mask style is partial and both `mask_head`/`mask_tail` are still
+NULL, `reclassifyAsCredential` decrypts the plain-text payload ONCE, inside the same
+write transaction, and writes `char_count` and (for a partial style)
+`SecretMaskPolicy.storedFragments(text:style:)`'s output alongside the `primary_type`
+flip. One shared decrypt feeds both columns; there is no second decrypt for the
+fragments. This is legitimate precisely because of ordering: at the moment reclassify
+reads the row it is still non-secret (its plaintext was previewable a moment before the
+user clicked the shield), so the decrypt happens before the row becomes a secret, not
+after; the same argument holds whether the write fills one column or three. It reuses
+`HistoryQuery.decryptPreviewText` (promoted from `private` to internal for this one
+caller), the same canonical decrypt the row preview uses, not `HistoryRow.preview`: the
+preview is capped at 140 characters and whitespace-collapsed, so it under-counts a long
+or multiline secret. The feature-01 invariant this doc's "masks in the list and detail"
+table row above rests on is "never decrypt to RENDER a masked row"; a write-side
+metadata fix that runs before the row is masked is a different thing and does not
+violate it. Each column fills only when NULL and is never refreshed once set. The two
+NULL checks are independent (`charCountIsNull || (style is partial && maskColumnsAreNull)`),
+so a single reclassify call can still trigger the shared decrypt purely to backfill
+fragments on a row whose `char_count` was already set at its original capture (every
+capture writes `char_count` regardless of category) but whose mask columns are still
+NULL, e.g. because the row was captured before the user turned on a partial style, or
+under `hideAll`; the COALESCE UPDATE leaves the already-set `char_count` unchanged and
+fills only the mask columns. Reclassify itself is one-way (see below), so this is a
+single-call scenario, not a repeat call on an already-`.credential` row. `.hideAll`
+never writes fragments even when it decrypts for `char_count`.
+Detail: `docs/plan/feature-17-secret-mask-options.md` R2-R3 (the 2026-07-05 revision;
+Decision 1 covers the original `char_count`-only shape); render-side consumer:
+`Sources/CopyNestCore/Security/SecretMaskPolicy.renderFragments`.
 
 ## The search-index drop
 
@@ -256,7 +300,11 @@ downgrade it). Un-marking is a deliberate v1 follow-up, not built.
 ## No permission, no migration
 
 On-device, no permission and no entitlement. `primary_type` and `expires_at` are both
-already in the v1 `items` schema, so there is no migration and no new column. The
+in the v1 `items` schema, so escalating a row needs no migration and touches no new
+column beyond the feature-17 exception above: `char_count` is the `v4` migration and
+`mask_head`/`mask_tail` are the `v5` migration (both nullable, same alter shape as
+`v2`'s `file_name`), added for the Secret display feature, not for reclassify itself,
+and reclassify only ever backfills a value already NULL, it does not add a column. The
 feature reuses `ClipStore` and `PrimaryType`; since fix-09 it no longer reads the
 category-TTL map at all.
 
@@ -264,7 +312,8 @@ category-TTL map at all.
 
 | Test file | Pins |
 |---|---|
-| `ClipStoreReclassifyTests` | the row masks everywhere after reclassify; the crypto columns and `content_hash` are byte-identical and the payload still decrypts; pastes concealed; an unpinned row keeps its original `expires_at` and a pinned row keeps its override (fix-09: neither is recomputed); one-way no-op on a credential / missing row; `captured_at` (and so the position) is kept |
+| `ClipStoreReclassifyTests` | the row masks everywhere after reclassify; the crypto columns and `content_hash` are byte-identical and the payload still decrypts; pastes concealed; an unpinned row keeps its original `expires_at` and a pinned row keeps its override (fix-09: neither is recomputed); one-way no-op on a credential / missing row; `captured_at` (and so the position) is kept; feature-17: a NULL `char_count` is backfilled (grapheme count) on a real reclassify, an already-set `char_count` is never overwritten, a no-op reclassify never backfills, and an image-only row (no plain-text payload to decrypt) leaves `char_count`/mask columns NULL without throwing; 2026-07-05 revision: a partial style backfills fragments AND `char_count` together from one shared decrypt (`testReclassifyWithPartialStyleBackfillsFragmentsAndCharCountTogether`), `.hideAll` leaves the mask columns NULL even when it backfills `char_count` (`testReclassifyWithHideAllLeavesMaskColumnsNull`), already-set mask columns are never overwritten (`testReclassifyDoesNotOverwriteExistingMaskColumns`), and a row with `char_count` already set can still backfill just the mask columns in one call (`testReclassifyBackfillsOnlyMaskColumnsWhenCharCountAlreadySet`) |
+| `ClipStoreMaskFragmentsTests` | v5 migration applies; insert → `recent()` round-trips `maskHead`/`maskTail`; `touchLastSeen` writes and NULLs the columns on a dedupe bump; `clearMaskFragments` purges every row; `deleteAll` destroys rows carrying fragments (the panic-wipe pin) |
 | `HistoryPanelViewModelTests` | the intent forwards the id; no-ops when locked / already credential / gone; clears `revealedContent`; the now-secret content is no longer searchable through a store-backed `SearchIndex`; a real escalation emits exactly one metadata-only `security` line while a no-op emits none; ui-17: the `⌘.`/context-menu route reaches the one intent; the Secrets-filter follow (from a category pill to Secrets; All and Secrets left alone; a no-op never moves the filter) |
 | `RowMenuModelTests` (ui-17) | a non-secret row offers a "Move to Secure" entry routing to `.moveToSecure`, glyphed `lock.shield`; an already-secret (credential or redacted) row hides it (the same `isSecretShaped` gate as the inline shield); the entry sits after Set TTL in the state section; it advertises no key hint |
 
@@ -280,3 +329,11 @@ category-TTL map at all.
 *Updated: 2026-07-04*
 *Based: fix-09 (ClipStore.reclassifyAsCredential(id:now:), AppDelegate.moveToSecure, HistoryRowView.InlineRowAction/inlineActionOrder), Tests/CopyNestCoreTests/ClipStoreReclassifyTests.swift, Tests/CopyNestUITests/HistoryRowViewTests.swift, docs/plan/fix-09-secrets-reveal-ux.md*
 *Prompt: Correct the doc for fix-09: reclassify no longer recomputes `expires_at` from the credential TTL, it leaves the row's original expiry untouched (pinned or not) as a deliberate relaxation; and the inline lock.shield/reveal button now renders off the single `inlineActionOrder` ordering so it never swaps position with the eye.*
+
+*Updated: 2026-07-05*
+*Based: feature-17 (ClipStore.reclassifyAsCredential's char_count backfill, the v4 migration, HistoryQuery.decryptPreviewText promoted to internal), Tests/CopyNestCoreTests/ClipStoreReclassifyTests.swift, Tests/CopyNestCoreTests/ClipStoreCharCountTests.swift, docs/plan/feature-17-secret-mask-options.md*
+*Prompt: Add the feature-17 char_count backfill exception to the move-to-secure doc: reclassify now decrypts once (inside the same write transaction) when char_count is still NULL, why that one transient decrypt does not violate the feature-01 never-decrypt-to-render invariant, and the new column in the no-re-encryption table and the no-migration section.*
+
+*Updated: 2026-07-05*
+*Based: feature-17 "fragments as stored metadata" revision (`docs/plan/feature-17-secret-mask-options.md` R1-R9), ClipStore.reclassifyAsCredential(id:style:now:), the v5 migration, Tests/CopyNestCoreTests/ClipStoreReclassifyTests.swift, Tests/CopyNestCoreTests/ClipStoreMaskFragmentsTests.swift*
+*Prompt: Re-sync the char_count backfill section for the mid-flight revision: reclassifyAsCredential now takes a style parameter and backfills mask_head/mask_tail from the SAME transient decrypt as char_count, fill-only-when-NULL per column independently; add the v5 migration to the no-migration section, the mask columns to the no-re-encryption table, and the mask-fragment tests to the Store row and the Tests table.*

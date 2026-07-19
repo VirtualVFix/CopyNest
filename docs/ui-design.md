@@ -209,7 +209,19 @@ preview routes through the shared `maskedDisplay` gate (a credential or a live
 recording masks to `•` bullets, no new decrypt path); fix-10 made this mask
 trustworthy in a popover-only session too: `AppDelegate` calls the detector's
 one-shot `probeNow()` right before the popover shows, so a recording is caught
-without ever opening the history panel. Clicking a row drives the panel VM's
+without ever opening the history panel. **Popover parity (feature-17 R7,
+2026-07-05 revision):** the popover now renders through the exact same
+`maskedDisplay` shim as the panel, fragments included:
+`SecretMaskPolicy.renderFragments` derives head/tail from the row's own stored
+`mask_head`/`mask_tail` columns, so a partial style and/or real secret size
+show identically in the popover and the panel list. This is safe precisely
+because fragments are stored row metadata now, not a decrypt result: the
+popover stays zero-decrypt at render time either way. Its
+zero-decrypt-when-locked posture (below) is untouched: a locked feed fetches
+`LIMIT 0` rows via `PopoverLockPolicy`, so there are no columns to render in
+the first place, and the recording-masked branch still ignores fragments and
+real size entirely (constant 16 bullets, same as the panel). Clicking a row
+drives the panel VM's
 gated `pasteRow` by id (`.pasteClip(id)` → reload → deliverGated → onPaste →
 PasteCoordinator), so a credential demands Touch ID and re-places ConcealedType; a
 paste closes the popover. How many rows show is the `menuRecentItemCount` user
@@ -336,6 +348,7 @@ The TTL countdown renders from the stored expiry.
 - Second line shows source app name, relative time, byte size, and the TTL countdown when the item has one (size and TTL coexist). Times are coarse single units: `Ns ago` / `Nm ago` / `Nh ago` / `Nd ago` for capture time, and a bare `Ns` / `Nm` / `Nh` / `Nd` for the TTL countdown (buckets 1-59s, 1-59m, 1-23h, 1-99d).
 - The selected row is marked by a faint accent background tint, not a left-edge bar.
 - The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes. Any hide of the panel (Esc, the global hotkey, or a click-away) or a lock wipes the revealed value; the one exception is a click-away while the Touch ID/password prompt itself is in flight (fix-09), which is suppressed so the sheet taking key doesn't read as a click-away and cancel the reveal. Revealing another row re-masks this one, only one secret is ever shown at a time. Pressing the eye (show or hide) also moves the selection to that row, immediately on press, so the row the auth sheet is about is the highlighted one.
+- **Secret display (feature-17, 2026-07-05 revision: fragments as stored metadata).** The masked bullets default to 16 (not the old effective 8), for every masked-shape row (credential, redacted, or PII-adjacent secret) across the list, strip, detail, and popover; the old fixed 28-glyph cap is gone. Two opt-in disclosures live in Settings ▸ Security ▸ "Secret display" (§8.2): a mask-style picker (hide all, default; show tail `••••567`; show head `1234••••`; show both ends `1234••••6789`) and a "show real secret length" toggle. Both the real character count and the partial-style head/tail fragments come from plaintext metadata columns (`char_count`, `mask_head`, `mask_tail`) written at CAPTURE time, from the plaintext already in hand, not from a display-time decrypt. A short-secret guard (at least 4 characters stay masked, at most half ever visible) is enforced when those columns are written and re-checked defensively when they render. With real size on, the total rendered run is capped at 140 characters (`HistoryQuery.previewCharBudget`, the same budget every text preview uses) and native line truncation ("…") handles anything longer, not a bespoke length limit. Every surface (list, strip, detail, and the popover) now renders identically through the one shared shim, fragments included: there is no fragment-free carve-out left anywhere (§5.2). While screen recording, every masked row renders the constant 16 bullets regardless of style or real-size setting. The detail pane also shows a "N characters" line under a masked body, but only when real size is on and the row carries a usable count; the line is hidden entirely (not just the bullet run) while the recording mask or the panel lock is active, so neither state can leak a secret's exact length even though the bullets already collapse to the constant 16. This is identification, not reveal: the auth-gated `⌘R` full reveal above is unchanged.
 - Image rows show an inline decoded thumbnail (aspect-fit, ≤96 pt) in place of the
   preview text, loaded lazily off the encrypted payload and cached (NSCache) so scrolling
   doesn't re-decrypt; the detail pane shows the full image (with the image's name above it).
@@ -759,6 +772,16 @@ The Capture tab has two independent screenshot controls: **Capture screenshots &
 │                                                          │
 │   ─────────────────────────────────────────              │
 │                                                          │
+│   Secret display:                                        │
+│   Secret mask style: [ Hide all      ▾ ]                 │
+│     Hide all    ••••••••••••••••                         │
+│     Show tail   ••••••••••••• 567                        │
+│     Show head   1234 •••••••••••••                       │
+│     Show ends   1234 •••••••••• 6789                     │
+│   ☐  Show real secret length                             │
+│                                                          │
+│   ─────────────────────────────────────────              │
+│                                                          │
 │   Per-category retention (TTL):                          │
 │                                                          │
 │   Text          [ 7 days   ▾ ]                           │
@@ -775,6 +798,18 @@ The Capture tab has two independent screenshot controls: **Capture screenshots &
 
 > The Touch-ID toggles and "Mask history while recording" render here but are
 > **not yet enforced** by the panel (see §6.5 and §9).
+
+**Secret display (feature-17, shipped, 2026-07-05 revision).** The style picker's
+four rows are STATIC samples built from one hard-coded 16-digit literal, but they
+run the exact same pipeline a real captured secret would: `SecretMaskPolicy.
+storedFragments` (the capture-time write policy) into `renderFragments` (the
+display-time derive) into `secretMaskSpec` (the bullet-count math), so the preview
+can never drift from what a masked row will actually show. Neither the picker nor
+the toggle ever decrypts or displays a real clip; the literal only stands in for
+plaintext that at capture time would have already been in hand. Defaults are
+hide-all and off (CLAUDE.md §6 concealed-by-default); an older settings blob
+decodes to the same defaults, and an unrecognized future style value degrades to
+hide-all rather than resetting the rest of the settings blob.
 
 ### 8.3 Settings → Sync
 

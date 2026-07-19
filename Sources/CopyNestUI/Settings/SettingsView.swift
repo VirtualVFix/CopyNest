@@ -382,6 +382,28 @@ private struct SecurityTab: View {
                 Toggle("Require Touch ID to reveal credential rows", isOn: $settings.requireTouchIDForCredentials)
                 Toggle("Mask history while screen recording is active", isOn: $settings.maskWhileRecording)
             }
+            // feature-17: conservative-by-default disclosures (CLAUDE.md §6). The style picker's
+            // rows render STATIC sample previews built from a hard-coded literal, never a real
+            // clip -- see `SecretMaskSampleText`.
+            Section("Secret display") {
+                Picker("Secret mask style", selection: $settings.secretMaskStyle) {
+                    ForEach(SecretMaskStyle.allCases, id: \.self) { style in
+                        Text(style.displayLabel).tag(style)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(SecretMaskStyle.allCases, id: \.self) { style in
+                        HStack(spacing: 8) {
+                            Text(style.displayLabel)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 90, alignment: .leading)
+                            SecretMaskSampleText(style: style)
+                        }
+                    }
+                }
+                .font(.system(size: 11))
+                Toggle("Show real secret length", isOn: $settings.showRealSecretSize)
+            }
             Section("Per-category retention (TTL)") {
                 // Labels routed through the shared ui-14 helper so the TTL list, the Sync list, and
                 // the animation checklist don't type the same names three times.
@@ -402,6 +424,39 @@ private struct SecurityTab: View {
             get: { settings.categoryTTLs[type] ?? .forever },
             set: { settings.categoryTTLs[type] = $0 }
         )
+    }
+}
+
+private extension SecretMaskStyle {
+    var displayLabel: String {
+        switch self {
+        case .hideAll: return "Hide all"
+        case .showTail: return "Show tail"
+        case .showHead: return "Show head"
+        case .showEnds: return "Show both ends"
+        }
+    }
+}
+
+/// feature-17: one style's STATIC sample rendering for the Secret display picker. Built from a
+/// hard-coded literal (`sampleLiteral`), NEVER a real clip -- the settings screen must not
+/// decrypt or display any actual clipboard content (CLAUDE.md §6). Reuses the exact same pure
+/// `SecretMaskPolicy.storedFragments` -> `renderFragments` -> `secretMaskSpec` pipeline the real
+/// capture-to-render path uses, so the preview can never drift from what the user will actually
+/// see.
+private struct SecretMaskSampleText: View {
+    let style: SecretMaskStyle
+    /// 16 digits: Decision 3's own worked example (hideAll = 16 bullets, tail = 13+3, head =
+    /// 4+12, ends = 4+8+4), so this literal's sample matches the plan's documented lengths.
+    static let sampleLiteral = "1234567890123456"
+
+    var body: some View {
+        let stored = SecretMaskPolicy.storedFragments(text: Self.sampleLiteral, style: style)
+        let fragments = SecretMaskPolicy.renderFragments(
+            style: style, head: stored?.head, tail: stored?.tail, charCount: Self.sampleLiteral.count
+        )
+        let spec = secretMaskSpec(realSize: false, charCount: nil, fragments: fragments)
+        MaskedBlocks(count: spec.bulletCount, head: spec.head, tail: spec.tail, fontSize: 11)
     }
 }
 

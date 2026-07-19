@@ -51,19 +51,24 @@ struct QuickNumberBadge: View {
     }
 }
 
-/// The masked-preview rendering, a row of native secure-field bullets. Shared by every
+/// The masked-preview rendering, a row of native secure-field bullets, optionally framed by
+/// plaintext head/tail fragments (feature-17 partial-identification styles). Shared by every
 /// surface that shows a masked clip (the list row, the strip cell, the detail body, the
-/// popover's last clip), so none can diverge onto a different glyph. The count always comes
-/// from `maskedDisplay`/`detailDisplay`; this view only repeats the glyph.
+/// popover's last clip), so none can diverge onto a different glyph. The count and any
+/// fragments always come from `maskedDisplay`/`detailDisplay`'s `MaskSpec`; this view only
+/// renders head + bullets + tail as one monospaced run.
 struct MaskedBlocks: View {
     /// fix-09: a bullet, not the old heavy `▓` block, matching macOS's native secure-field
     /// look. A named constant so the render is unit-testable without a view inspector.
     static let glyph: Character = "•"
     let count: Int
+    /// nil for hide-all or a failed short-secret guard: no fragment is shown either side.
+    var head: String? = nil
+    var tail: String? = nil
     var fontSize: CGFloat = 13
     var lineLimit: Int? = nil
     var body: some View {
-        Text(String(repeating: String(Self.glyph), count: count))
+        Text((head ?? "") + String(repeating: String(Self.glyph), count: count) + (tail ?? ""))
             .font(.system(size: fontSize, design: .monospaced))
             .foregroundStyle(.secondary)
             .lineLimit(lineLimit)

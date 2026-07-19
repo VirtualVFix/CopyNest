@@ -113,7 +113,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // this push doesn't loop back through onSettingsChange.
         panelVM?.settings = settings
         Task { await poller?.updateSettings(settings) }
-        Task { await coordinator?.updateSettings(settings) }
         Task { await screenshotWatcher?.updateSettings(settings) }
         // Only touch the OS login item when the flag actually changed; this method
         // fires on every settings write. reconcile is idempotent regardless.
@@ -126,11 +125,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         if previous.maskWhileRecording && !settings.maskWhileRecording {
             resolvePermissionNotice(.screenRecordingNeeded, log: "Recording mask off; screen-recording notice cleared")
         }
-        // fix-10 review finding 2: requireTouchIDOnOpen feeds popoverIsLocked's predicate directly.
-        // Toggling it without re-feeding would leave pre-toggle plaintext previews (and an unlit
-        // badge) sitting in the stored popover model until the next capture or popover open.
-        if previous.requireTouchIDOnOpen != settings.requireTouchIDOnOpen {
+        // fix-10 review finding 2 (F3 generalizes it): requireTouchIDOnOpen feeds popoverIsLocked's
+        // predicate directly, and secretMaskStyle/showRealSecretSize feed the popover's own row
+        // rendering the same way. Toggling any of the three without re-feeding would leave a stale
+        // popover model (pre-toggle plaintext previews, an unlit badge, or bullets/caption drawn in
+        // the OLD style) sitting until the next capture or popover open.
+        if previous.requireTouchIDOnOpen != settings.requireTouchIDOnOpen
+            || previous.secretMaskStyle != settings.secretMaskStyle
+            || previous.showRealSecretSize != settings.showRealSecretSize {
             refreshMenuBarCount()
+        }
+        // feature-17 R4 / F2a: the coordinator update and any style-change purge are sequenced into
+        // ONE ordered flow (SecretMaskPolicy.applyStyleChange) instead of two independent
+        // fire-and-forget tasks -- a purge that raced ahead of the coordinator actually seeing the
+        // new style could otherwise let a stale in-flight capture re-store fragments under the old
+        // style AFTER the purge ran. A partial-to-partial or hideAll -> partial change purges
+        // nothing (R3.5/R4.3-4); only a partial -> hideAll transition does.
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await SecretMaskPolicy.applyStyleChange(
+                old: previous.secretMaskStyle,
+                new: settings.secretMaskStyle,
+                updateCoordinator: { await self.coordinator?.updateSettings(settings) },
+                clearStoredFragments: { try await self.store?.clearMaskFragments() }
+            )
+            switch outcome {
+            case .notApplicable:
+                break
+            case .purged:
+                // Fact-only (feature-16): never a count or any content.
+                self.appLog?.info("security", "Mask fragments cleared")
+            case .purgeFailed:
+                // F4: distinct from the success line above -- a swallowed `try?` used to log
+                // "cleared" even when the purge threw, hiding a real storage failure.
+                self.appLog?.error("security", "Mask fragments clear FAILED")
+            }
         }
     }
 
@@ -477,6 +506,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 isMaskedForRecording: self.recordingDetector?.isRecording ?? false,
                 // Bug G: the popover switch reflects whether ANY screenshot capture is active.
                 screenshotCaptureEnabled: self.settings.captureClipboardImages || self.settings.screenshotAutoCaptureEnabled,
+                // feature-17 R7: popover parity with the panel, fed from the live settings same as
+                // screenshotCaptureEnabled above.
+                secretMaskStyle: self.settings.secretMaskStyle,
+                showRealSecretSize: self.settings.showRealSecretSize,
                 cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced",
                 updateAvailable: self.hasUnseenUpdateNotes,
                 listedNotices: self.noticeCenter?.listed ?? [],   // fallback-menu rows
@@ -1029,8 +1062,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// re-fetches masked, keeping its position. Metadata only; no decrypt.
     private func moveToSecure(rowID: UUID) {
         guard let store else { return }
+        let style = settings.secretMaskStyle   // feature-17 R3.3: the live style at escalation time
         Task { [weak self] in
-            let changed = (try? await store.reclassifyAsCredential(id: rowID)) ?? false
+            let changed = (try? await store.reclassifyAsCredential(id: rowID, style: style)) ?? false
             guard changed else { return }
             await self?.searchIndex?.remove(ids: [rowID])
             self?.appLog?.info("security", "Reclassified a clip to Secret")

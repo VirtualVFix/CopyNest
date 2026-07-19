@@ -26,6 +26,18 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
     /// anything without a meaningful name. Plaintext metadata, like `sourceAppName`; never
     /// clipboard content.
     public var fileName: String?
+    /// feature-17: the plain-text clip's character count (not byte count), written at capture
+    /// from the decoded `utf8PlainText` representation. nil for a clip with no plain-text rep
+    /// (image-only) or an older row captured before this field existed. Plaintext metadata (like
+    /// `byteSize`), used only to size a masked row's hidden-length render; never itself secret.
+    public var charCount: Int?
+    /// feature-17 (2026-07-05 revision): stored partial-identification fragments, written at
+    /// capture ONLY for a secret-shaped row under a non-hideAll style (`SecretMaskPolicy.
+    /// storedFragments`). nil/nil for a non-secret row, a hideAll style, an image-only clip, or a
+    /// row whose length fails the short-secret guard. Plaintext characters of the secret at rest
+    /// (accepted trade-off until SQLCipher, feature-10); NEVER an empty string, only nil.
+    public var maskHead: String?
+    public var maskTail: String?
 
     public init(
         id: UUID = UUID(),
@@ -43,7 +55,10 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         classifierLabels: Set<ClassifierLabel> = [],
         encryption: EncryptionMetadata,
         cloudSyncState: CloudSyncState = .local,
-        fileName: String? = nil
+        fileName: String? = nil,
+        charCount: Int? = nil,
+        maskHead: String? = nil,
+        maskTail: String? = nil
     ) {
         self.id = id
         self.contentRefs = contentRefs
@@ -61,6 +76,9 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         self.encryption = encryption
         self.cloudSyncState = cloudSyncState
         self.fileName = fileName
+        self.charCount = charCount
+        self.maskHead = maskHead
+        self.maskTail = maskTail
     }
 }
 

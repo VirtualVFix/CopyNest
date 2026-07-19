@@ -58,6 +58,38 @@ final class ClipStoreReclassifyTests: ClipStoreTestCase {
         }
     }
 
+    // feature-17: the raw char_count column, so a backfill test can distinguish "never set"
+    // (NULL) from "recomputed" from "left alone at its capture-time value".
+    private func rawCharCount(for id: UUID) async throws -> Int?? {
+        try await store.dbQueue.read { db in
+            try Optional(Int.fetchOne(db, sql: "SELECT char_count FROM items WHERE id = ?", arguments: [id.uuidString]))
+        }
+    }
+
+    // feature-17: the raw mask_head/mask_tail columns, so a backfill test can distinguish "never
+    // set" (NULL) from "backfilled" from "left alone at its capture-time value".
+    private func rawMaskColumns(for id: UUID) async throws -> (head: String?, tail: String?) {
+        try await store.dbQueue.read { db in
+            let row = try Row.fetchOne(db, sql: "SELECT mask_head, mask_tail FROM items WHERE id = ?", arguments: [id.uuidString])!
+            return (row["mask_head"], row["mask_tail"])
+        }
+    }
+
+    // An image-only clip (no plain-text representation), for the "backfill finds nothing to
+    // decrypt" path -- the reclassify backfill must leave char_count NULL, not throw.
+    private func insertImageItem() async throws -> UUID {
+        let bytes = Data([0, 1, 2, 3])
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.png, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: .image,
+            byteSize: bytes.count,
+            contentHash: Self.randomHash(),
+            encryption: EncryptionMetadata(keyID: crypto.keyID)
+        )
+        try await store.insert(item)
+        return item.id
+    }
+
     // MARK: - Security (write first)
 
     // 1. The reclassified row is secret-shaped and masks everywhere: recent() returns it as
@@ -231,5 +263,194 @@ final class ClipStoreReclassifyTests: ClipStoreTestCase {
         let orderAfter = try await query.recent(now: now).map(\.id)
         XCTAssertEqual(orderAfter, [b, a],
                        "reclassify keeps captured_at, so A keeps its position below B")
+    }
+
+    // MARK: - feature-17: char_count backfill
+
+    // 11. A row with no char_count (NULL, e.g. captured before the column existed) gets it
+    // backfilled from a ONE-TIME transient decrypt inside the same write transaction, taking the
+    // real decrypted character count -- NOT the 140-char whitespace-collapsed preview, which
+    // would lie for long or multiline text.
+    func testReclassifyBackfillsCharCountWhenNull() async throws {
+        let plaintext = String(repeating: "a token character ", count: 20) // > 140 chars
+        let id = try await insertTextItem(plaintext) // no charCount -> NULL
+        let before = try await rawCharCount(for: id)
+        XCTAssertEqual(before, .some(nil), "precondition: char_count starts NULL")
+
+        _ = try await store.reclassifyAsCredential(id: id, now: now)
+
+        let after = try await rawCharCount(for: id)
+        XCTAssertEqual(after, .some(.some(plaintext.count)),
+                       "the backfilled count is the REAL character count, not the 140-char preview cap")
+    }
+
+    // 12. A row that already carries a char_count (written at capture) is left untouched: the
+    // backfill only fires when the column is NULL, never re-derives an existing value.
+    func testReclassifyDoesNotOverwriteExistingCharCount() async throws {
+        let id = try await insertTextItem("short secret", charCount: 999) // deliberately wrong,
+        // to prove the backfill path does NOT run (it would compute the real count, 12).
+
+        _ = try await store.reclassifyAsCredential(id: id, now: now)
+
+        let after = try await rawCharCount(for: id)
+        XCTAssertEqual(after, .some(.some(999)), "an existing char_count is never recomputed by reclassify")
+    }
+
+    // 13. The one-way no-op path (already credential) does not touch char_count either.
+    func testReclassifyNoOpDoesNotBackfillCharCount() async throws {
+        let id = try await insertTextItem("already secret", primaryType: .credential)
+        let before = try await rawCharCount(for: id)
+        XCTAssertEqual(before, .some(nil), "precondition: NULL char_count")
+
+        let changed = try await store.reclassifyAsCredential(id: id, now: now)
+
+        XCTAssertFalse(changed, "already a credential: one-way no-op")
+        let after = try await rawCharCount(for: id)
+        XCTAssertEqual(after, .some(nil), "a no-op reclassify must not backfill char_count")
+    }
+
+    // 14. An IMAGE-ONLY clip (no plain-text representation) moved to secure: the backfill decrypt
+    // finds nothing to count, so char_count stays NULL and reclassify must NOT throw. The render
+    // layer then falls back to the default 16 bullets even with real-size on
+    // (SecretMaskSpecTests.testRealSizeOnNilCountFallsBackToDefaultSixteen covers that fallback).
+    func testReclassifyImageOnlyRowLeavesCharCountNull() async throws {
+        let id = try await insertImageItem()
+        let before = try await rawCharCount(for: id)
+        XCTAssertEqual(before, .some(nil), "precondition: an image clip has no char_count")
+
+        let changed = try await store.reclassifyAsCredential(id: id, now: now)
+
+        XCTAssertTrue(changed, "an image row is still eligible to move to secure")
+        let after = try await rawCharCount(for: id)
+        XCTAssertEqual(after, .some(nil),
+                       "no plain-text payload to decrypt: char_count stays NULL, no throw")
+    }
+
+    // 15. The backfill takes String.count on the decrypted plaintext, so an emoji secret backfills
+    // its GRAPHEME-cluster count -- the SAME semantics capture uses
+    // (CaptureCoordinatorTests.testCharCountCountsGraphemeClustersNotBytes). Counted-at-capture and
+    // backfilled-at-reclassify can therefore never disagree on a secret's real size.
+    func testReclassifyBackfillCountsGraphemeClusters() async throws {
+        let secret = "a👨‍👩‍👧b"        // a + one ZWJ family grapheme + b = 3 characters
+        XCTAssertEqual(secret.count, 3, "sanity: the family emoji is a single grapheme cluster")
+        let id = try await insertTextItem(secret) // no charCount -> NULL
+
+        _ = try await store.reclassifyAsCredential(id: id, now: now)
+
+        let after = try await rawCharCount(for: id)
+        XCTAssertEqual(after, .some(.some(3)),
+                       "the backfilled count is String.count (graphemes), matching capture")
+    }
+
+    // MARK: - feature-17 (2026-07-05 revision): mask_head/mask_tail backfill
+
+    // 16. Reclassify with a PARTIAL style backfills BOTH char_count and the mask columns inside
+    // the SAME write transaction, from the SAME decrypted plaintext (one decrypt, not two).
+    func testReclassifyWithPartialStyleBackfillsFragmentsAndCharCountTogether() async throws {
+        let plaintext = "1234567890123456" // n=16: the superset (head4+tail4) is guard-legal
+        let id = try await insertTextItem(plaintext) // no charCount, no mask columns
+
+        _ = try await store.reclassifyAsCredential(id: id, style: .showTail, now: now)
+
+        let charCount = try await rawCharCount(for: id)
+        let mask = try await rawMaskColumns(for: id)
+        XCTAssertEqual(charCount, .some(.some(16)))
+        XCTAssertEqual(mask.head, "1234")
+        XCTAssertEqual(mask.tail, "3456")
+    }
+
+    // 17. Reclassify with `.hideAll` (the default parameter) leaves mask_head/mask_tail NULL --
+    // it still backfills char_count (unaffected by style), but writes no fragment.
+    func testReclassifyWithHideAllLeavesMaskColumnsNull() async throws {
+        let id = try await insertTextItem("1234567890123456") // no charCount, no mask columns
+
+        _ = try await store.reclassifyAsCredential(id: id, now: now) // style defaults to .hideAll
+
+        let charCount = try await rawCharCount(for: id)
+        let mask = try await rawMaskColumns(for: id)
+        XCTAssertEqual(charCount, .some(.some(16)), "char_count still backfills regardless of style")
+        XCTAssertNil(mask.head)
+        XCTAssertNil(mask.tail)
+    }
+
+    // 18. Non-NULL mask columns are NEVER refreshed by reclassify -- fill only when NULL, same
+    // posture as char_count's own backfill guard. A row already carrying a (possibly stale, e.g.
+    // hideAll-written NULL now being intentionally left as NULL by a previous capture) column
+    // keeps it untouched even when the CURRENT style is partial.
+    func testReclassifyDoesNotOverwriteExistingMaskColumns() async throws {
+        // Insert directly with pre-set mask columns different from what a fresh decrypt of THIS
+        // text would produce, so an overwrite (a bug) would be visibly wrong.
+        let bytes = Data("short secret".utf8)
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: .text,
+            byteSize: bytes.count,
+            contentHash: Self.randomHash(),
+            encryption: EncryptionMetadata(keyID: crypto.keyID),
+            charCount: 999, // deliberately wrong, to prove char_count backfill also skips
+            maskHead: "ZZZZ",
+            maskTail: nil
+        )
+        try await store.insert(item)
+
+        _ = try await store.reclassifyAsCredential(id: item.id, style: .showEnds, now: now)
+
+        let charCount = try await rawCharCount(for: item.id)
+        let mask = try await rawMaskColumns(for: item.id)
+        XCTAssertEqual(charCount, .some(.some(999)), "an existing char_count is never recomputed")
+        XCTAssertEqual(mask.head, "ZZZZ", "an existing mask_head is never overwritten")
+        XCTAssertNil(mask.tail, "an existing NULL mask_tail is not backfilled once char_count is already set")
+    }
+
+    // 18b. char_count already set but BOTH mask columns NULL, under a partial style: reclassify
+    // still decrypts ONCE to backfill JUST the mask columns (the "OR" branch of the needsDecrypt
+    // condition), while char_count's existing (possibly stale) value is left alone via COALESCE.
+    func testReclassifyBackfillsOnlyMaskColumnsWhenCharCountAlreadySet() async throws {
+        let plaintext = "1234567890123456" // n=16
+        let bytes = Data(plaintext.utf8)
+        let item = ClipItem(
+            contentRefs: [ContentRef(uti: PasteboardUTI.utf8PlainText, storage: .inline(bytes), byteSize: bytes.count)],
+            primaryType: .text,
+            byteSize: bytes.count,
+            contentHash: Self.randomHash(),
+            encryption: EncryptionMetadata(keyID: crypto.keyID),
+            charCount: 42 // deliberately mismatched with the real 16, to prove it is NOT touched
+        )
+        try await store.insert(item)
+
+        _ = try await store.reclassifyAsCredential(id: item.id, style: .showHead, now: now)
+
+        let charCount = try await rawCharCount(for: item.id)
+        let mask = try await rawMaskColumns(for: item.id)
+        XCTAssertEqual(charCount, .some(.some(42)), "an existing char_count is left alone even though this call decrypted")
+        XCTAssertEqual(mask.head, "1234", "the mask columns backfill from the SAME decrypt")
+    }
+
+    // 19. The one-way no-op path (already credential) does not touch the mask columns either.
+    func testReclassifyNoOpDoesNotBackfillMaskColumns() async throws {
+        let id = try await insertTextItem("already secret", primaryType: .credential)
+        let before = try await rawMaskColumns(for: id)
+        XCTAssertNil(before.head)
+        XCTAssertNil(before.tail)
+
+        let changed = try await store.reclassifyAsCredential(id: id, style: .showEnds, now: now)
+
+        XCTAssertFalse(changed, "already a credential: one-way no-op")
+        let after = try await rawMaskColumns(for: id)
+        XCTAssertNil(after.head, "a no-op reclassify must not backfill mask_head")
+        XCTAssertNil(after.tail, "a no-op reclassify must not backfill mask_tail")
+    }
+
+    // 20. An image-only clip moved to secure under a partial style: the backfill decrypt finds no
+    // plain text, so the mask columns stay NULL and reclassify must NOT throw.
+    func testReclassifyImageOnlyRowLeavesMaskColumnsNull() async throws {
+        let id = try await insertImageItem()
+
+        let changed = try await store.reclassifyAsCredential(id: id, style: .showTail, now: now)
+
+        XCTAssertTrue(changed, "an image row is still eligible to move to secure")
+        let mask = try await rawMaskColumns(for: id)
+        XCTAssertNil(mask.head)
+        XCTAssertNil(mask.tail)
     }
 }

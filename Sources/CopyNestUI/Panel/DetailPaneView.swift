@@ -23,6 +23,11 @@ struct DetailPaneView: View {
     /// Post-auth revealed plaintext for this detail (feature-05), or nil. Passed into
     /// `detailDisplay`'s sanctioned bypass slot; nil by default keeps masking.
     var revealedText: String? = nil
+    /// feature-17: the same real-size/fragments/count triple the row shim takes, so the
+    /// pane/peek renders identically to the list. All default to the conservative off/nil.
+    var realSize: Bool = false
+    var fragments: MaskFragments? = nil
+    var realCount: Int? = nil
 
     var body: some View {
         Group {
@@ -61,9 +66,10 @@ struct DetailPaneView: View {
     /// The body routes ONLY through `detailDisplay` (the one mask gate); a masked body
     /// gets the lock + caption, never `detail.body` directly.
     @ViewBuilder private func bodyArea(for detail: ItemDetail) -> some View {
-        switch detailDisplay(for: detail, isMasked: isMaskedForRecording, revealedText: revealedText) {
-        case .masked(let count):
-            maskedBody(count: count)
+        switch detailDisplay(for: detail, isMasked: isMaskedForRecording, revealedText: revealedText,
+                             realSize: realSize, fragments: fragments, realCount: realCount) {
+        case .masked(let spec):
+            maskedBody(spec: spec)
         case .text(let text):
             textBody(text)
         case .image:
@@ -95,7 +101,7 @@ struct DetailPaneView: View {
         }
     }
 
-    private func maskedBody(count: Int) -> some View {
+    private func maskedBody(spec: MaskSpec) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "lock.fill")
@@ -103,7 +109,15 @@ struct DetailPaneView: View {
                     .font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(.secondary)
-            MaskedBlocks(count: count)
+            MaskedBlocks(count: spec.bulletCount, head: spec.head, tail: spec.tail)
+            // feature-17 R6.7: compensates for the glyph run being truncated at
+            // HistoryQuery.previewCharBudget on a long secret; nil (real-size off, or no count)
+            // renders nothing.
+            if let line = secretCharCountLine(charCount: realCount, realSize: realSize) {
+                Text(line)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
