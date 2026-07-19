@@ -935,7 +935,9 @@ ignored-apps rows show counts and jump to the Capture section. **Managed by macO
 rows are OS-owned grants the app cannot set in process, so each shows the live
 status and an "Open System Settings…" deep-link (Accessibility adds a one-time
 "Request…"); the clipboard row maps `NSPasteboard.accessBehavior` to a pip
-(allow → on, ask → ask, deny → attention) on macOS 15.4+, and reads "Managed by
+(allow maps to on, ask maps to ask, deny maps to attention; a fresh install's
+`default` also renders the `ask` pip, though fix-12 makes capture proceed under
+it instead of deferring) on macOS 15.4+, and reads "Managed by
 macOS 15.4+" as `.unavailable` below 15.4, never as denied. **Always on** rows are
 read-only transparency for the built-in guarantees (no toggle could weaken the
 sandbox, encryption, capture exclusion, or recording mask). **Not in use yet** is

@@ -7,6 +7,7 @@
 > [[ui-design]]: UI spec (§7 onboarding, now superseded by this model)
 > [[ui-15-defer-launch-permission-prompts]]: the light plan (scope + done-criteria)
 > [[ui-15-defer-launch-permission-prompts-detailed]]: the build-ready plan this doc tracks
+> [[fix-12-pasteboard-access-default-mapping]]: the `.default` to `systemDefault` remap (proceed, not defer)
 
 **Related components**:
 
@@ -79,7 +80,7 @@ side effects (open Settings, open System Settings, the one consent read) so Core
 | Type | File | Role in ui-15 |
 |------|------|---------------|
 | `CaptureCoordinator` | `Capture/CaptureCoordinator.swift` | The `.ask` defer gate (`SkipReason.accessUndecided`), the edge-trigger state (`clipboardAccessBlocked`), and the `onClipboardAccessResolved` resolve seam. |
-| `PasteboardAccess` | `Capture/PasteboardAccess.swift` | The version-agnostic `.allow` / `.ask` / `.deny` / `.unknown` reflection of `NSPasteboard.accessBehavior` the gate reads (unchanged mapping; only what the coordinator does on `.ask` changed). |
+| `PasteboardAccess` | `Capture/PasteboardAccess.swift` | The version-agnostic `.allow` / `.ask` / `.deny` / `.systemDefault` / `.unknown` reflection of `NSPasteboard.accessBehavior` the gate reads. `.default` maps to `.systemDefault` and proceeds (fix-12; it used to map to `.ask` and left capture dead behind a stuck notice on a fresh, non-enforcement 15.4+ install). The coordinator gained no new branch for it: `.systemDefault` falls through to proceed exactly like `.allow` and `.unknown`. |
 | `ScreenRecordingDetector` | `Security/ScreenRecordingDetector.swift` | The injectable `preflight` + `windowListProvider`; `start() -> Bool` that refuses to probe when ungranted; `isScreenRecordingGranted()`. |
 | `NoticeKind` / `Detail` / `NoticeAction` | `Notifications/UserNotice.swift`, `NoticeAction.swift` | The two `.permission` kinds, the metadata-only `.permissionNeeded(capability:)` detail, and the three deep-link actions. |
 | `AppDelegate` | `CopyNestApp/AppDelegate.swift` | Wires `onSkip`/`onClipboardAccessResolved` to the notice center, defers the detector to `openPanel`, performs the three actions, logs the dormant/grant lines. |
@@ -97,7 +98,7 @@ flowchart TD
     Source -->|no| Ask{"pasteboardAccess == .ask? (15.4+)"}
     Ask -->|"yes, first time this period"| Defer["set clipboardAccessBlocked; noteSkip .accessUndecided"]
     Defer --> Post["onSkip -> post clipboardAccessNeeded"]
-    Ask -->|".allow / .unknown (pre-15.4)"| Clear["clearClipboardBlockIfNeeded() · resolve if pending"]
+    Ask -->|".allow / .systemDefault / .unknown"| Clear["clearClipboardBlockIfNeeded() · resolve if pending"]
     Clear --> Read["string() / data(): FIRST content read"]
     Read --> Rest["classify -> seal -> store"]
 ```
@@ -105,8 +106,8 @@ flowchart TD
 The diagram is the whole point of the gate ordering: every branch above the `Read` node runs
 on `types()` (no bytes, no OS alert), so a concealed/transient/denied copy under `.ask` still
 skips for its precise reason and never raises a spurious clipboard-permission nag. Only a clip
-the app would actually read content for reaches the `.ask` gate, and only `.allow` (or
-pre-15.4 `.unknown`) reaches the first content read.
+the app would actually read content for reaches the `.ask` gate, and only `.allow`,
+`.systemDefault`, or pre-15.4 `.unknown` reaches the first content read.
 
 ## The clipboard defer gate
 `CaptureCoordinator.handle` gained one new branch and one new piece of state. `SkipReason`
@@ -123,7 +124,7 @@ if snapshot.pasteboardAccess == .ask {
     }
     return
 }
-clearClipboardBlockIfNeeded()   // .allow / .unknown reached here
+clearClipboardBlockIfNeeded()   // .allow / .systemDefault / .unknown reached here
 ```
 
 The defer is **edge-triggered**, with the coordinator as the authority (the same pattern the
@@ -353,7 +354,12 @@ channel ui-13 logs on.
   unchanged (`testUnknownProceedsAndNeverResolves`), feature-07 intact
   (`testDenyStillHardStopsBeforeAnyRead`), the gate ordering
   (`testConcealedUnderAskSkipsForMarkerNotPermission`), and the deny-flip resolve
-  (`testDenyFlipResolvesPendingClipboardBlock`).
+  (`testDenyFlipResolvesPendingClipboardBlock`). fix-12 added
+  `testAccessStateActionMatrix` (all five internal states against a fresh coordinator: `.allow`,
+  `.systemDefault`, and `.unknown` store with no skip; `.ask` skips as `.accessUndecided`;
+  `.deny` skips as `.accessDenied`) and `testAskThenSystemDefaultResolvesPendingBlockOnce` (the
+  `.systemDefault` mirror of `testAskThenAllowResolvesOnce`: a pending block resolves exactly
+  once and the item stores).
 - `Tests/CopyNestCoreTests/ScreenRecordingDetectorTests.swift`: the preflight gate
   (`testPreflightDeniedDoesNotProbeWindowList` asserts the provider call count is 0),
   `testPreflightGrantedStartsAndDetects`, and `testStartIsIdempotentWhenRunning`; the five pure
@@ -382,3 +388,7 @@ channel ui-13 logs on.
 *Updated: 2026-07-05*
 *Based: Sources/CopyNestCore/Security/ScreenRecordingDetector.swift, Sources/CopyNestApp/AppDelegate.swift, docs/plan/fix-10-popover-lock-auth-gating.md*
 *Prompt: fix-10 (root cause F4): stop() now resets isRecording, and a one-shot probeNow() runs right before the menu-bar popover shows, so the recording mask is no longer dead for a popover-only session. Corrected the "mask only matters while the panel is visible" claim and added the probeNow() flow.*
+
+*Updated: 2026-07-19*
+*Based: Sources/CopyNestCore/Capture/PasteboardAccess.swift, Sources/CopyNestCore/Capture/CaptureCoordinator.swift, Sources/CopyNestUI/Settings/PermissionsViewModel.swift, docs/plan/fix-12-pasteboard-access-default-mapping.md*
+*Prompt: fix-12: `.default` used to map to the same internal state as `.ask` and got swallowed by the ui-15 defer gate, leaving capture dead behind a stuck notice on a fresh, non-enforcement 15.4+ install. It now maps to a new `systemDefault` case that proceeds like `.allow`. Corrected the "unchanged mapping" claim on the `PasteboardAccess` architecture row, the diagram edge label, and the reached-here comment; added the two new pinning tests.*

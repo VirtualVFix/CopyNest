@@ -299,10 +299,11 @@ public final class PermissionsViewModel: ObservableObject {
     /// `.attention`: the user hasn't denied anything, the OS just can't report it.
     static func clipboardStatus(_ access: PasteboardAccess) -> PermissionStatus {
         switch access {
-        case .allow:   return .on
-        case .ask:     return .ask
-        case .deny:    return .attention
-        case .unknown: return .unavailable
+        case .allow:         return .on
+        case .ask:           return .ask
+        case .deny:          return .attention
+        case .systemDefault: return .ask // no choice recorded yet; renders like the undecided .ask pip
+        case .unknown:       return .unavailable
         }
     }
 
@@ -310,10 +311,11 @@ public final class PermissionsViewModel: ObservableObject {
     /// "denied" (the honesty invariant: a wrong "denied" misleads the user about their own clipboard).
     static func clipboardDetail(_ access: PasteboardAccess) -> String {
         switch access {
-        case .allow:   return "CopyNest may read the clipboard."
-        case .ask:     return "macOS asks before each read."
-        case .deny:    return "Reading the clipboard is turned off in System Settings."
-        case .unknown: return "Managed by macOS 15.4+."
+        case .allow:         return "CopyNest may read the clipboard."
+        case .ask:           return "macOS asks before each read."
+        case .deny:          return "Reading the clipboard is turned off in System Settings."
+        case .systemDefault: return "No choice yet. macOS may ask when CopyNest first reads the clipboard."
+        case .unknown:       return "Managed by macOS 15.4+."
         }
     }
 
@@ -321,10 +323,11 @@ public final class PermissionsViewModel: ObservableObject {
     /// allow"). Content-free by construction: a setting name + its new state, never a clipboard value.
     static func clipboardLogPhrase(_ access: PasteboardAccess) -> String {
         switch access {
-        case .allow:   return "set to always allow"
-        case .ask:     return "set to ask"
-        case .deny:    return "set to never allow"
-        case .unknown: return "unavailable"
+        case .allow:         return "set to always allow"
+        case .ask:           return "set to ask"
+        case .deny:          return "set to never allow"
+        case .systemDefault: return "not set (system default)"
+        case .unknown:       return "unavailable"
         }
     }
 }

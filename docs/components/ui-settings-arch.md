@@ -7,6 +7,7 @@
 > [[notifications-arch]]: ui-12's NoticeCenter, the source of the permission notice that ui-15 will deep-link onto this pane
 > [[design]]: §6 security architecture and §7.5 the entitlement status table this pane surfaces read-only
 > [[ui-design]]: §8 the Settings window spec (the per-section inventory and the Permissions grouping)
+> [[permission-deferral-arch]]: the ui-15 defer gate `PasteboardAccess` feeds, and fix-12's `.default` to `systemDefault` remap
 
 The Settings window is a `NavigationSplitView` sidebar (ui-09): a `SettingsSection` enum drives a
 left list, and the selected section renders its `Form` in the detail pane. This doc covers the
@@ -137,12 +138,16 @@ clipboard row maps `PasteboardAccess` to a pip and deep-links to the Privacy roo
 | `.allow` | `.on` | "CopyNest may read the clipboard." |
 | `.ask` | `.ask` | "macOS asks before each read." |
 | `.deny` | `.attention` | "Reading the clipboard is turned off in System Settings." |
+| `.systemDefault` | `.ask` | "No choice yet. macOS may ask when CopyNest first reads the clipboard." |
 | `.unknown` | `.unavailable` | "Managed by macOS 15.4+." |
 
 The `.unknown` case is the pre-15.4 (or unavailable) state. It reads "Managed by macOS 15.4+" and
 maps to `.unavailable`, NEVER to denied: the user hasn't turned anything off, the OS just can't
-report it on that version. The 15.4 gate is confined to `systemClipboardAccess()`, so the view
-model body never touches an AppKit version check.
+report it on that version. `.systemDefault` (fix-12) is a fresh 15.4+ install that has never
+triggered the OS alert; it renders the same pip as the genuine `.ask` state (both read as "not
+decided yet" to the user) but carries its own detail line, since capture is already proceeding
+under `.systemDefault` while a true `.ask` is still deferring. The 15.4 gate is confined to
+`systemClipboardAccess()`, so the view model body never touches an AppKit version check.
 
 **Always-on rows have no toggle on purpose.** A toggle on the sandbox, the Secure Enclave key
 wrap, the screen-capture exclusion, or the recording mask could only weaken a guarantee this pane
@@ -326,3 +331,7 @@ live greying are verified by hand in the running app.
 *Updated: 2026-06-28*
 *Based: Sources/CopyNestCore/Models/Settings.swift (captureAnimationCategories + shouldAnimateCapture), Sources/CopyNestCore/Capture/CaptureCoordinator.swift (the onCapture PrimaryType seam + escalated committedType), Sources/CopyNestApp/AppDelegate.swift (handleCaptureCommitted(category:)), Sources/CopyNestUI/Settings/{SettingsView,CaptureAnimationCategoryList}.swift, Tests/CopyNestCoreTests/{SettingsStoreTests,AppSettingsChangeMessagesTests,CaptureCoordinatorTests}.swift, Tests/CopyNestUITests/MenuBarIconStateTests.swift, docs/plan/ui-14-capture-animation-by-category-detailed.md*
 *Prompt: Document ui-14 (capture-animation by category) as shipped: the captureAnimationCategories Set<PrimaryType> field (all-on default, additive decode) under the master toggle, the pure shouldAnimateCapture(for:) gate, the General-tab per-category checklist + shared CaptureAnimationCategoryList label/enabled helpers + categoryToggleBinding, the onCapture seam carrying the escalated committed PrimaryType, and the same-visual security rule (category never reaches MenuBarController).*
+
+*Updated: 2026-07-19*
+*Based: Sources/CopyNestUI/Settings/PermissionsViewModel.swift (clipboardStatus/clipboardDetail/clipboardLogPhrase), Sources/CopyNestCore/Capture/PasteboardAccess.swift, docs/plan/fix-12-pasteboard-access-default-mapping.md*
+*Prompt: fix-12 added a fifth PasteboardAccess case, systemDefault, and the clipboard row's three exhaustive switches gained a case for it. Added the missing row to the pip/detail mapping table, which only covered the four cases that existed when this doc was generated.*

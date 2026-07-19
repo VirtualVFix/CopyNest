@@ -89,9 +89,10 @@ public actor CaptureCoordinator {
     /// pulse per category; never any content, preview, or bytes. Runs off the main actor; the
     /// handler hops as needed.
     public typealias CaptureHandler = @Sendable (PrimaryType) -> Void
-    /// Fired when per-app clipboard access leaves the .ask-blocked state (the user granted -> .allow,
-    /// or explicitly denied -> .deny). Edge-triggered; the app maps it to resolvePermission(id:) for
-    /// the clipboardAccessNeeded notice. Carries nothing, runs off the main actor; the app hops.
+    /// Fired when per-app clipboard access leaves the .ask-blocked state: the user explicitly denied
+    /// -> .deny, or the behavior flips to any proceed value (.allow, .systemDefault, .unknown).
+    /// Edge-triggered; the app maps it to resolvePermission(id:) for the clipboardAccessNeeded notice.
+    /// Carries nothing, runs off the main actor; the app hops.
     public typealias AccessResolvedHandler = @Sendable () -> Void
 
     private var settings: AppSettings
@@ -178,8 +179,8 @@ public actor CaptureCoordinator {
         // now would trip the OS prompt, so DEFER: read nothing, surface the in-app notice via
         // onSkip(.accessUndecided). Edge-triggered (one notice per blocked period). This sits AFTER
         // the type-only marker/denied checks (a concealed copy under .ask still skips as its precise
-        // marker, no spurious nag) and BEFORE the first content read below. .allow / .unknown
-        // (pre-15.4) fall through and read exactly as before, clearing any pending block first.
+        // marker, no spurious nag) and BEFORE the first content read below. .allow / .systemDefault /
+        // .unknown fall through and read exactly as before, clearing any pending block first.
         if snapshot.pasteboardAccess == .ask {
             if !clipboardAccessBlocked {
                 clipboardAccessBlocked = true
@@ -432,8 +433,9 @@ public actor CaptureCoordinator {
     }
 
     /// Edge-trigger out of the .ask-blocked state: if we'd posted clipboardAccessNeeded, clear the
-    /// flag and fire onClipboardAccessResolved once (the user granted -> .allow/.unknown, or denied
-    /// -> .deny). A no-op when nothing was blocked, so below 15.4 this never fires.
+    /// flag and fire onClipboardAccessResolved once (the state moved off .ask to a proceed value
+    /// -> .allow/.unknown/.systemDefault, or denied -> .deny). A no-op when nothing was blocked, so
+    /// below 15.4 this never fires.
     private func clearClipboardBlockIfNeeded() {
         guard clipboardAccessBlocked else { return }
         clipboardAccessBlocked = false

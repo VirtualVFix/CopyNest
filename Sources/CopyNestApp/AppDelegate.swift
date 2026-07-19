@@ -295,11 +295,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             onCapture: { [weak self] category in
                 Task { @MainActor in await self?.handleCaptureCommitted(category: category) }
             },
-            // ui-15: the .ask-blocked -> usable flip (the user granted, or denied). Resolve the
-            // pending clipboardAccessNeeded notice and log the grant, once, metadata only.
+            // ui-15: the .ask-blocked -> usable flip (a flip to any proceed state -- .allow,
+            // .systemDefault, .unknown -- or an explicit .deny). Resolve the pending
+            // clipboardAccessNeeded notice and log the transition, once, metadata only.
             onClipboardAccessResolved: { [weak self] in
                 Task { @MainActor in
-                    self?.resolvePermissionNotice(.clipboardAccessNeeded, log: "Clipboard access granted, capture started")
+                    self?.resolvePermissionNotice(.clipboardAccessNeeded, log: "Clipboard access resolved, capture unblocked")
                 }
             }
         )

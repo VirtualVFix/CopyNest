@@ -72,7 +72,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 40 | [Popover lock & auth gating (recent clips)](fix-10-popover-lock-auth-gating.md) | Done* (user live pass pending) | U8, F5 |
 | 40.6 | [Lock button toggles to Unlock when locked](fix-24-lock-button-toggle.md) | Done* (user live pass pending) | fix-10, F5 |
 | 41 | [Plaintext memory hygiene on hide/close](fix-11-plaintext-memory-hygiene.md) | Done* (2026-07-05; hide wipes transient content, popover visibility-gated, recording refuses reveals; review + re-review clean; user live pass pending) | fix-10 |
-| 42 | [Pasteboard accessBehavior .default mapping](fix-12-pasteboard-access-default-mapping.md) | Planned | F7, U15 |
+| 42 | [Pasteboard accessBehavior .default mapping](fix-12-pasteboard-access-default-mapping.md) | Done* (2026-07-05; .default maps to .systemDefault proceed, deny-before-read intact; review SHIP; live 15.4+ matrix user-pending) | F7, U15 |
 | 43 | [Capture single-read snapshot (TOCTOU) + marker set](fix-13-capture-single-read-toctou.md) | Planned | none |
 | 44 | [Deny-list source attribution](fix-14-deny-list-source-attribution.md) | Planned | fix-13 |
 | 45 | [Pause semantics (resume backlog + folder watch)](fix-15-pause-semantics.md) | Planned | fix-13 |

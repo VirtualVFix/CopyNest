@@ -115,6 +115,7 @@ final class PermissionsViewModelTests: XCTestCase {
         for (access, expected) in [(PasteboardAccess.allow, PermissionStatus.on),
                                    (.ask, .ask),
                                    (.deny, .attention),
+                                   (.systemDefault, .ask),
                                    (.unknown, .unavailable)] {
             let vm = makeVM(clipboard: { access })
             vm.onAppear()
@@ -127,6 +128,17 @@ final class PermissionsViewModelTests: XCTestCase {
         let detail = row(unavailable, .clipboard)?.detail ?? ""
         XCTAssertTrue(detail.contains("Managed by macOS 15.4+"), "unknown reads as managed-by-OS")
         XCTAssertFalse(detail.localizedCaseInsensitiveContains("denied"), "never label the unknown state denied")
+    }
+
+    // fix-12: .default (no per-app choice recorded yet) renders as .ask on the pip (same
+    // undecided look as a genuine .ask), but with its own distinct detail/log text so the row
+    // never claims macOS is actively prompting when it hasn't decided to yet.
+    func testSystemDefaultDetailAndLogPhrase() {
+        let vm = makeVM(clipboard: { .systemDefault })
+        vm.onAppear()
+        XCTAssertEqual(row(vm, .clipboard)?.detail,
+                       "No choice yet. macOS may ask when CopyNest first reads the clipboard.")
+        XCTAssertEqual(PermissionsViewModel.clipboardLogPhrase(.systemDefault), "not set (system default)")
     }
 
     // MARK: - 7. Launch-at-login reads OS state, not the stored flag (security: honesty)

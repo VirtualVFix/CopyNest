@@ -248,14 +248,18 @@ are ordered by how likely they are to draw a reviewer question.
 Most of this is shipped, including the NaturalLanguage PII layer (feature-08). The
 main work left here is the async detect APIs (feature-07b).
 
-**`accessBehavior` reflection**: Shipped (feature-07). `SystemPasteboardSnapshot`
+**`accessBehavior` reflection**: Shipped (feature-07, corrected by fix-12). `SystemPasteboardSnapshot`
 reflects `NSPasteboard.general.accessBehavior` through the `pasteboardAccess` member on
 `PasteboardSnapshotting`, behind `if #available(macOS 15.4, *)` (`.unknown` below 15.4,
 where there is neither the API nor the alert). 15.4 is where the API ships
 (`API_AVAILABLE(macos(15.4))`); 26 Tahoe is where the OS enforces the prompt, and the
 same `15.4+` code runs there. A `.alwaysDeny` choice short-circuits `CaptureCoordinator.handle`
-as the `accessDenied` skip before any byte read (the hardest stop); `allow` / `ask` /
-`unknown` proceed, with the OS owning the ask prompt. No new entitlement. Risk: low.
+as the `accessDenied` skip before any byte read (the hardest stop); `.ask` defers instead of
+reading and posts a `clipboardAccessNeeded` notice (ui-15) rather than proceeding; `.allow`,
+`.default` (mapped to the internal `systemDefault` state, fix-12), and `.unknown` all proceed,
+with the OS owning any first-read alert. Before fix-12, `.default` wrongly mapped to the same
+internal state as `.ask`, so a fresh non-enforcement 15.4+ install deferred forever instead of
+capturing. No new entitlement. Risk: low.
 
 **Async detect APIs** (`detectPatterns` / `detectMetadata` / `detectValues`): Deferred
 (feature-07b). All three are `async throws` in the SDK; only `detectPatterns` /
@@ -781,3 +785,7 @@ A suggested order that respects dependencies. Each step is independently shippab
 *Updated: 2026-07-05*
 *Based: fix-11 (HistoryPanelViewModel.wipeTransientContent/wipeInMemoryPlaintext, PopoverLockPolicy.recentFetchLimit(isLocked:popoverVisible:configured:), MenuBarController.isPopoverShown/popoverDidClose, AppDelegate.refreshMenuBarCount(popoverOpening:)), docs/plan/fix-11-plaintext-memory-hygiene.md*
 *Prompt: Correct the stale "Planned" status on Touch ID / lock / panic (shipped via feature-05, fix-09, fix-10, fix-24) and add the fix-11 plaintext-memory-hygiene facts: a plain hide now runs a shared content wipe that lock strictly extends, a reveal is refused while recording, and the popover stops decrypting previews while closed.*
+
+*Updated: 2026-07-19*
+*Based: fix-12 (Sources/CopyNestCore/Capture/PasteboardAccess.swift, CaptureCoordinator.swift, Sources/CopyNestUI/Settings/PermissionsViewModel.swift), docs/plan/fix-12-pasteboard-access-default-mapping.md*
+*Prompt: Correct the feature-07 accessBehavior row: `.ask` defers (ui-15), it does not proceed, and `.default` now maps to the new internal `systemDefault` state, which proceeds like `.allow` instead of being swallowed by the `.ask` defer gate.*

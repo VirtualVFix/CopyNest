@@ -825,6 +825,88 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertEqual(skipped.last, .accessDenied)
     }
 
+    // MARK: - fix-12: .default remapped to .systemDefault, a proceed value distinct from .ask
+
+    // The matrix over every internal PasteboardAccess value the coordinator can see. Proceed values
+    // (.allow, .systemDefault, .unknown) store with no skip; .ask defers as .accessUndecided; .deny
+    // hard-stops as .accessDenied before any content read. Fresh coordinator + store per state so
+    // .ask's edge-trigger can't leak across cases. Pins binding decision 2: the coordinator gains no
+    // new branch for .systemDefault, it simply falls through the existing proceed path.
+    func testAccessStateActionMatrix() async {
+        let proceedStates: [PasteboardAccess] = [.allow, .systemDefault, .unknown]
+        for access in proceedStates {
+            let snapshot = FakePasteboard(changeCount: 1,
+                                          types: [PasteboardUTI.utf8PlainText],
+                                          data: [PasteboardUTI.utf8PlainText: Data("matrix".utf8)],
+                                          pasteboardAccess: access)
+            let store = FakeStore()
+            let skipped = SkipRecorder()
+            let coordinator = CaptureCoordinator(
+                settings: .default,
+                store: store,
+                classifier: Classifier(),
+                crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+                onSkip: { reason, _ in skipped.record(reason) }
+            )
+            await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+            let inserted = await store.insertedCount
+            XCTAssertEqual(inserted, 1, "\(access) must proceed and store")
+            XCTAssertNil(skipped.last, "\(access) is not a skip")
+        }
+
+        let gateStates: [(PasteboardAccess, CaptureCoordinator.SkipReason)] = [
+            (.ask, .accessUndecided),
+            (.deny, .accessDenied),
+        ]
+        for (access, expectedSkip) in gateStates {
+            let snapshot = ContentReadRecordingPasteboard(types: [PasteboardUTI.utf8PlainText],
+                                                           pasteboardAccess: access)
+            let store = FakeStore()
+            let skipped = SkipRecorder()
+            let coordinator = CaptureCoordinator(
+                settings: .default,
+                store: store,
+                classifier: Classifier(),
+                crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+                onSkip: { reason, _ in skipped.record(reason) }
+            )
+            await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+            XCTAssertEqual(skipped.last, expectedSkip, "\(access) must skip as \(expectedSkip)")
+            let inserted = await store.insertedCount
+            XCTAssertEqual(inserted, 0, "\(access) must store nothing")
+            XCTAssertEqual(snapshot.contentReads, [], "\(access) must read no content before the gate")
+        }
+    }
+
+    // C9 (SECURITY): fix-12's actual regression pin, mirroring testAskThenAllowResolvesOnce but with
+    // .systemDefault (a fresh 15.4+ install's "no choice yet" state) as the second tick instead of
+    // .allow. The pending clipboardAccessNeeded block must resolve exactly once and the item must
+    // store -- this is precisely the stuck-notice scenario fix-12 exists to close: before the fix,
+    // .default mapped to .ask, so this second tick would defer again instead of resolving.
+    func testAskThenSystemDefaultResolvesPendingBlockOnce() async {
+        let store = FakeStore()
+        let resolved = ResolveRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onClipboardAccessResolved: { resolved.record() }
+        )
+        let ask = ContentReadRecordingPasteboard(types: [PasteboardUTI.utf8PlainText], pasteboardAccess: .ask)
+        await coordinator.handle(snapshot: ask, sourceBundleID: nil, sourceAppName: nil)
+        XCTAssertEqual(resolved.resolves, 0, "a defer is not a resolve")
+
+        let systemDefault = FakePasteboard(changeCount: 2,
+                                   types: [PasteboardUTI.utf8PlainText],
+                                   data: [PasteboardUTI.utf8PlainText: Data("now default".utf8)],
+                                   pasteboardAccess: .systemDefault)
+        await coordinator.handle(snapshot: systemDefault, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "once the state reaches .systemDefault, the next copy is captured")
+        XCTAssertEqual(resolved.resolves, 1, "the .ask -> .systemDefault flip resolves exactly once")
+    }
+
     // MARK: - Clipboard image/screenshot capture (the req-1..4 fix)
 
     private func imageCoordinator(
