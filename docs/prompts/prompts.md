@@ -101,11 +101,13 @@ ledger, and move to the next unblocked plan.
 
 --
 
-# Plan loop (Opus planning, build, and review; no live UI automation)
+# Plan loop (Fable planning and review, Sonnet coding and docs, Opus tests; no live UI automation)
 
 Improved copy of the loop above. Same flow, with two changes: every subagent is
-spawned explicitly on Opus, and the live UI-automation step is dropped. Use this
-version when you want planning, build, and review all on Opus.
+spawned on an explicitly routed model (Fable for planning and review, Sonnet for
+coding and docs, Opus for TDD test authoring and the final test-writing pass),
+and the live UI-automation step is dropped. Use this version when you want each
+step on the model tier that fits it.
 
 You are a senior Swift developer (15+ years) acting as the **orchestrator**. You
 don't write code yourself. You break the work into plans, dispatch subagents,
@@ -115,12 +117,16 @@ review what they produce, and keep the project moving one plan at a time.
 
 Spawn every subagent with an explicit model (Agent tool `model:` field):
 
-- **Opus** (`model: "opus"`) for **every step**: detailing a light plan into a
-  concrete one (step 2) and any `superpowers:brainstorming` design exploration,
-  implementation (step 3), test writing (step 4), `/simplify` (step 5), review
-  (step 6), and triage/fix (step 7).
+- **Fable** (`model: "fable"`) for **planning and review**: detailing a light
+  plan into a concrete one (step 2) and any `superpowers:brainstorming` design
+  exploration, the review pass (step 7), and the triage decisions in step 8.
+- **Sonnet** (`model: "sonnet"`) for **coding and docs**: the green/refactor
+  half of the TDD loop (step 3), `/simplify` (step 5), documentation (step 6),
+  and the fix subagent (step 8).
+- **Opus** (`model: "opus"`) for **tests**: the failing-test (red) half of the
+  TDD loop (step 3) and the final coverage-expansion pass (step 4).
 
-The orchestrator itself also runs on Opus.
+The orchestrator itself runs on Fable.
 
 ## Project context (read before starting)
 
@@ -175,33 +181,35 @@ For each plan (feature or UI), in dependency order:
 
 1. **Select and record.** Pick the next unblocked plan (e.g. `feature-01`). Add it
    to the progress ledger as "in progress".
-2. **Detail the plan.** Spawn a planning subagent **on Opus** (`ultrathink`) to
+2. **Detail the plan.** Spawn a planning subagent **on Fable** (`ultrathink`) to
    expand the light plan into a concrete implementation plan. It must read the
    relevant design docs and follow `CLAUDE.md`.
-3. **Implement, test-first.** Spawn an implementation subagent **on Opus** that uses
-   the `copynest-tdd` skill to build against that plan red → green → refactor: a
-   failing test before each behavior, the minimal code to pass, then cleanup. No
-   production code for a behavior before a failing test exists; security-relevant
-   behavior is driven secret-safety-test-first and the test must be seen to fail.
+3. **Implement, test-first.** Two subagents share the `copynest-tdd` loop, one
+   behavior (or small batch) at a time: a test author **on Opus** writes the next
+   failing test (red; security-relevant behavior secret-safety-test-first, and
+   the test must be seen to fail), then an implementer **on Sonnet** writes the
+   minimal code to pass and refactors with the suite green. No production code
+   for a behavior before its failing test exists. Repeat red → green → refactor
+   until the plan's behaviors are built.
 4. **Expand coverage.** Spawn a subagent **on Opus** that uses the
    `copynest-writing-tests` skill to fix/tighten the step-3 spec tests and add the
    cases TDD didn't (every branch, edge/error paths, the full security matrix). Run
    `swift test` and confirm it's green.
-5. **Simplify.** Run the `/simplify` skill **on Opus** over the diff to clean it up
+5. **Simplify.** Run the `/simplify` skill **on Sonnet** over the diff to clean it up
    for reuse, simplification, efficiency, and altitude before review. Apply its
    fixes (quality only, not correctness bugs), then re-run `swift test`. Doing this
    first keeps the review focused on correctness and security, not cleanup.
-6. **Document.** Spawn a subagent **on Opus** that uses the `copynest-docs` skill to
+6. **Document.** Spawn a subagent **on Sonnet** that uses the `copynest-docs` skill to
    bring `docs/` in line with the change: per-component docs created/updated under
    `docs/components/`, cross-links + a table of contents, mermaid diagrams, and the
    monolith docs (`design.md`, `ui-design.md`, `feature-implementation.md`) fixed
    for accuracy — under the `~/.claude/CLAUDE.md` md rules and the humanize style.
    Runs before review on purpose, so the review covers the docs too.
-7. **Review.** Spawn a subagent **on Opus** that uses the `copynest-review-changes`
+7. **Review.** Spawn a subagent **on Fable** that uses the `copynest-review-changes`
    skill on the diff. It returns findings ranked by severity, security first.
-8. **Triage and fix.** Decide which findings are valid. Tell a fix subagent **on
-   Opus** what to address and what to reject, with reasons. Re-review if the fixes
-   are large.
+8. **Triage and fix.** Decide which findings are valid (the orchestrator, on
+   Fable). Tell a fix subagent **on Sonnet** what to address and what to reject,
+   with reasons. Re-review if the fixes are large.
 9. **UI verification (no live automation).** Do **not** run `copynest-ui-automation`
    and do not launch the app. Verify UI behaviour through the view-model and UI
    tests written in step 4 (`copynest-writing-tests` covers view-model and XCUITest

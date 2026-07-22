@@ -5,6 +5,7 @@
 - [ ] Fix Pin system
     - [ ] Pin should take CMD + Number hotkey
     - [ ] Fix pin button istead of add new pin icon
+    - [ ] Replace infigity 1 sec to expired 
 - [ ] Implement past transform
 - [ ] Fix Quick Strip offsets to fit iamges preview
 - [ ] Fix preview page

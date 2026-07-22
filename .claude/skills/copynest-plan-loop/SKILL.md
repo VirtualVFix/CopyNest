@@ -28,8 +28,8 @@ description: >-
 You are the **orchestrator**. You don't write feature code yourself. You break
 work into plans, dispatch subagents on explicit models, review what they produce,
 and move one plan at a time. This skill encodes the `docs/prompts/prompts.md`
-"Plan loop (Opus planning, build, and review)" approach as a repeatable workflow
-with three modes.
+"Plan loop (Fable planning and review, Sonnet coding and docs, Opus tests)"
+approach as a repeatable workflow with three modes.
 
 The reason this skill exists: CopyNest is a secure clipboard manager, so plans,
 design docs, and the ledger have to stay in lockstep with the security spec, and
@@ -74,10 +74,11 @@ explicitly says "write a plan" with no design word, go straight to the plan file
 for (Agent tool `model:`); the orchestrator itself stays on the session model:
 - **Fable** (`model: "fable"`): plan detailing (Mode C step 2) and review
   (step 7). Also Mode A/B design-exploration and planning subagents.
-- **Sonnet** (`model: "sonnet"`): implementation (step 3), docs (step 6), and
-  triage-fix subagents (step 8).
-- **Opus** (`model: "opus"`): coverage / test writing (step 4) and the
-  `/simplify` pass (step 5).
+- **Sonnet** (`model: "sonnet"`): the green/refactor half of the TDD loop
+  (step 3), the `/simplify` pass (step 5), docs (step 6), and triage-fix
+  subagents (step 8).
+- **Opus** (`model: "opus"`): the failing-test (red) half of the TDD loop
+  (step 3) and coverage / final test writing (step 4).
 
 **Subagent skills.** Tell each subagent to invoke the matching skill and follow it:
 - test-first implementation → `copynest-tdd` (red → green → refactor)
@@ -224,15 +225,17 @@ For each selected plan, in dependency order:
    Skip this only when the light plan is already concrete enough to build from
    (feature-04 did, after an audit found it already shipped) — note that in the
    ledger rather than writing a detail file for its own sake.
-3. **Implement, test-first.** Spawn an implementation subagent on Sonnet that invokes
-   `copynest-tdd` and builds against the detailed plan red → green → refactor: for
-   each behavior, a failing test first, the minimal code to pass, then cleanup. No
-   production code for a behavior before a failing test exists. Security-relevant
-   behavior is driven secret-safety-test-first (the test must be seen to fail).
+3. **Implement, test-first.** Two subagents share the `copynest-tdd` loop against
+   the detailed plan, one behavior (or small batch) at a time: a test author on
+   Opus writes the next failing test (red; security-relevant behavior
+   secret-safety-test-first, the test must be seen to fail), then an implementer
+   on Sonnet writes the minimal code to pass and refactors with the suite green.
+   No production code for a behavior before its failing test exists. Repeat
+   red → green → refactor until the plan's behaviors are built.
 4. **Expand coverage.** Spawn an Opus subagent that uses `copynest-writing-tests` to
    fix/tighten the step-3 spec tests and add the cases TDD didn't (every branch,
    edge/error paths, the full security matrix). Run `swift test`, confirm green.
-5. **Simplify.** Run `/simplify` on Opus over the diff (quality only, not bug
+5. **Simplify.** Run `/simplify` on Sonnet over the diff (quality only, not bug
    hunting), apply fixes, re-run `swift test`. Doing this first keeps the review on
    correctness and security.
 6. **Document.** Spawn a Sonnet subagent that uses `copynest-docs` to bring `docs/`
