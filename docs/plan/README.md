@@ -31,7 +31,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 14 | [Move to Secure reclassify](feature-14-move-to-secure-reclassify.md) | Done (2026-06-28; in-place reclassify to credential, no re-encrypt, one-way, search-index drop; engine only, inline UI is ui-17) | none |
 | 15 | [Generic notice engine (actions as data)](feature-15-notice-engine.md) | Done (2026-06-27; engine + 4-state lifecycle + onLog seam; rendering is ui-18) | none |
 | 16 | [Notice + app log store](feature-16-notice-log-store.md) | Done (2026-06-27; app_log table, build-keyed retention, onLog + AppLog instrumentation; metadata only) | F15 |
-| 17 | [Secret mask options (length, real size, partial styles)](feature-17-secret-mask-options.md) | Done* (2026-07-05; revised to stored-metadata fragments, no display decrypt, popover/strip parity; review F1-F4 fixed; user live pass pending) | fix-09, fix-10, F1, F5 |
+| 17 | [Secret mask options (length, real size, partial styles)](feature-17-secret-mask-options.md) | Done* (2026-07-05; revised to stored-metadata fragments, no display decrypt, popover/strip parity; review F1-F4 fixed; real-size option withdrawn by fix-25, 2026-07-22; user live pass pending) | fix-09, fix-10, F1, F5 |
 
 ## UI track
 
@@ -74,7 +74,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 41 | [Plaintext memory hygiene on hide/close](fix-11-plaintext-memory-hygiene.md) | Done* (2026-07-05; hide wipes transient content, popover visibility-gated, recording refuses reveals; review + re-review clean; user live pass pending) | fix-10 |
 | 42 | [Pasteboard accessBehavior .default mapping](fix-12-pasteboard-access-default-mapping.md) | Done* (2026-07-05; .default maps to .systemDefault proceed, deny-before-read intact; review SHIP; live 15.4+ matrix user-pending) | F7, U15 |
 | 43 | [Capture single-read snapshot (TOCTOU) + marker set](fix-13-capture-single-read-toctou.md) | Done* (2026-07-05; read-once + changeCount recheck, self-write race closed, CLAUDE.md §6 .transient corrected; review SHIP) | none |
-| 43.1 | [Remove the real-size disclosure (size stays metadata only)](fix-25-remove-real-size-disclosure.md) | Planned (owner decision 2026-07-22) | none |
+| 43.1 | [Remove the real-size disclosure (size stays metadata only)](fix-25-remove-real-size-disclosure.md) | Done* (2026-07-22; masked render always constant 16, settings field removed with back-compat decode; live pass pending) | none |
 | 43.2 | [Fragment purge reconciliation at launch](fix-26-fragment-purge-launch-reconcile.md) | Planned | fix-25 (order) |
 | 43.3 | [Ledger and plan-doc corrections (docs only)](fix-27-ledger-plan-doc-corrections.md) | Planned | fix-25 (docs) |
 | 44 | [Deny-list source attribution](fix-14-deny-list-source-attribution.md) | Planned | fix-13 |

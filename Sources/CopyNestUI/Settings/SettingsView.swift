@@ -402,7 +402,6 @@ private struct SecurityTab: View {
                     }
                 }
                 .font(.system(size: 11))
-                Toggle("Show real secret length", isOn: $settings.showRealSecretSize)
             }
             Section("Per-category retention (TTL)") {
                 // Labels routed through the shared ui-14 helper so the TTL list, the Sync list, and
@@ -455,7 +454,7 @@ private struct SecretMaskSampleText: View {
         let fragments = SecretMaskPolicy.renderFragments(
             style: style, head: stored?.head, tail: stored?.tail, charCount: Self.sampleLiteral.count
         )
-        let spec = secretMaskSpec(realSize: false, charCount: nil, fragments: fragments)
+        let spec = secretMaskSpec(charCount: nil, fragments: fragments)
         MaskedBlocks(count: spec.bulletCount, head: spec.head, tail: spec.tail, fontSize: 11)
     }
 }

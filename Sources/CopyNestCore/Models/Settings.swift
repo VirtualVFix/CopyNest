@@ -69,12 +69,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
     // floor of `maxItems`. Default 5; clamped on decode so a stale/hand-edited blob can't exceed it.
     public var menuRecentItemCount: Int
 
-    // feature-17: the mask style + real-size disclosure for secret-shaped rows. Both are
-    // conservative-by-default opt-ins (CLAUDE.md §6): hideAll shows no fragment, and the bullet
-    // count reads the neutral default length, never the secret's real size, until the user
-    // deliberately opts into either.
+    // feature-17: the mask style for secret-shaped rows. Conservative-by-default (CLAUDE.md
+    // §6): hideAll shows no fragment; the bullet count is always the neutral default length,
+    // never the secret's real size (fix-25 removed the disclosure toggle entirely).
     public var secretMaskStyle: SecretMaskStyle
-    public var showRealSecretSize: Bool
 
     public static let defaultDeniedBundleIDs: Set<String> = [
         "com.agilebits.onepassword7",
@@ -140,7 +138,6 @@ public struct AppSettings: Codable, Hashable, Sendable {
         // degrading only THIS key to the conservative default instead of throwing the whole
         // decode away and resetting every other security setting.
         self.secretMaskStyle = (try? c.decode(SecretMaskStyle.self, forKey: .secretMaskStyle)) ?? .hideAll
-        self.showRealSecretSize = try c.decodeIfPresent(Bool.self, forKey: .showRealSecretSize) ?? fallback.showRealSecretSize
     }
 
     public init(
@@ -175,8 +172,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         suppressedNotices: Set<String> = [],
         showUpdateNotesOnLaunch: Bool = true,
         menuRecentItemCount: Int = 5,
-        secretMaskStyle: SecretMaskStyle = .hideAll,
-        showRealSecretSize: Bool = false
+        secretMaskStyle: SecretMaskStyle = .hideAll
     ) {
         self.maxItems = maxItems
         self.maxImageBytes = maxImageBytes
@@ -210,7 +206,6 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.showUpdateNotesOnLaunch = showUpdateNotesOnLaunch
         self.menuRecentItemCount = menuRecentItemCount
         self.secretMaskStyle = secretMaskStyle
-        self.showRealSecretSize = showRealSecretSize
     }
 
     public static let `default` = AppSettings(
@@ -272,10 +267,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
         showUpdateNotesOnLaunch: true,
         // 5 recent clips in the menu by default; user-tunable 0...25 in General ▸ Menu bar.
         menuRecentItemCount: 5,
-        // Conservative by construction (CLAUDE.md §6): no fragment shown, no real length shown,
-        // until the user opts into either from Settings ▸ Security ▸ Secret display.
-        secretMaskStyle: .hideAll,
-        showRealSecretSize: false
+        // Conservative by construction (CLAUDE.md §6): no fragment shown until the user opts in
+        // from Settings ▸ Security ▸ Secret display. The real secret length is never shown at all.
+        secretMaskStyle: .hideAll
     )
 }
 
@@ -385,7 +379,6 @@ public extension AppSettings {
         if old.secretMaskStyle != secretMaskStyle {
             note("Secret mask style \(old.secretMaskStyle.rawValue) to \(secretMaskStyle.rawValue)")
         }
-        bool("Show real secret length", old.showRealSecretSize, showRealSecretSize)
 
         return messages
     }

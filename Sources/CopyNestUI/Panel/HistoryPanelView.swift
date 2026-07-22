@@ -92,9 +92,7 @@ public struct HistoryPanelView: View {
                     detail: viewModel.detail,
                     isMaskedForRecording: viewModel.isMaskedForRecording,
                     revealedText: viewModel.detail.flatMap { viewModel.revealedContent[$0.id] },
-                    realSize: viewModel.settings.showRealSecretSize,
-                    fragments: viewModel.detailMaskFragments,
-                    realCount: viewModel.detailRealCount
+                    fragments: viewModel.detailMaskFragments
                 )
             }
         } else {
@@ -312,7 +310,6 @@ public struct HistoryPanelView: View {
                             quickNumber: index < 9 ? index + 1 : nil,
                             inlineActions: viewModel.settings.inlineActions,
                             revealedText: viewModel.revealedContent[row.id],
-                            realSize: viewModel.settings.showRealSecretSize,
                             fragments: viewModel.rowMaskFragments(row),
                             onPasteRow: { viewModel.pasteRow(id: row.id, asPlainText: false) },
                             onPinRow: { viewModel.togglePin(rowID: row.id) },
@@ -355,9 +352,7 @@ public struct HistoryPanelView: View {
                                 isMaskedForRecording: viewModel.isMaskedForRecording,
                                 fixedPaneWidth: false,
                                 revealedText: viewModel.detail.flatMap { viewModel.revealedContent[$0.id] },
-                                realSize: viewModel.settings.showRealSecretSize,
-                                fragments: viewModel.detailMaskFragments,
-                                realCount: viewModel.detailRealCount
+                                fragments: viewModel.detailMaskFragments
                             )
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.secondary.opacity(0.06))

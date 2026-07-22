@@ -126,13 +126,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             resolvePermissionNotice(.screenRecordingNeeded, log: "Recording mask off; screen-recording notice cleared")
         }
         // fix-10 review finding 2 (F3 generalizes it): requireTouchIDOnOpen feeds popoverIsLocked's
-        // predicate directly, and secretMaskStyle/showRealSecretSize feed the popover's own row
-        // rendering the same way. Toggling any of the three without re-feeding would leave a stale
-        // popover model (pre-toggle plaintext previews, an unlit badge, or bullets/caption drawn in
-        // the OLD style) sitting until the next capture or popover open.
+        // predicate directly, and secretMaskStyle feeds the popover's own row rendering the same
+        // way. Toggling either without re-feeding would leave a stale popover model (pre-toggle
+        // plaintext previews, an unlit badge, or bullets drawn in the OLD style) sitting until the
+        // next capture or popover open.
         if previous.requireTouchIDOnOpen != settings.requireTouchIDOnOpen
-            || previous.secretMaskStyle != settings.secretMaskStyle
-            || previous.showRealSecretSize != settings.showRealSecretSize {
+            || previous.secretMaskStyle != settings.secretMaskStyle {
             refreshMenuBarCount()
         }
         // feature-17 R4 / F2a: the coordinator update and any style-change purge are sequenced into
@@ -530,7 +529,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 // feature-17 R7: popover parity with the panel, fed from the live settings same as
                 // screenshotCaptureEnabled above.
                 secretMaskStyle: self.settings.secretMaskStyle,
-                showRealSecretSize: self.settings.showRealSecretSize,
                 cloudStatusText: self.panelVM?.cloudStatusText ?? "Synced",
                 updateAvailable: self.hasUnseenUpdateNotes,
                 listedNotices: self.noticeCenter?.listed ?? [],   // fallback-menu rows

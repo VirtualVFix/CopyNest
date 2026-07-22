@@ -1,6 +1,6 @@
 # Fix 25 · Remove the real-size disclosure (keep size as metadata only)
 
-**Track:** Fix  **Order:** 43.1  **Status:** Planned  **Depends on:** none
+**Track:** Fix  **Order:** 43.1  **Status:** Done* (2026-07-22; removed end to end, review SHIP; user live pass pending)  **Depends on:** none
 
 ## Why
 

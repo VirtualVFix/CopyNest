@@ -91,7 +91,6 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         isMaskedForRecording: Bool,
         screenshotCaptureEnabled: Bool = false,   // ui-16: the live folder-watch gate the popover switch shows
         secretMaskStyle: SecretMaskStyle = .hideAll,   // feature-17 R7: popover parity with the panel
-        showRealSecretSize: Bool = false,
         cloudStatusText: String,
         updateAvailable: Bool,         // ui-10: unseen-notes flag (was a hard-coded-false stub)
         listedNotices: [UserNotice] = [],   // ui-18: Active ∪ Snoozed -> the fallback-menu rows
@@ -113,7 +112,6 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             recentClips: recentClips,
             isMaskedForRecording: isMaskedForRecording,
             secretMaskStyle: secretMaskStyle,
-            showRealSecretSize: showRealSecretSize,
             paused: paused,
             screenshotCaptureEnabled: screenshotCaptureEnabled,
             isLocked: isLocked,

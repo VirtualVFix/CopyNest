@@ -141,10 +141,9 @@ public actor HistoryQuery: RevealBypassing {
 
     // Preview is built from the plain-text payload only; never from rtf/html/image/file UTIs.
     private static let previewUTI = PasteboardUTI.utf8PlainText
-    /// feature-17 R6.4: promoted to public so the render layer (CopyNestUI) can reuse the SAME
-    /// 140-char bound as the real-size glyph-run cap, instead of a second constant. No other
-    /// caller may treat this as anything but "the preview truncation budget."
-    public static let previewCharBudget = 140
+    /// The preview truncation budget every text preview is capped at. fix-25 demoted this back to
+    /// private: the render layer's real-size glyph-run cap (its only external consumer) is gone.
+    private static let previewCharBudget = 140
 
     /// Decode the stored `labels_json` blob into the typed set, tolerating malformed JSON.
     /// Internal (not private) so ClipStore.attachOCRText can reconstruct a row's labels to run the

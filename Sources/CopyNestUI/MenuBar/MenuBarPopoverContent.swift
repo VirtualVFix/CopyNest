@@ -16,10 +16,9 @@ struct MenuBarPopoverModel: Equatable {
     var recentClips: [HistoryRow] = []
     var isMaskedForRecording: Bool = false
     // feature-17 R7: the popover now follows the SAME mask rules as the panel (fragments are row
-    // metadata, compatible with the popover's zero-decrypt posture). Both conservative-by-default,
-    // fed from `self.settings` on every refresh, same as `screenshotCaptureEnabled`.
+    // metadata, compatible with the popover's zero-decrypt posture). Conservative-by-default, fed
+    // from `self.settings` on every refresh, same as `screenshotCaptureEnabled`.
     var secretMaskStyle: SecretMaskStyle = .hideAll
-    var showRealSecretSize: Bool = false
     var paused: Bool = false
     // The master "screenshot/image capture is on" state for the popover switch (bug G): fed as
     // `captureClipboardImages || screenshotAutoCaptureEnabled` on every popover open (refreshMenuBarCount
@@ -181,7 +180,7 @@ struct MenuBarPopoverContent: View {
         // with the popover's zero-decrypt-when-locked posture from fix-10 (a locked feed carries
         // no rows to begin with, via PopoverLockPolicy's LIMIT 0).
         switch maskedDisplay(
-            for: row, isMasked: model.isMaskedForRecording, realSize: model.showRealSecretSize,
+            for: row, isMasked: model.isMaskedForRecording,
             fragments: SecretMaskPolicy.renderFragments(
                 style: model.secretMaskStyle, head: row.maskHead, tail: row.maskTail, charCount: row.charCount
             )

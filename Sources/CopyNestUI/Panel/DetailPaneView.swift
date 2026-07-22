@@ -23,11 +23,9 @@ struct DetailPaneView: View {
     /// Post-auth revealed plaintext for this detail (feature-05), or nil. Passed into
     /// `detailDisplay`'s sanctioned bypass slot; nil by default keeps masking.
     var revealedText: String? = nil
-    /// feature-17: the same real-size/fragments/count triple the row shim takes, so the
-    /// pane/peek renders identically to the list. All default to the conservative off/nil.
-    var realSize: Bool = false
+    /// feature-17: the same fragments the row shim takes, so the pane/peek renders
+    /// identically to the list. Defaults to the conservative nil (no fragment shown).
     var fragments: MaskFragments? = nil
-    var realCount: Int? = nil
 
     var body: some View {
         Group {
@@ -67,7 +65,7 @@ struct DetailPaneView: View {
     /// gets the lock + caption, never `detail.body` directly.
     @ViewBuilder private func bodyArea(for detail: ItemDetail) -> some View {
         switch detailDisplay(for: detail, isMasked: isMaskedForRecording, revealedText: revealedText,
-                             realSize: realSize, fragments: fragments, realCount: realCount) {
+                             fragments: fragments) {
         case .masked(let spec):
             maskedBody(spec: spec)
         case .text(let text):
@@ -110,14 +108,6 @@ struct DetailPaneView: View {
             }
             .foregroundStyle(.secondary)
             MaskedBlocks(count: spec.bulletCount, head: spec.head, tail: spec.tail)
-            // feature-17 R6.7: compensates for the glyph run being truncated at
-            // HistoryQuery.previewCharBudget on a long secret; nil (real-size off, or no count)
-            // renders nothing.
-            if let line = secretCharCountLine(charCount: realCount, realSize: realSize) {
-                Text(line)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

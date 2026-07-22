@@ -8,12 +8,11 @@ import XCTest
 @testable import CopyNestCore
 @testable import CopyNestUI
 
-/// feature-17 2026-07-05 revision: `secretMaskSpec` is now a pure function of `charCount` (the
-/// stored column) and `fragments` (already derived by `SecretMaskPolicy.renderFragments`) --
-/// nothing here decrypts or re-runs the guard. Real-size OFF always renders exactly
-/// `SecretMaskDefaults.hiddenCount` (16) total, fragments included; real-size ON renders
-/// `min(charCount, HistoryQuery.previewCharBudget)` (140) total, the SAME budget every text
-/// preview is capped at (the old separate 28-glyph cap is gone).
+/// fix-25: `secretMaskSpec` is now a pure function of `fragments` (already derived by
+/// `SecretMaskPolicy.renderFragments`) only -- nothing here decrypts, re-runs the guard, or
+/// reads `charCount` (kept as a parameter for call-site compatibility, but ignored). The
+/// rendered total is ALWAYS exactly `SecretMaskDefaults.hiddenCount` (16), fragments included,
+/// on every surface -- the real-size disclosure option is gone entirely.
 final class SecretMaskSpecTests: XCTestCase {
     /// Runs a text through the REAL write -> render pipeline (`storedFragments` then
     /// `renderFragments`), so a test's fragments are exactly what the app would actually produce
@@ -25,113 +24,49 @@ final class SecretMaskSpecTests: XCTestCase {
 
     private static let sample16 = "1234567890123456" // a worked example at the n>=16 threshold
 
-    // MARK: - Real-size OFF: total is always exactly 16, per style
+    // MARK: - Total is always exactly 16, per style
 
-    func testRealSizeOffHideAllIsSixteenBullets() {
-        let spec = secretMaskSpec(realSize: false, charCount: nil, fragments: nil)
+    func testHideAllIsSixteenBullets() {
+        let spec = secretMaskSpec(charCount: nil, fragments: nil)
         XCTAssertEqual(spec, MaskSpec(bulletCount: 16, head: nil, tail: nil))
     }
 
-    func testRealSizeOffShowTailIsThirteenBulletsPlusThreeChars() {
-        let spec = secretMaskSpec(realSize: false, charCount: nil, fragments: fragments(for: Self.sample16, style: .showTail))
+    func testShowTailIsThirteenBulletsPlusThreeChars() {
+        let spec = secretMaskSpec(charCount: nil, fragments: fragments(for: Self.sample16, style: .showTail))
         XCTAssertEqual(spec, MaskSpec(bulletCount: 13, head: nil, tail: "456"))
     }
 
-    func testRealSizeOffShowHeadIsFourCharsPlusTwelveBullets() {
-        let spec = secretMaskSpec(realSize: false, charCount: nil, fragments: fragments(for: Self.sample16, style: .showHead))
+    func testShowHeadIsFourCharsPlusTwelveBullets() {
+        let spec = secretMaskSpec(charCount: nil, fragments: fragments(for: Self.sample16, style: .showHead))
         XCTAssertEqual(spec, MaskSpec(bulletCount: 12, head: "1234", tail: nil))
     }
 
-    func testRealSizeOffShowEndsIsFourPlusEightBulletsPlusFour() {
-        let spec = secretMaskSpec(realSize: false, charCount: nil, fragments: fragments(for: Self.sample16, style: .showEnds))
+    func testShowEndsIsFourPlusEightBulletsPlusFour() {
+        let spec = secretMaskSpec(charCount: nil, fragments: fragments(for: Self.sample16, style: .showEnds))
         XCTAssertEqual(spec, MaskSpec(bulletCount: 8, head: "1234", tail: "3456"))
     }
 
-    // MARK: - Real-size ON: total = min(charCount, previewCharBudget), bullets = total - visible
+    // MARK: - Short-secret guard fallback: a failed guard still renders the constant 16
 
-    func testRealSizeOnCountSixRendersSixBullets() {
-        let spec = secretMaskSpec(realSize: true, charCount: 6, fragments: nil)
-        XCTAssertEqual(spec, MaskSpec(bulletCount: 6, head: nil, tail: nil))
-    }
-
-    func testRealSizeOnCountThreeRendersThreeBullets() {
-        let spec = secretMaskSpec(realSize: true, charCount: 3, fragments: nil)
-        XCTAssertEqual(spec, MaskSpec(bulletCount: 3, head: nil, tail: nil))
-    }
-
-    // The R6.4 cap removal: the old 28-glyph ceiling is gone. A charCount of 200 (no fragments)
-    // renders exactly HistoryQuery.previewCharBudget (140) bullets, not 28 -- the SAME bound the
-    // row/detail text preview already uses, so a long secret's glyph run truncates the same way
-    // any long text row does (native lineLimit + truncationMode(.tail), never an appended "…").
-    func testRealSizeOnCapsAtPreviewCharBudgetNotTwentyEight() {
-        let spec = secretMaskSpec(realSize: true, charCount: 200, fragments: nil)
-        XCTAssertEqual(spec.bulletCount, HistoryQuery.previewCharBudget, "the cap is 140, not the old 28")
-        XCTAssertEqual(HistoryQuery.previewCharBudget, 140, "sanity: no separate constant was introduced")
-    }
-
-    func testRealSizeOnWithEndsCapsTotalAtPreviewCharBudgetThenSubtractsVisible() {
-        let long = String(repeating: "a", count: 200)
-        let spec = secretMaskSpec(realSize: true, charCount: 200, fragments: fragments(for: long, style: .showEnds))
-        // total = min(200, 140) = 140; visible = 8 (head 4 + tail 4); bullets = 140 - 8 = 132.
-        XCTAssertEqual(spec.bulletCount, 132)
-        XCTAssertEqual(spec.head?.count, 4)
-        XCTAssertEqual(spec.tail?.count, 4)
-    }
-
-    func testRealSizeOnWithTailUnderTheCapUsesCharCountDirectly() {
-        let spec = secretMaskSpec(realSize: true, charCount: 16, fragments: fragments(for: Self.sample16, style: .showTail))
-        XCTAssertEqual(spec, MaskSpec(bulletCount: 13, head: nil, tail: "456"),
-                       "total = min(16, 140) = 16, bullets = 16 - 3 = 13")
-    }
-
-    // MARK: - NULL semantics: nil or <= 0 char count falls back to the default 16 even with real-size on
-
-    func testRealSizeOnNilCountFallsBackToDefaultSixteen() {
-        let spec = secretMaskSpec(realSize: true, charCount: nil, fragments: nil)
-        XCTAssertEqual(spec, MaskSpec(bulletCount: 16, head: nil, tail: nil))
-    }
-
-    func testRealSizeOnZeroCountFallsBackToDefaultSixteen() {
-        let spec = secretMaskSpec(realSize: true, charCount: 0, fragments: nil)
-        XCTAssertEqual(spec.bulletCount, 16)
-    }
-
-    func testRealSizeOnNegativeCountFallsBackToDefaultSixteen() {
-        let spec = secretMaskSpec(realSize: true, charCount: -5, fragments: nil)
-        XCTAssertEqual(spec.bulletCount, 16)
-    }
-
-    // MARK: - Short-secret guard fallback: a failed guard still renders correctly on both axes
-
-    func testShortSecretGuardFallbackRealSizeOffRendersSixteenNoFragment() {
+    func testShortSecretGuardFallbackRendersSixteenNoFragment() {
         // n=6 fails the tail guard (n-v=3 < 4): storedFragments already returns nil.
-        let spec = secretMaskSpec(realSize: false, charCount: nil, fragments: fragments(for: "123456", style: .showTail))
+        let spec = secretMaskSpec(charCount: nil, fragments: fragments(for: "123456", style: .showTail))
         XCTAssertEqual(spec, MaskSpec(bulletCount: 16, head: nil, tail: nil),
                        "a failed guard renders hide-all, never a partial fragment")
     }
 
-    func testShortSecretGuardFallbackRealSizeOnRendersRealCountAsPlainBullets() {
-        let spec = secretMaskSpec(realSize: true, charCount: 6, fragments: fragments(for: "123456", style: .showTail))
-        XCTAssertEqual(spec, MaskSpec(bulletCount: 6, head: nil, tail: nil))
-    }
+    // MARK: - Total rendered length invariant across every style, independent of charCount
 
-    // MARK: - Total rendered length invariant across every style x real-size combo
-
-    func testTotalRenderedLengthInvariantForEveryStyleAndRealSize() {
+    func testTotalRenderedLengthInvariantForEveryStyle() {
         for style in SecretMaskStyle.allCases {
             for n in 1...40 {
                 let text = String(repeating: "a", count: n)
                 let frags = fragments(for: text, style: style)
 
-                let off = secretMaskSpec(realSize: false, charCount: n, fragments: frags)
-                let offRendered = off.bulletCount + (off.head?.count ?? 0) + (off.tail?.count ?? 0)
-                XCTAssertEqual(offRendered, 16,
-                               "\(style) n=\(n) real-size OFF must render exactly 16 glyphs")
-
-                let on = secretMaskSpec(realSize: true, charCount: n, fragments: frags)
-                let onRendered = on.bulletCount + (on.head?.count ?? 0) + (on.tail?.count ?? 0)
-                XCTAssertEqual(onRendered, min(n, HistoryQuery.previewCharBudget),
-                               "\(style) n=\(n) real-size ON must render exactly min(n, 140) glyphs")
+                let spec = secretMaskSpec(charCount: n, fragments: frags)
+                let rendered = spec.bulletCount + (spec.head?.count ?? 0) + (spec.tail?.count ?? 0)
+                XCTAssertEqual(rendered, 16,
+                               "\(style) n=\(n) must render exactly 16 glyphs, independent of charCount")
             }
         }
     }
@@ -142,12 +77,10 @@ final class SecretMaskSpecTests: XCTestCase {
         for style in [SecretMaskStyle.showTail, .showHead, .showEnds] {
             for length in 1...30 {
                 let text = String(repeating: "a", count: length)
-                for realSize in [false, true] {
-                    let spec = secretMaskSpec(realSize: realSize, charCount: length, fragments: fragments(for: text, style: style))
-                    let visible = (spec.head?.count ?? 0) + (spec.tail?.count ?? 0)
-                    XCTAssertLessThan(visible, length,
-                                      "\(style) len=\(length) realSize=\(realSize) must not expose the full secret")
-                }
+                let spec = secretMaskSpec(charCount: length, fragments: fragments(for: text, style: style))
+                let visible = (spec.head?.count ?? 0) + (spec.tail?.count ?? 0)
+                XCTAssertLessThan(visible, length,
+                                  "\(style) len=\(length) must not expose the full secret")
             }
         }
     }
@@ -166,22 +99,94 @@ final class SecretMaskSpecTests: XCTestCase {
         XCTAssertEqual(maskedDisplay(for: row(preview: ""), isMasked: true), .masked(count: 16))
     }
 
-    // MARK: - R6.7: secretCharCountLine gating
+    // MARK: - fix-25: a masked row's rendered length is ALWAYS the constant total, never the count
+    //
+    // The post-removal contract: a secret's real length is metadata the app may store, but no
+    // surface may render it. `maskedDisplay` (the panel/strip shim) must therefore render exactly
+    // `SecretMaskDefaults.hiddenCount` (16) glyphs total -- `16 - visibleFragmentWidth` bullets --
+    // for a credential row, independent of `row.charCount`, for every fragment shape.
+    //
+    // Durability: the pin below never took a `realSize` argument, so it COMPILED and stayed
+    // GREEN both before and after the removal -- it is the surviving guardrail. It was
+    // legitimately already-green: the disclosure was opt-in and off by default, so the default
+    // path already satisfied the invariant.
 
-    func testSecretCharCountLineHiddenWhenRealSizeOff() {
-        XCTAssertNil(secretCharCountLine(charCount: 42, realSize: false))
+    /// A `.credential`-typed row carrying just a `char_count`, the masked shape `maskedDisplay`
+    /// routes through its credential branch.
+    private func credRow(charCount: Int?) -> HistoryRow {
+        HistoryRow(
+            id: UUID(), primaryType: .credential, sourceBundleID: nil, sourceAppName: nil,
+            capturedAt: Date(), expiresAt: nil, pinned: false, redacted: false,
+            byteSize: 0, preview: "", labels: [], charCount: charCount
+        )
     }
 
-    func testSecretCharCountLineHiddenWhenCharCountNil() {
-        XCTAssertNil(secretCharCountLine(charCount: nil, realSize: true))
+    // DURABLE (green today AND after fix-25): the masked spec a credential row renders is
+    // byte-identical for charCount 6, 42, and nil, and always totals 16 glyphs, for every fragment
+    // shape. Fragments are held CONSTANT (pre-derived) so this isolates the length-disclosure
+    // question from `renderFragments`' own charCount-gated short-secret guard.
+    func testFix25MaskSpecConstantSixteenIndependentOfCharCount() {
+        let fragmentShapes: [(head: String?, tail: String?)] = [
+            (nil, nil), (nil, "456"), ("1234", nil), ("1234", "3456")
+        ]
+        for shape in fragmentShapes {
+            let fixed = MaskFragments(head: shape.head, tail: shape.tail)
+            let visible = (shape.head?.count ?? 0) + (shape.tail?.count ?? 0)
+            let expected = RowDisplayText.masked(
+                MaskSpec(bulletCount: 16 - visible, head: shape.head, tail: shape.tail))
+
+            let specs: [RowDisplayText] = [6, 42, nil].map { cc in
+                maskedDisplay(for: credRow(charCount: cc), isMasked: false, fragments: fixed)
+            }
+            XCTAssertEqual(specs[0], specs[1], "charCount 6 vs 42 must render the same masked spec (\(shape))")
+            XCTAssertEqual(specs[1], specs[2], "charCount 42 vs nil must render the same masked spec (\(shape))")
+            XCTAssertEqual(specs[0], expected, "the total must be the constant 16, never the char count (\(shape))")
+        }
     }
 
-    func testSecretCharCountLineShowsCountWhenBothConditionsHold() {
-        XCTAssertEqual(secretCharCountLine(charCount: 42, realSize: true), "42 characters")
+    // MARK: - fix-25: the DETAIL shim's masked body is the same constant-16 total, every style
+    //
+    // `maskedDisplay` (above) is the list/strip/popover shim; `detailDisplay` is the separate
+    // detail-pane/peek shim. Its `.masked` branch now passes `charCount: nil` unconditionally
+    // (ItemDetail carries no count, and fix-25 deleted the `realCount` parameter), so the pane can
+    // structurally never render a length. This walks every style through the REAL fragment
+    // pipeline and pins: constant 16-glyph total, fragments verbatim from the stored columns, and
+    // byte-identity with the row shim's own `secretMaskSpec(charCount: nil, ...)`.
+
+    /// A `.masked`-body detail (the Core gate fired before decrypt, so there is no content here).
+    private func maskedDetail() -> ItemDetail {
+        ItemDetail(
+            id: UUID(), body: .masked, formats: [], sourceAppName: nil, sourceBundleID: nil,
+            capturedAt: Date(), expiresAt: nil, byteSize: 0
+        )
     }
 
-    func testSecretCharCountLineSingularForOneCharacter() {
-        XCTAssertEqual(secretCharCountLine(charCount: 1, realSize: true), "1 character")
+    func testFix25DetailDisplayMaskedBodyConstantAcrossEveryStyleAndFragmentShape() {
+        let detail = maskedDetail()
+        for style in SecretMaskStyle.allCases {
+            let frags = fragments(for: Self.sample16, style: style)
+            guard case .masked(let spec) = detailDisplay(for: detail, isMasked: false, fragments: frags) else {
+                return XCTFail("a masked detail body must render masked, not text/image (\(style))")
+            }
+            let rendered = spec.bulletCount + (spec.head?.count ?? 0) + (spec.tail?.count ?? 0)
+            XCTAssertEqual(rendered, 16, "\(style): the detail total must be the constant 16")
+            XCTAssertEqual(spec.head, frags?.head, "\(style): head must be the stored fragment verbatim")
+            XCTAssertEqual(spec.tail, frags?.tail, "\(style): tail must be the stored fragment verbatim")
+            XCTAssertEqual(spec, secretMaskSpec(charCount: nil, fragments: frags),
+                           "\(style): the detail shim must be byte-identical to the nil-charCount row spec")
+        }
+    }
+
+    // A long secret proves the nil-charCount path directly: showEnds on a 40-char secret exposes
+    // 4+4 fragment glyphs, so the total is the constant 16 (8 bullets), NEVER the secret's 40.
+    func testFix25DetailDisplayMaskedBodyIgnoresTheSecretsRealLength() {
+        let long = String(repeating: "a", count: 40)
+        let frags = fragments(for: long, style: .showEnds)
+        guard case .masked(let spec) = detailDisplay(for: maskedDetail(), isMasked: false, fragments: frags) else {
+            return XCTFail("a masked detail body must render masked")
+        }
+        XCTAssertEqual(spec, MaskSpec(bulletCount: 8, head: "aaaa", tail: "aaaa"),
+                       "total = constant 16 (8 bullets + 4 head + 4 tail), independent of the real length 40")
     }
 }
 #endif

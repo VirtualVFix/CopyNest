@@ -59,12 +59,12 @@ final class MenuBarPopoverModelTests: XCTestCase {
 
     /// The masking decision the popover makes for its current model, byte-identical to
     /// `MenuBarPopoverContent.clipPreview` (feature-17 R7: the popover now follows the panel's
-    /// mask rules, fragments included -- fed from the model's own `secretMaskStyle`/
-    /// `showRealSecretSize`, not a hard-coded false/nil).
+    /// mask rules, fragments included -- fed from the model's own `secretMaskStyle`, not a
+    /// hard-coded nil).
     private func display(for model: MenuBarPopoverModel) -> RowDisplayText? {
         guard let row = model.recentClips.first else { return nil }
         return maskedDisplay(
-            for: row, isMasked: model.isMaskedForRecording, realSize: model.showRealSecretSize,
+            for: row, isMasked: model.isMaskedForRecording,
             fragments: SecretMaskPolicy.renderFragments(
                 style: model.secretMaskStyle, head: row.maskHead, tail: row.maskTail, charCount: row.charCount
             )
@@ -77,7 +77,7 @@ final class MenuBarPopoverModelTests: XCTestCase {
     private func displays(for model: MenuBarPopoverModel) -> [RowDisplayText] {
         model.recentClips.map { row in
             maskedDisplay(
-                for: row, isMasked: model.isMaskedForRecording, realSize: model.showRealSecretSize,
+                for: row, isMasked: model.isMaskedForRecording,
                 fragments: SecretMaskPolicy.renderFragments(
                     style: model.secretMaskStyle, head: row.maskHead, tail: row.maskTail, charCount: row.charCount
                 )
@@ -114,37 +114,7 @@ final class MenuBarPopoverModelTests: XCTestCase {
         }
     }
 
-    // 2d. feature-17 R7 (2026-07-05 revision supersedes the earlier fragment-free posture): the
-    // popover follows the SAME mask rules as the panel now -- real-size ON renders the row's real
-    // charCount, exactly like `HistoryRowView`/`DetailPaneView` would for the identical row.
-    // Compatible with the popover's zero-decrypt posture because fragments are row metadata.
-    func testCredentialLastClipRealSizeMatchesThePanelShimForTheSameRow() {
-        let row = makeRow(primaryType: .credential, preview: "", charCount: 6)
-        let model = MenuBarPopoverModel(recentClips: [row], showRealSecretSize: true)
-        guard case .masked(let spec) = display(for: model) else {
-            return XCTFail("a credential last clip must mask")
-        }
-        let panelSpec = secretMaskSpec(realSize: true, charCount: row.charCount, fragments: nil)
-        XCTAssertEqual(spec, panelSpec, "the popover's real-size MaskSpec must match the panel shim's, byte-identical")
-        XCTAssertEqual(spec, MaskSpec(bulletCount: 6, head: nil, tail: nil))
-    }
-
-    // 2e. Popover parity, partial style + real size: a row carrying stored fragments renders the
-    // SAME MaskSpec through the popover as it would through the panel's `rowMaskFragments` ->
-    // `maskedDisplay` path for the identical row.
-    func testCredentialLastClipPartialStylePlusRealSizeMatchesThePanelShim() {
-        let row = makeRow(primaryType: .credential, preview: "", charCount: 16, maskHead: "1234", maskTail: "3456")
-        let model = MenuBarPopoverModel(recentClips: [row], secretMaskStyle: .showEnds, showRealSecretSize: true)
-        guard case .masked(let spec) = display(for: model) else {
-            return XCTFail("a credential last clip must mask")
-        }
-        let panelFragments = SecretMaskPolicy.renderFragments(style: .showEnds, head: row.maskHead, tail: row.maskTail, charCount: row.charCount)
-        let panelSpec = secretMaskSpec(realSize: true, charCount: row.charCount, fragments: panelFragments)
-        XCTAssertEqual(spec, panelSpec)
-        XCTAssertEqual(spec, MaskSpec(bulletCount: 8, head: "1234", tail: "3456"))
-    }
-
-    // 2f. Default settings (hideAll, real-size off) still render the flat default-16, matching
+    // 2f. Default settings (hideAll) still render the flat default-16, matching
     // the pre-revision behavior for a user who never opts in.
     func testCredentialLastClipDefaultSettingsStillRendersFlatSixteen() {
         let model = MenuBarPopoverModel(recentClips: [
@@ -157,17 +127,17 @@ final class MenuBarPopoverModelTests: XCTestCase {
                        "hideAll (the default) ignores stored fragments/charCount entirely")
     }
 
-    // 2g. Recording beats fragments/real-size: the constant 16, no fragments, matching the panel.
-    func testRecordingRendersConstantSixteenIgnoringFragmentsAndRealSize() {
+    // 2g. Recording beats fragments: the constant 16, no fragments, matching the panel.
+    func testRecordingRendersConstantSixteenIgnoringFragments() {
         let row = makeRow(primaryType: .credential, preview: "", charCount: 16, maskHead: "1234", maskTail: "3456")
         let model = MenuBarPopoverModel(
-            recentClips: [row], isMaskedForRecording: true, secretMaskStyle: .showEnds, showRealSecretSize: true
+            recentClips: [row], isMaskedForRecording: true, secretMaskStyle: .showEnds
         )
         guard case .masked(let spec) = display(for: model) else {
             return XCTFail("a credential last clip must mask")
         }
         XCTAssertEqual(spec, MaskSpec(bulletCount: 16, head: nil, tail: nil),
-                       "recording ignores fragments/realSize entirely, same as the panel")
+                       "recording ignores fragments entirely, same as the panel")
     }
 
     // 2c. A credential anywhere in the list masks, not just the head row: the popover renders
@@ -531,6 +501,37 @@ final class MenuBarPopoverModelTests: XCTestCase {
         guard case .openHistory = spec.action else {
             return XCTFail("locked control must dispatch .openHistory, the real auth gate")
         }
+    }
+
+    // MARK: - fix-25: the popover mask never discloses a secret's real length either
+    //
+    // The popover follows the same rule as the panel: a masked recent clip renders the constant
+    // 16-glyph total, independent of `row.charCount`, on this menu-bar surface too. The durable pin
+    // mirrors `clipPreview` minus the (removed) `realSize` argument, so it COMPILES and stays
+    // GREEN before and after fix-25.
+
+    /// The popover's per-row mask decision minus the `realSize`/`showRealSecretSize` plumbing fix-25
+    /// deletes, so this helper survives the removal unchanged. Fragments are passed CONSTANT to
+    /// isolate the length-disclosure question from `renderFragments`' charCount-gated guard.
+    private func fix25PopoverMask(_ model: MenuBarPopoverModel, fragments: MaskFragments?) -> RowDisplayText? {
+        guard let row = model.recentClips.first else { return nil }
+        return maskedDisplay(for: row, isMasked: model.isMaskedForRecording, fragments: fragments)
+    }
+
+    // DURABLE (green today AND after fix-25): the popover renders the SAME masked spec for a
+    // credential clip whose charCount is 6, 42, or nil -- the constant 16 total, never the length.
+    func testFix25PopoverMaskIndependentOfCharCount() {
+        let fixed = MaskFragments(head: "1234", tail: "3456")
+        let specs: [RowDisplayText?] = [6, 42, nil].map { cc in
+            let row = makeRow(primaryType: .credential, preview: "", charCount: cc,
+                              maskHead: "1234", maskTail: "3456")
+            let model = MenuBarPopoverModel(recentClips: [row], secretMaskStyle: .showEnds)
+            return fix25PopoverMask(model, fragments: fixed)
+        }
+        XCTAssertEqual(specs[0], specs[1], "the popover mask must not vary with charCount (6 vs 42)")
+        XCTAssertEqual(specs[1], specs[2], "the popover mask must not vary with charCount (42 vs nil)")
+        XCTAssertEqual(specs[0], .masked(MaskSpec(bulletCount: 8, head: "1234", tail: "3456")),
+                       "16 - 8 visible = 8 bullets, the constant total")
     }
 }
 #endif

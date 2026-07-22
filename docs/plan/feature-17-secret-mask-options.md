@@ -581,3 +581,28 @@ Delete, even where the tree only half-built the replacement:
    `rowMaskFragments` returns nil when locked or recording.
 8. `Tests/CopyNestCoreTests/AppSettingsSecretMaskTests.swift`: unchanged (decode
    defaults already pinned).
+
+## Withdrawal amendment (fix-25, 2026-07-22)
+
+Everything above describes what this feature actually shipped, unchanged. This
+section records a later reversal, not a correction of the history above.
+
+The "opt-in real-size mask" (Why item 2, Steps 1-6's real-size branches, R6.7's
+detail-pane count line, `AppSettings.showRealSecretSize`, and every other render
+path that turned a secret's length into a visible bullet count or a "N
+characters" caption) was withdrawn by `docs/plan/fix-25-remove-real-size-disclosure.md`
+on the owner's 2026-07-22 call: a secret's length is metadata the app may store
+and use internally, but it must never be disclosed on any surface, gated or not.
+`showRealSecretSize` is gone from `AppSettings` (the field-count tripwire drops
+33 to 32; an old settings blob with the stale key still decodes, Codable ignores
+it), `HistoryQuery.previewCharBudget` is private again, and masked rendering is
+now unconditionally the constant `SecretMaskDefaults.hiddenCount` (16) minus the
+visible fragment width, on every surface and every style.
+
+The partial-identification styles (Why item 3, R1-R5's stored-metadata
+architecture, R6.1-R6.6's render path, R7's popover parity) are NOT affected:
+`mask_head`/`mask_tail`, the guarded write/render split, and the style picker
+all stand exactly as this file describes them. `char_count` also stands
+unchanged as a stored column (Decision 1, R1.4): fix-25 only cut its display
+path, not its storage or its use as `SecretMaskPolicy.renderFragments`'
+defensive short-secret-guard input.

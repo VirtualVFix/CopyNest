@@ -283,3 +283,16 @@ AFTER the eviction. It can never be SERVED, the `isSecretShaped` gate blocks eve
 read, and it clears on the next lock/wipe, so it is not a leak as shipped, only
 defense-in-depth that isn't airtight. If you want it airtight, track the decode task and
 re-evict (or cancel) after `moveToSecure`. Flagged by the fix-04 review.
+
+### The metadata byte-size line is an exact length proxy for masked rows (2026-07-22)
+
+fix-25 removed every rendered character count for masked rows, but `row.byteSize`
+(the summed plaintext payload bytes `CaptureCoordinator` stores) still renders
+exactly in the row metadata and the detail pane via `ByteSizeFormat.row`, which
+uses `.useBytes` under 1 KB. For the common single-representation ASCII secret,
+bytes == characters, so "24 bytes" under a 16-bullet mask discloses the real
+length fix-25 exists to hide, and the metadata line is not gated by the recording
+mask either. Pre-existing, not introduced by fix-25; the "324 B" credential line
+is deliberate in the ui-design.md mockups, so suppressing or bucketing it for
+secret-shaped rows (e.g. "< 1 KB", or dropping the segment) is an owner decision.
+Flagged by the fix-25 review; no plan exists yet.

@@ -311,8 +311,8 @@ final class ClipStoreReclassifyTests: ClipStoreTestCase {
 
     // 14. An IMAGE-ONLY clip (no plain-text representation) moved to secure: the backfill decrypt
     // finds nothing to count, so char_count stays NULL and reclassify must NOT throw. The render
-    // layer then falls back to the default 16 bullets even with real-size on
-    // (SecretMaskSpecTests.testRealSizeOnNilCountFallsBackToDefaultSixteen covers that fallback).
+    // layer always renders the constant 16 bullets regardless (fix-25: charCount is never
+    // rendered at all, so a NULL count is no different from any other).
     func testReclassifyImageOnlyRowLeavesCharCountNull() async throws {
         let id = try await insertImageItem()
         let before = try await rawCharCount(for: id)

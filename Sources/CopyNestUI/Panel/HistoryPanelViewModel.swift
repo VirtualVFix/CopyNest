@@ -870,19 +870,6 @@ public final class HistoryPanelViewModel: ObservableObject {
         rows.first(where: { $0.id == id }) ?? allRows.first(where: { $0.id == id })
     }
 
-    /// The currently open detail's real character count, or nil when nothing is open, the row
-    /// carries no count, or the length signal itself must not leak (fix-25/F1). Gated exactly
-    /// like `rowMaskFragments` below: a live recording already collapses the bullet count to the
-    /// constant `hiddenCount`, and a locked panel shows no rows at all, so this must not still
-    /// hand the "N characters" caption a real count in either state -- that would leak the exact
-    /// length even though the blocks look identical. Both `secretCharCountLine` call sites
-    /// (DetailPaneView's pane-on and peek renders) read ONLY this accessor, never a raw row
-    /// lookup, so gating here closes both at once.
-    public var detailRealCount: Int? {
-        guard !isLocked, !isMaskedForRecording else { return nil }
-        return detail.flatMap { row(for: $0.id)?.charCount }
-    }
-
     /// feature-17 R6.2: wraps `SecretMaskPolicy.renderFragments` with a row's OWN stored
     /// `maskHead`/`maskTail`/`charCount` columns and the active style. Returns nil while locked
     /// or recording-masked (defense in depth: the shim's recording branch ignores fragments
@@ -897,8 +884,8 @@ public final class HistoryPanelViewModel: ObservableObject {
         )
     }
 
-    /// The currently open detail's fragments, resolved through the same `row(for:)` lookup as
-    /// `detailRealCount` so a filtered-out-but-still-open detail still renders its fragments.
+    /// The currently open detail's fragments, resolved through the `row(for:)` lookup so a
+    /// filtered-out-but-still-open detail still renders its fragments.
     public var detailMaskFragments: MaskFragments? {
         detail.flatMap { row(for: $0.id) }.flatMap { rowMaskFragments($0) }
     }
@@ -1085,10 +1072,8 @@ public enum PanelDisplayMode: String, Equatable, Sendable {
 
 /// feature-17: the mask-length constant shared by `maskedDisplay`, `detailDisplay`, and
 /// `secretMaskSpec` so no surface can drift from another. `hiddenCount` is the neutral default
-/// (replaces the old `8`/`12` literals). The old `maxTotalCount` glyph cap is gone (R6.4): the
-/// real-size total is bounded by `HistoryQuery.previewCharBudget` instead, the same 140-char
-/// budget every text preview is already capped at, with native truncation (never an appended
-/// "…") doing the rest.
+/// (replaces the old `8`/`12` literals). fix-25 removed the real-size disclosure entirely: the
+/// rendered total is ALWAYS this constant, on every surface, never the secret's real length.
 public enum SecretMaskDefaults {
     public static let hiddenCount = 16
 }
@@ -1108,37 +1093,16 @@ public struct MaskSpec: Equatable, Sendable {
     }
 }
 
-/// feature-17: combines a secret's real character count (the `char_count` column; fragments
-/// carry no count of their own since the 2026-07-05 revision) and any guarded head/tail
-/// fragments into the final bullet count. Real-size OFF always renders exactly
-/// `SecretMaskDefaults.hiddenCount` total, fragments included; real-size ON renders
-/// `min(charCount, HistoryQuery.previewCharBudget)` total -- the SAME 140-char budget every text
-/// preview is capped at, not a separate constant (R6.4). A nil-or-non-positive count (real-size
-/// on, no usable count) falls back to the default. Pure -> unit-tested without a decrypt.
-public func secretMaskSpec(realSize: Bool, charCount: Int?, fragments: MaskFragments?) -> MaskSpec {
+/// fix-25: the final bullet count is ALWAYS `SecretMaskDefaults.hiddenCount` minus any guarded
+/// head/tail fragment width -- independent of `charCount`. `charCount` (the `char_count` column)
+/// stays a parameter only so callers can keep passing the row's stored count through unchanged;
+/// it is metadata read solely by `SecretMaskPolicy.renderFragments`' short-secret guard upstream
+/// of this call, never by this function, and never rendered. Pure -> unit-tested without a decrypt.
+public func secretMaskSpec(charCount: Int?, fragments: MaskFragments?) -> MaskSpec {
     let head = fragments?.head
     let tail = fragments?.tail
     let visible = (head?.count ?? 0) + (tail?.count ?? 0)
-    let hiddenCount = SecretMaskDefaults.hiddenCount
-
-    guard realSize else {
-        return MaskSpec(bulletCount: max(0, hiddenCount - visible), head: head, tail: tail)
-    }
-    let realCount = charCount ?? 0
-    guard realCount > 0 else {
-        return MaskSpec(bulletCount: hiddenCount)
-    }
-    let total = min(realCount, HistoryQuery.previewCharBudget)
-    return MaskSpec(bulletCount: max(0, total - visible), head: head, tail: tail)
-}
-
-/// feature-17 R6.7: the detail pane's "N characters" line, rendered only when the user opted
-/// into real-size disclosure AND the row carries a usable count -- it compensates for the
-/// glyph run being truncated at `HistoryQuery.previewCharBudget` on a long secret. Pure, next to
-/// `secretMaskSpec`; nil hides the line entirely (the conservative default: off).
-public func secretCharCountLine(charCount: Int?, realSize: Bool) -> String? {
-    guard realSize, let charCount else { return nil }
-    return "\(charCount) character\(charCount == 1 ? "" : "s")"
+    return MaskSpec(bulletCount: max(0, SecretMaskDefaults.hiddenCount - visible), head: head, tail: tail)
 }
 
 /// The on-screen text for a row's preview after the one mask gate runs. `.masked` carries a
@@ -1167,15 +1131,14 @@ public enum RowDisplayText: Equatable {
 /// only from HistoryPanelViewModel.revealedContent, which is populated exclusively
 /// after the auth gate; the shim itself never decrypts. Precedence: the recording
 /// mask beats the reveal beats the credential mask, so a revealed secret still hides
-/// from a live recording. `realSize`/`fragments` (feature-17) feed ONLY the credential/
-/// redacted branch: the recording branch never consumes them (R6.6), rendering the
-/// CONSTANT `hiddenCount` for every row -- zero on-air length signal, harmonized with
+/// from a live recording. `fragments` (feature-17) feeds ONLY the credential/redacted
+/// branch: the recording branch never consumes it (R6.6), rendering the CONSTANT
+/// `hiddenCount` for every row -- zero on-air length signal, harmonized with
 /// `detailDisplay`'s recording branch.
 public func maskedDisplay(
     for row: HistoryRow,
     isMasked: Bool,
     revealedText: String? = nil,
-    realSize: Bool = false,
     fragments: MaskFragments? = nil
 ) -> RowDisplayText {
     if isMasked {
@@ -1185,7 +1148,7 @@ public func maskedDisplay(
         return .text(revealedText)
     }
     if row.redacted || row.primaryType == .credential {
-        return .masked(secretMaskSpec(realSize: realSize, charCount: row.charCount, fragments: fragments))
+        return .masked(secretMaskSpec(charCount: row.charCount, fragments: fragments))
     }
     // An unmasked image row shows a thumbnail instead of "(empty)". Reached only after the
     // recording/reveal/credential branches above, so a secret image never lands here.
@@ -1217,22 +1180,19 @@ public func isSecretShaped(_ row: HistoryRow) -> Bool {
 /// so neither can leak with its own `if`. A masked body (the Core gate fired before
 /// decrypt, so there is no content here at all) or recording-masked mode renders blocks.
 /// Recording renders the CONSTANT default length (no length signal); the masked-body
-/// branch (feature-17) routes real-size/fragments through the same `secretMaskSpec` the row
-/// shim uses. `revealedText` is the same sanctioned bypass as the row shim, with the same
-/// precedence: recording mask beats reveal beats the credential mask. `realCount` is the
-/// selected row's `charCount` (ItemDetail itself carries no count).
+/// branch (feature-17) routes fragments through the same `secretMaskSpec` the row shim
+/// uses. `revealedText` is the same sanctioned bypass as the row shim, with the same
+/// precedence: recording mask beats reveal beats the credential mask.
 public func detailDisplay(
     for detail: ItemDetail,
     isMasked: Bool,
     revealedText: String? = nil,
-    realSize: Bool = false,
-    fragments: MaskFragments? = nil,
-    realCount: Int? = nil
+    fragments: MaskFragments? = nil
 ) -> RowDisplayText {
     if isMasked { return .masked(count: SecretMaskDefaults.hiddenCount) }
     if let revealedText { return .text(revealedText) }
     switch detail.body {
-    case .masked: return .masked(secretMaskSpec(realSize: realSize, charCount: realCount, fragments: fragments))
+    case .masked: return .masked(secretMaskSpec(charCount: nil, fragments: fragments))
     case .image: return .image
     case .text(let text): return .text(text.isEmpty ? "(empty)" : text)
     }

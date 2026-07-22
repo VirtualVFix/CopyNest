@@ -765,17 +765,33 @@ final class HistoryPanelLockTests: XCTestCase {
     }
 
     // 20f. feature-17: the recording mask BEATS a partial-identification fragment too -- passing
-    // a real fragment/realSize alongside isMasked: true must still render the neutral clamp with
-    // NO head/tail, on both shims. "Recording never consumes fragments or charCount" (Decision 5).
-    func testRecordingMaskTrumpsFragmentsAndRealSize() {
+    // a real fragment alongside isMasked: true must still render the neutral clamp with NO
+    // head/tail, on both shims. "Recording never consumes fragments or charCount" (Decision 5).
+    func testRecordingMaskTrumpsFragments() {
         let row = makeRow(primaryType: .credential, preview: "")
         let fragments = MaskFragments(head: "1234", tail: "6789")
-        let rowSpec = maskedDisplay(for: row, isMasked: true, realSize: true, fragments: fragments)
-        XCTAssertEqual(rowSpec, .masked(count: 16), "recording ignores fragments/realSize entirely")
+        let rowSpec = maskedDisplay(for: row, isMasked: true, fragments: fragments)
+        XCTAssertEqual(rowSpec, .masked(count: 16), "recording ignores fragments entirely")
 
         let d = detail(body: .masked)
-        let detailSpec = detailDisplay(for: d, isMasked: true, realSize: true, fragments: fragments, realCount: 16)
-        XCTAssertEqual(detailSpec, .masked(count: 16), "recording ignores fragments/realSize on the detail shim too")
+        let detailSpec = detailDisplay(for: d, isMasked: true, fragments: fragments)
+        XCTAssertEqual(detailSpec, .masked(count: 16), "recording ignores fragments on the detail shim too")
+    }
+
+    // MARK: - fix-25: the detail pane's masked body renders a count-free constant, never "N characters"
+    //
+    // The detail shim `detailDisplay` must render the constant 16-glyph mask for a masked body and
+    // never disclose the row's real count. The durable pin OMITS the `realCount`/`realSize`
+    // arguments fix-25 deletes, so it COMPILES and stays GREEN before and after. The DetailPaneView
+    // "N characters" caption and `secretCharCountLine` themselves are deleted by fix-25 (see the
+    // inventory), so no durable pin can reference them directly -- this pins the shim they were fed
+    // from instead.
+
+    // DURABLE (green today AND after fix-25): a masked detail body renders the constant 16 mask.
+    func testFix25DetailShimMaskedBodyIsConstantCountFree() {
+        let d = detail(body: .masked)
+        XCTAssertEqual(detailDisplay(for: d, isMasked: false), .masked(count: 16),
+                       "a masked detail body renders the neutral constant mask, carrying no length")
     }
 
     // 20b. An unmasked image row shows the image (a thumbnail), not "(empty)" text.
