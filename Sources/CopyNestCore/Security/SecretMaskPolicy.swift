@@ -154,4 +154,38 @@ public enum SecretMaskPolicy {
             return .purgeFailed
         }
     }
+
+    /// Outcome of `reconcileStoredFragmentsAtLaunch`. Carries only a `Bool`, never the row count
+    /// `clearStoredFragments` returns, so a count cannot structurally reach a log line (fix-26).
+    public enum LaunchFragmentSweepOutcome: Equatable, Sendable {
+        /// The active style isn't `.hideAll`: stored fragments are still guard-legal there, so no
+        /// sweep was attempted.
+        case notApplicable
+        /// The active style is `.hideAll` and the sweep ran; `changed` is whether any row had a
+        /// fragment to clear.
+        case swept(changed: Bool)
+        /// The active style is `.hideAll` but `clearStoredFragments` threw.
+        case sweepFailed
+    }
+
+    /// fix-26: self-healing counterpart to `applyStyleChange`'s one-shot purge. That purge only fires
+    /// on a partial -> hideAll settings WRITE; if it throws, or the app quits before its
+    /// fire-and-forget Task runs, stored fragments sit at rest under hide-all forever, because every
+    /// later write compares old == new style and never fires the purge again. This runs at every
+    /// launch, regardless of any past purge outcome, instead of only on a transition, so it
+    /// self-heals no matter how the fragments got left behind. Idempotent and cheap: a clean table is
+    /// a single no-op UPDATE. Pure orchestration over an injected closure, same shape as
+    /// `applyStyleChange`, so the store never has to be constructed to test the decision.
+    public static func reconcileStoredFragmentsAtLaunch(
+        style: SecretMaskStyle,
+        clearStoredFragments: @Sendable () async throws -> Int
+    ) async -> LaunchFragmentSweepOutcome {
+        guard style == .hideAll else { return .notApplicable }
+        do {
+            let changed = try await clearStoredFragments()
+            return .swept(changed: changed > 0)
+        } catch {
+            return .sweepFailed
+        }
+    }
 }

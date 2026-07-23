@@ -65,4 +65,14 @@ class ClipStoreTestCase: XCTestCase {
     static func randomHash() -> Data {
         Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
     }
+
+    /// Reads `mask_head`/`mask_tail` straight off the row, bypassing `HistoryQuery`'s decrypt
+    /// path -- the fragments are stored plaintext metadata, not part of the encrypted payload.
+    /// Shared by every suite that pins fragment at-rest state (mask lifecycle, launch reconcile).
+    func rawMaskColumns(for id: UUID) async throws -> (head: String?, tail: String?) {
+        try await store.dbQueue.read { db in
+            let row = try Row.fetchOne(db, sql: "SELECT mask_head, mask_tail FROM items WHERE id = ?", arguments: [id.uuidString])!
+            return (row["mask_head"], row["mask_tail"])
+        }
+    }
 }

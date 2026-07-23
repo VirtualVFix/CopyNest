@@ -229,6 +229,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         appLog.info("security", keyStore is SecureEnclaveMasterKeyStore
                     ? "Master key unwrapped (Secure Enclave)" : "Master key unwrapped (software)")
 
+        // fix-26: self-heals a partial->hideAll fragment purge (applyStyleChange, in update(settings:))
+        // that threw or never ran because the app quit before its fire-and-forget Task landed. Unlike
+        // that settings-time purge, firing this one-shot is safe: reconcileStoredFragmentsAtLaunch is
+        // idempotent (a clean table is a no-op UPDATE) and re-runs every launch, so a lost race here
+        // just gets caught next time instead of leaving stale plaintext fragments at rest forever.
+        Task { [style = settings.secretMaskStyle] in
+            let outcome = await SecretMaskPolicy.reconcileStoredFragmentsAtLaunch(
+                style: style,
+                clearStoredFragments: { try await store.clearMaskFragments() }
+            )
+            switch outcome {
+            case .notApplicable, .swept(changed: false):
+                break
+            case .swept(changed: true):
+                appLog.info("security", "Mask fragments cleared at launch")
+            case .sweepFailed:
+                appLog.error("security", "Mask fragments clear FAILED at launch")
+            }
+        }
+
         // The in-memory FTS5 search index (feature-03). Built before the coordinator,
         // which writes new captures into it; populated in the background below.
         let searchIndex = SearchIndex()

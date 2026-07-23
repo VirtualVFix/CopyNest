@@ -13,13 +13,6 @@ import GRDB
 /// purge, and the panic-wipe invariant (a secret's fragments die with its row, no separate wipe
 /// path needed since they live on `items` itself).
 final class ClipStoreMaskFragmentsTests: ClipStoreTestCase {
-    private func rawMaskColumns(for id: UUID) async throws -> (head: String?, tail: String?) {
-        try await store.dbQueue.read { db in
-            let row = try Row.fetchOne(db, sql: "SELECT mask_head, mask_tail FROM items WHERE id = ?", arguments: [id.uuidString])!
-            return (row["mask_head"], row["mask_tail"])
-        }
-    }
-
     @discardableResult
     private func insertItem(
         _ text: String,
@@ -127,6 +120,43 @@ final class ClipStoreMaskFragmentsTests: ClipStoreTestCase {
         // must not throw or otherwise disturb it.
         let rowUntouched = try await rawMaskColumns(for: untouched)
         XCTAssertNil(rowUntouched.head); XCTAssertNil(rowUntouched.tail)
+    }
+
+    // fix-26: clearMaskFragments reports the number of rows it actually changed, the signal the
+    // self-healing launch sweep (SecretMaskPolicy.reconcileStoredFragmentsAtLaunch) keys its
+    // fact-only log on. The first sweep changes exactly the rows carrying a fragment; a second
+    // sweep over the now-clean table changes nothing -- the idempotent no-op the every-launch
+    // reconcile relies on to stay silent (never a count in the log, never noise).
+    func testClearMaskFragmentsReturnsChangedRowCountAndIsIdempotent() async throws {
+        try await insertItem("aaaabbbbccccdddd", charCount: 16, maskHead: "aaaa", maskTail: "dddd")
+        try await insertItem("eeeeffffgggghhhh", charCount: 16, maskHead: "eeee", maskTail: "hhhh")
+        try await insertItem("no fragments at all", primaryType: .text)   // never carried a fragment
+
+        let firstRun = try await store.clearMaskFragments()
+        XCTAssertEqual(firstRun, 2, "the first sweep changes exactly the two rows carrying fragments")
+
+        let secondRun = try await store.clearMaskFragments()
+        XCTAssertEqual(secondRun, 0, "a second sweep changes nothing: the idempotent no-op the launch sweep relies on")
+    }
+
+    // fix-26: a partial style can store a fragment on ONE side only -- storedFragments returns
+    // head-only for a guard-legal showHead (8 <= n < 16) and tail-only for showTail (7 <= n < 16).
+    // clearMaskFragments' WHERE `mask_head IS NOT NULL OR mask_tail IS NOT NULL` must count and
+    // clear those single-sided rows too; an AND there would silently skip them, leaving a lone
+    // plaintext fragment at rest under a hide-all launch sweep. Pins both OR arms independently.
+    func testClearMaskFragmentsCountsAndClearsHeadOnlyAndTailOnlyRows() async throws {
+        let headOnly = try await insertItem("aaaabbbbcccc", charCount: 12, maskHead: "aaaa", maskTail: nil)
+        let tailOnly = try await insertItem("ddddeeeeffff", charCount: 12, maskHead: nil, maskTail: "fff")
+
+        let changed = try await store.clearMaskFragments()
+        XCTAssertEqual(changed, 2, "a head-only and a tail-only row each satisfy the OR and are both counted")
+
+        let head = try await rawMaskColumns(for: headOnly)
+        XCTAssertNil(head.head, "the lone head fragment is cleared, not left at rest")
+        XCTAssertNil(head.tail)
+        let tail = try await rawMaskColumns(for: tailOnly)
+        XCTAssertNil(tail.tail, "the lone tail fragment is cleared, not left at rest")
+        XCTAssertNil(tail.head)
     }
 
     func testClearMaskFragmentsLeavesCharCountAndPrimaryTypeUntouched() async throws {

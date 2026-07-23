@@ -75,7 +75,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 42 | [Pasteboard accessBehavior .default mapping](fix-12-pasteboard-access-default-mapping.md) | Done* (2026-07-05; .default maps to .systemDefault proceed, deny-before-read intact; review SHIP; live 15.4+ matrix user-pending) | F7, U15 |
 | 43 | [Capture single-read snapshot (TOCTOU) + marker set](fix-13-capture-single-read-toctou.md) | Done* (2026-07-05; read-once + changeCount recheck, self-write race closed, CLAUDE.md §6 .transient corrected; review SHIP) | none |
 | 43.1 | [Remove the real-size disclosure (size stays metadata only)](fix-25-remove-real-size-disclosure.md) | Done* (2026-07-22; masked render always constant 16, settings field removed with back-compat decode; live pass pending) | none |
-| 43.2 | [Fragment purge reconciliation at launch](fix-26-fragment-purge-launch-reconcile.md) | Planned | fix-25 (order) |
+| 43.2 | [Fragment purge reconciliation at launch](fix-26-fragment-purge-launch-reconcile.md) | Done (2026-07-22; launch sweep self-heals hide-all fragments, decrypt-free; review SHIP) | fix-25 (order) |
 | 43.3 | [Ledger and plan-doc corrections (docs only)](fix-27-ledger-plan-doc-corrections.md) | Planned | fix-25 (docs) |
 | 44 | [Deny-list source attribution](fix-14-deny-list-source-attribution.md) | Planned | fix-13 |
 | 45 | [Pause semantics (resume backlog + folder watch)](fix-15-pause-semantics.md) | Planned | fix-13 |

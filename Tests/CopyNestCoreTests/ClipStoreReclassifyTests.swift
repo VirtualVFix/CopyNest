@@ -66,15 +66,6 @@ final class ClipStoreReclassifyTests: ClipStoreTestCase {
         }
     }
 
-    // feature-17: the raw mask_head/mask_tail columns, so a backfill test can distinguish "never
-    // set" (NULL) from "backfilled" from "left alone at its capture-time value".
-    private func rawMaskColumns(for id: UUID) async throws -> (head: String?, tail: String?) {
-        try await store.dbQueue.read { db in
-            let row = try Row.fetchOne(db, sql: "SELECT mask_head, mask_tail FROM items WHERE id = ?", arguments: [id.uuidString])!
-            return (row["mask_head"], row["mask_tail"])
-        }
-    }
-
     // An image-only clip (no plain-text representation), for the "backfill finds nothing to
     // decrypt" path -- the reclassify backfill must leave char_count NULL, not throw.
     private func insertImageItem() async throws -> UUID {

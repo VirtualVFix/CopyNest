@@ -1,6 +1,6 @@
 # Fix 26 · Fragment purge reconciliation at launch
 
-**Track:** Fix  **Order:** 43.2  **Status:** Planned  **Depends on:** fix-25 (order only)
+**Track:** Fix  **Order:** 43.2  **Status:** Done (2026-07-22; review SHIP)  **Depends on:** fix-25 (order only)
 
 ## Why
 

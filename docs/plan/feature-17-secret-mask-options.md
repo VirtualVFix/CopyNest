@@ -606,3 +606,11 @@ all stand exactly as this file describes them. `char_count` also stands
 unchanged as a stored column (Decision 1, R1.4): fix-25 only cut its display
 path, not its storage or its use as `SecretMaskPolicy.renderFragments`'
 defensive short-secret-guard input.
+
+## Launch reconciliation addendum (fix-26, 2026-07-22)
+
+`docs/plan/fix-26-fragment-purge-launch-reconcile.md` added a self-healing
+backstop for R4's style-change purge: on every bootstrap, if the active style
+is hide-all, `SecretMaskPolicy.reconcileStoredFragmentsAtLaunch` re-runs
+`clearMaskFragments()` unconditionally, so a purge that threw or never ran
+before the app quit no longer leaves fragments at rest indefinitely.

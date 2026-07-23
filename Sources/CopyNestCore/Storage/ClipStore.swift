@@ -265,11 +265,18 @@ public final class ClipStore: ClipStoring {
     /// new partial style repopulates naturally. Deliberately NOT on `ClipStoring` -- same
     /// reasoning as `reclassifyAsCredential`: this is an app-level settings reaction, not part of
     /// the capture seam.
-    public func clearMaskFragments() async throws {
+    ///
+    /// fix-26: returns the row count GRDB's `db.changesCount` reports for the UPDATE, so the
+    /// launch reconcile (`SecretMaskPolicy.reconcileStoredFragmentsAtLaunch`) can tell a real
+    /// sweep from the every-launch no-op without a second query -- and, since it only counts, can
+    /// never leak more than "something changed" into a log line.
+    @discardableResult
+    public func clearMaskFragments() async throws -> Int {
         try await dbQueue.write { db in
             try db.execute(
                 sql: "UPDATE items SET mask_head = NULL, mask_tail = NULL WHERE mask_head IS NOT NULL OR mask_tail IS NOT NULL"
             )
+            return db.changesCount
         }
     }
 
