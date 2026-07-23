@@ -12,7 +12,8 @@
     - [ ] Add button to preview page
     - [ ] Make preview resizable
 - [x] Rebuild notification system
-- [x] Implement logs storage system with settings UI
+- [x] Implement logs storage system (feature-16)
+- [ ] Add the Settings Logs UI (ui-19, not started)
 - [x] Fix sceen capture switch box
 - [ ] Fix secrets show
     - [ ] fix how it displays

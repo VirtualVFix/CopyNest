@@ -16,13 +16,13 @@ honoring every cross-track dependency.
 | 1 | feature-01 Decrypted row preview | F | none | done |
 | 2 | feature-02 Global hotkey + LaunchAgent | F | none | done |
 | 2.5 | infra-01 Settings persistence (inserted) | I | none | done |
-| 3 | ui-01 View settings foundation | U | none | done |
+| 3 | ui-01 View settings foundation | U | none | done* |
 | 3.5 | infra-02 Panel paste wiring (inserted) | I | none | done |
-| 4 | ui-02 Quick numbers | U | none | done |
+| 4 | ui-02 Quick numbers | U | none | done* |
 | 4.5 | infra-03 Build tooling / Makefile entry point (user-requested) | I | none | done |
 | 5 | ui-04 Row density + type indicator | U | U1 | done |
 | 6 | ui-03 Inline actions + paste-on-select | U | U1 | done |
-| 7 | ui-06 Quick-strip mode | U | U1 | done |
+| 7 | ui-06 Quick-strip mode | U | U1 | done* |
 | 7.6 | fix-01 Panel show / hotkey / paste / capture (inserted) | X | U6, I2 | implemented* |
 | 7.7 | fix-02 TTL enforcement / recording mask / doc sync (inserted) | X | none | implemented* |
 | 7.8 | fix-03 Expired-row UX in open panel + purge logging (inserted) | X | 7.7 | done |
@@ -57,7 +57,7 @@ honoring every cross-track dependency.
 | 32 | feature-15 Generic notice engine (actions as data) | F | none (rebuilds ui-12 core) | done |
 | 33 | feature-16 Notice + app log store | F | F15 | done |
 | 34 | ui-18 Notice rendering across surfaces (click→popover no auto-dismiss, truncation, Later-clears-badge vs ✕-removes-from-list) | U | F15, U8 | done* |
-| 35 | ui-19 Settings ▸ Logs section (metadata-only audit view) | U | F16, U9 | done* |
+| 35 | ui-19 Settings ▸ Logs section (metadata-only audit view) | U | F16, U9 | todo (fix-27, 2026-07-23: this row wrongly said done*; ui-19 was never started, the plan file's Planned is right) |
 | 36 | fix-04 Launch perms / screen-capture grant / reentrancy (+ capture/PII/thumbnail bugs) | X | ui-15, ui-13, ui-16, F15/F16 | done (8acef59) |
 | 37 | fix-05 Menu-bar + Settings UI corrections (sidebar width, Logs search, master capture toggle, switch style, quick buttons, Never Capture) | X | fix-04, U8/U16, U9, U19, U7 | done (fad1a5f) |
 | 38 | fix-06 Notice resolution on a disable action (Logs pill updates) | X | fix-04, F15, F16, U19 | done (d2e4694) |
@@ -71,8 +71,8 @@ honoring every cross-track dependency.
 | 43 | fix-13 Capture single-read snapshot (TOCTOU) + marker set | X | none | done* (2026-07-05; read-once locals + changeCount recheck discards a mid-handle mutation as .staleRead, classified bytes == stored bytes, self-write race closed via poller beginSelfWrite/endSelfWrite counter + PasteCoordinator.onBeforePasteboardWrite; native .transient marker does not exist at target so CLAUDE.md §6 corrected, docs-only; review SHIP + 3 hardenings folded; 978 tests) |
 | 43.1 | fix-25 Remove the real-size disclosure (size stays metadata only; owner decision 2026-07-22) | X | none | done* (2026-07-22; light plan was concrete, no -detailed file. showRealSecretSize removed end to end: settings field 33→32 with stale-key decode pinned, count line + detail caption + popover/AppDelegate plumbing + Settings toggle gone, masked render always constant 16 minus fragment width, previewCharBudget private again. charCount stays stored/read (renderFragments guard) and remains an unused-but-pinned param on secretMaskSpec: the independence seam, mutation-verified. 978→966 tests (24 real-size cases retired, pins + full-blob decode + changeMessages never-mentions + detail-shim constant added). Review SHIP; follow-up in findings.md: byteSize metadata is an exact length proxy for masked rows (<1 KB renders exact bytes), owner call needed. Docs synced incl. ui-design §8.2 sample-math corrections + feature-17 withdrawal amendment. Live pass pending: machine was locked during the run) |
 | 43.2 | fix-26 Fragment purge reconciliation at launch | X | fix-25 (order) | done (2026-07-22; light plan concrete, no -detailed file. clearMaskFragments returns Int (@discardableResult, db.changesCount); new SecretMaskPolicy.reconcileStoredFragmentsAtLaunch → LaunchFragmentSweepOutcome, Bool-only so a count structurally can't reach a log; AppDelegate bootstrap fires it in an idempotent Task with distinct "at launch" log strings, silent on the every-launch no-op. Sweep proven decrypt-free (wrong-key sweep + ciphertext byte-identity) and head-only/tail-only OR-arm coverage added after a real gap was found. 974 tests; review SHIP. Deferred hardening (reviewer MINOR, out of plan scope): re-fire the reconcile from update(settings:)'s purgeFailed branch as an immediate in-session retry; candidate for fix-22 triage, needs owner ok) |
-| 43.3 | fix-27 Ledger and plan-doc corrections (docs only) | X | fix-25 (docs) | todo |
-| 44 | fix-14 Deny-list source attribution (org.nspasteboard.source) | X | fix-13 | in progress (2026-07-05) |
+| 43.3 | fix-27 Ledger and plan-doc corrections (docs only) | X | fix-25 (docs) | done (2026-07-23; docs-only, orchestrator-executed: ui-19 table row back to todo, ui-01/02/06 done* caveats restored in both tables, stale fix-14 in-progress dropped, README ui-12→Done*/feature-13→Blocked, TODO logs item split (storage done, ui-19 UI not), feature-17 Decision 5 amended: style value IS logged as config metadata, fragments/counts stay unloggable. All three sources verified in agreement; plan-file headers were already correct) |
+| 44 | fix-14 Deny-list source attribution (org.nspasteboard.source) | X | fix-13 | todo (fix-27: the 2026-07-05 "in progress" edit was stale; fix-14 never started) |
 | 45 | fix-15 Pause semantics (resume backlog + folder watch) | X | fix-13 | todo |
 | 46 | fix-16 Dedupe correctness (bump, framing, expired rows) | X | fix-13 | todo |
 | 47 | fix-17 TTL and settings decode resilience | X | none | todo |

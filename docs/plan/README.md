@@ -27,7 +27,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 10 | [SQLCipher whole-DB encryption](feature-10-sqlcipher-db-encryption.md) | Blocked (feasibility proven; needs a GRDB-fork strategy decision — see -detailed) | none |
 | 11 | [Secure Enclave key wrap](feature-11-secure-enclave-key-wrap.md) | Done (ECIES wrap + sw fallback; permanent-SE-key verified manually in the signed .app) | none |
 | 12 | [CloudKit E2EE sync](feature-12-cloudkit-sync.md) | Stub | provisioning |
-| 13 | [iOS companion](feature-13-ios-companion.md) | Planned | F12 |
+| 13 | [iOS companion](feature-13-ios-companion.md) | Blocked (F12 + provisioning) | F12 |
 | 14 | [Move to Secure reclassify](feature-14-move-to-secure-reclassify.md) | Done (2026-06-28; in-place reclassify to credential, no re-encrypt, one-way, search-index drop; engine only, inline UI is ui-17) | none |
 | 15 | [Generic notice engine (actions as data)](feature-15-notice-engine.md) | Done (2026-06-27; engine + 4-state lifecycle + onLog seam; rendering is ui-18) | none |
 | 16 | [Notice + app log store](feature-16-notice-log-store.md) | Done (2026-06-27; app_log table, build-keyed retention, onLog + AppLog instrumentation; metadata only) | F15 |
@@ -37,18 +37,18 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 
 | Order | Plan | Status today | Depends on |
 |---|---|---|---|
-| 1 | [View settings foundation](ui-01-view-settings.md) | Done | none |
-| 2 | [Quick numbers + minimal chrome](ui-02-quick-numbers.md) | Done | none |
+| 1 | [View settings foundation](ui-01-view-settings.md) | Done* (user live pass pending) | none |
+| 2 | [Quick numbers + minimal chrome](ui-02-quick-numbers.md) | Done* (filter-fold deferred; user live pass pending) | none |
 | 3 | [Inline actions + paste-on-select](ui-03-inline-actions-paste-on-select.md) | Done | U1 |
 | 4 | [Row density + type indicator](ui-04-row-density-type-indicator.md) | Done | U1 |
 | 5 | [Preview pane + Space peek](ui-05-preview-pane-peek.md) | Done (user live pass pending) | U1, F1 |
-| 6 | [Quick-strip mode](ui-06-quick-strip-mode.md) | Done | U1 |
+| 6 | [Quick-strip mode](ui-06-quick-strip-mode.md) | Done* (live screenshot pass deferred) | U1 |
 | 7 | [Row action context menu](ui-07-row-action-menu.md) | Done (partial: 9 wired, 5 hidden; user live pass pending) | none |
 | 8 | [Menu-bar icon states + rich popover](ui-08-menubar-icon-popover.md) | Done (sync-busy + sparkle stubbed; user live pass pending) | none |
 | 9 | [Settings sidebar nav](ui-09-settings-sidebar-nav.md) | Done (user live pass pending) | U1 |
 | 10 | [Update notes](ui-10-update-notes.md) | Done (window form; popover/banner deferred; user live pass pending) | U8 |
 | 11 | [Custom About + Acknowledgements](ui-11-about-window.md) | Done (placeholder Website/Source URLs are TODO(ship); user live pass pending) | U8, U10 |
-| 12 | [User notifications](ui-12-user-notifications.md) | Planned (advisory size-cap skip + permission folder-access; popover + panel banner) | U8 |
+| 12 | [User notifications](ui-12-user-notifications.md) | Done* (2026-06-21; three notice kinds, captureClipboardImages opt-out, multi-representation capture fix; user live pass pending) | U8 |
 | 13 | [Permissions settings](ui-13-permissions-settings.md) | Done* (2026-06-27; consolidated pane, 4 groups, live status + System Settings deep-links, headless PermissionsViewModel; live pass pending) | U1, U9, U12 |
 | 14 | [Capture-animation by category](ui-14-capture-animation-by-category.md) | Done* (2026-06-28; per-`PrimaryType` toggles under the master switch, same-visual rule, escalated-type seam; default all-on; live pass pending) | U1, U8 |
 | 15 | [Defer first-launch permission prompts](ui-15-defer-launch-permission-prompts.md) | Done* (2026-06-28; no TCC dialog at launch — SR detector preflights + starts on panel open, clipboard reads gated on consent; OnboardingView removed; live pass pending) | U12, U13 |
@@ -76,7 +76,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 43 | [Capture single-read snapshot (TOCTOU) + marker set](fix-13-capture-single-read-toctou.md) | Done* (2026-07-05; read-once + changeCount recheck, self-write race closed, CLAUDE.md §6 .transient corrected; review SHIP) | none |
 | 43.1 | [Remove the real-size disclosure (size stays metadata only)](fix-25-remove-real-size-disclosure.md) | Done* (2026-07-22; masked render always constant 16, settings field removed with back-compat decode; live pass pending) | none |
 | 43.2 | [Fragment purge reconciliation at launch](fix-26-fragment-purge-launch-reconcile.md) | Done (2026-07-22; launch sweep self-heals hide-all fragments, decrypt-free; review SHIP) | fix-25 (order) |
-| 43.3 | [Ledger and plan-doc corrections (docs only)](fix-27-ledger-plan-doc-corrections.md) | Planned | fix-25 (docs) |
+| 43.3 | [Ledger and plan-doc corrections (docs only)](fix-27-ledger-plan-doc-corrections.md) | Done (2026-07-23; ledger, README, TODO, and feature-17 Decision 5 reconciled) | fix-25 (docs) |
 | 44 | [Deny-list source attribution](fix-14-deny-list-source-attribution.md) | Planned | fix-13 |
 | 45 | [Pause semantics (resume backlog + folder watch)](fix-15-pause-semantics.md) | Planned | fix-13 |
 | 46 | [Dedupe correctness (bump, framing, expired rows)](fix-16-dedupe-bump-correctness.md) | Planned | fix-13 |

@@ -1,6 +1,6 @@
 # Fix 27 · Ledger and plan-doc corrections (docs only)
 
-**Track:** Fix  **Order:** 43.3  **Status:** Planned  **Depends on:** fix-25 (doc ordering)
+**Track:** Fix  **Order:** 43.3  **Status:** Done (2026-07-23)  **Depends on:** fix-25 (doc ordering)
 
 ## Why
 

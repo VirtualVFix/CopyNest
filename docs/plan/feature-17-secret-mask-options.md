@@ -251,8 +251,12 @@ Verified at HEAD 9cdfde1 (fix-10 landed). All plan anchors hold; exact lines bel
   still skips every masked-shape row; fragments exist only in the VM map and the
   render layer; `highlightedPreview` only ever receives the `.text` branch.
   `char_count` is SELECTed in `recent()` only and never written to any index.
-- **Logs/notices:** never log a fragment, a count, or a style value; the reveal
-  log precedent (`HistoryPanelViewModel.swift:462-464`, fact only) is the ceiling.
+- **Logs/notices:** never log a fragment or a count; the reveal log precedent
+  (`HistoryPanelViewModel.swift:462-464`, fact only) is the ceiling. Amended by
+  fix-27: the original "or a style value" clause here contradicted the shipped
+  code. The style VALUE is logged, because feature-16 logs every settings-field
+  change and a style name is configuration metadata, not content. Fragments and
+  counts stay unloggable (see `Settings.changeMessages`).
 
 ### Verified anchors (HEAD 9cdfde1)
 
