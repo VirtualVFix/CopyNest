@@ -199,6 +199,27 @@ public actor CaptureCoordinator {
         }
         clearClipboardBlockIfNeeded()
 
+        // fix-14: the pasteboard-declared source (org.nspasteboard.source), read once and reused
+        // below for attribution. ORed into the deny check here. Sits AFTER the .deny/.ask hard
+        // stops (so under either, nothing is read at all -- preserving ui-15's no-read-under-ask
+        // guarantee) and BEFORE the first content read below, so a denied declared source still
+        // skips before any byte is read on a proceeding path. The frontmost-bundle-id check above
+        // already caught a denied FRONTMOST app; this catches the case a deny-listed app copies
+        // from the background while an allowed app is frontmost.
+        // An empty (or whitespace-only) declared source is meaningless (no app declared one) and
+        // must not clobber attribution below, so normalize it to nil right here, once, for both
+        // arms that read it.
+        let declaredSource = snapshot.declaredSource().flatMap { raw -> String? in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let declaredSource, settings.deniedBundleIDs.contains(declaredSource) {
+            // sourceAppName already cleared the deny check above, so it's not the culprit here;
+            // never log the declared string either, it's attacker-controlled.
+            noteSkip(.deniedSource, types, app: nil)
+            return
+        }
+
         // Whether an image representation is advertised at all (type list only, no byte read).
         // Drives both the capture-disabled gate below and the unreadable-image failure further down.
         let hasImageType = types.contains(where: { Self.isImageUTI($0) })
@@ -376,11 +397,28 @@ public actor CaptureCoordinator {
             ttl = settings.categoryTTLs[committedType]?.ttl()
         }
 
+        // fix-14: attribution prefers the pasteboard-declared source over the frontmost sample
+        // when they differ -- a background copy (auto-type helper, global hotkey) can declare a
+        // source while a different app is frontmost, and misattributing the row misdirects
+        // per-source transform rules and the activity log. There is no headless-derivable app
+        // name for a bare declared bundle id, so a differing declared source drops the frontmost
+        // name rather than mislabel it. A matching declared source, or no declared source at all,
+        // keeps the frontmost sample's bundle id and name unchanged.
+        let attributedBundleID: String?
+        let attributedAppName: String?
+        if let declaredSource, declaredSource != sourceBundleID {
+            attributedBundleID = declaredSource
+            attributedAppName = nil
+        } else {
+            attributedBundleID = sourceBundleID
+            attributedAppName = sourceAppName
+        }
+
         let item = ClipItem(
             contentRefs: refs,
             primaryType: committedType,
-            sourceBundleID: sourceBundleID,
-            sourceAppName: sourceAppName,
+            sourceBundleID: attributedBundleID,
+            sourceAppName: attributedAppName,
             sourceDevice: .thisMac,
             expiresAt: ttl.map { Date().addingTimeInterval($0) },
             redacted: outcome.rule == .storeMasked,
@@ -446,9 +484,9 @@ public actor CaptureCoordinator {
             scheduleOCR(ocr: ocr, item: item, imageData: imageData)
         }
         // Metadata-only activity line (feature-16): the SHAPE of the copy (source app, type, byte
-        // size, filename), built from `item` and `sourceAppName`, never from `text` or any payload.
-        // A credential's byte size is a length, not the token (the no-content invariant).
-        appLog?.info("capture", LogMessage.stored(item: item, sourceAppName: sourceAppName))
+        // size, filename), built from `item` and `attributedAppName`, never from `text` or any
+        // payload. A credential's byte size is a length, not the token (the no-content invariant).
+        appLog?.info("capture", LogMessage.stored(item: item, sourceAppName: attributedAppName))
         // Row is inserted and the store is consistent (purge/evict done): signal the UI to refresh
         // the open panel and pulse the icon. Last so a refresh sees the final state.
         onCapture?(committedType)

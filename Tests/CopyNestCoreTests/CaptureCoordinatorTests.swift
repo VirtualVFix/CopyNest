@@ -1966,6 +1966,367 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertEqual(inserted, 1, "the second identical multi-rep copy dedupes via the frozen-order MAC")
         XCTAssertEqual(skipped.last, .duplicate)
     }
+
+    // MARK: - fix-14: deny-list + declared-source (org.nspasteboard.source) attribution
+
+    // A (SECURITY, the bug): a deny-listed password manager copying in the background declares its
+    // bundle id via org.nspasteboard.source while an ALLOWED app is frontmost. The old deny check
+    // consulted only the frontmost sample, so the secret was stored. The fix ORs the declared source
+    // into the deny check: it must skip as .deniedSource BEFORE any content byte is read. The
+    // declared-source value read is metadata (not counted in contentReads).
+    func testDeniedDeclaredSourceSkipsBeforeAnyContentRead() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("hunter2-fake-secret".utf8)],
+            declaredSource: "com.fake.passwordmanager"
+        )
+        var settings = AppSettings.default
+        settings.deniedBundleIDs = ["com.fake.passwordmanager"]
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        // Frontmost is an allowed app: the frontmost-only deny check would let this through.
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.frontmostapp",
+                                 sourceAppName: "Frontmost App")
+        XCTAssertEqual(skipped.last, .deniedSource,
+                       "a denied declared source skips even when an allowed app is frontmost")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0, "the denied background copy must not be stored")
+        XCTAssertEqual(snapshot.contentReads, [],
+                       "the deny skip fires before any pasteboard content read")
+    }
+
+    // B (the OR's other arm): a denied FRONTMOST app is still skipped even when the declared source
+    // is allowed -- an allowed declared source must not RESCUE a denied frontmost. Guards that the
+    // green OR-refactor keeps the frontmost arm (this already holds under the frontmost-only code).
+    func testDeniedFrontmostStillSkipsWithAllowedDeclaredSource() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("hunter2-fake-secret".utf8)],
+            declaredSource: "com.fake.frontmostapp"   // allowed
+        )
+        var settings = AppSettings.default
+        settings.deniedBundleIDs = ["com.fake.passwordmanager"]
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.passwordmanager",   // denied frontmost
+                                 sourceAppName: "Fake Password Manager")
+        XCTAssertEqual(skipped.last, .deniedSource,
+                       "a denied frontmost is skipped even when the declared source is allowed")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        XCTAssertEqual(snapshot.contentReads, [], "the deny skip fires before any content read")
+    }
+
+    // C (the attribution fix): when the pasteboard declares a source that differs from the frontmost
+    // sample, the DECLARED source wins the row's sourceBundleID. The app NAME is not derivable from a
+    // bundle id headlessly, and the frontmost name would misattribute, so it falls to nil.
+    func testDeclaredSourceWinsAttributionOverFrontmost() async {
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+            declaredSource: "com.fake.declaredsource"
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.frontmostapp",
+                                 sourceAppName: "Frontmost App")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.sourceBundleID, "com.fake.declaredsource",
+                       "the pasteboard-declared source wins attribution over the frontmost sample")
+        XCTAssertNil(item?.sourceAppName,
+                     "a declared source differing from frontmost has no headless-derivable app name")
+    }
+
+    // D (attribution, matching case): when the declared source equals the frontmost bundle id, the
+    // frontmost app name still describes it, so attribution keeps the display name. Guards that the
+    // green attribution change doesn't drop the name in the common (self-declared) case.
+    func testDeclaredSourceMatchingFrontmostKeepsAppName() async {
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+            declaredSource: "com.fake.frontmostapp"
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.frontmostapp",
+                                 sourceAppName: "Frontmost App")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.sourceBundleID, "com.fake.frontmostapp")
+        XCTAssertEqual(item?.sourceAppName, "Frontmost App",
+                       "a declared source matching frontmost keeps the frontmost's display name")
+    }
+
+    // E (fallback guardrail): with no declared source on the pasteboard, attribution falls back to
+    // the frontmost sample -- the current behavior, pinned so the fix doesn't regress the common case.
+    func testNoDeclaredSourceFallsBackToFrontmostAttribution() async {
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+            declaredSource: nil
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.frontmostapp",
+                                 sourceAppName: "Frontmost App")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.sourceBundleID, "com.fake.frontmostapp")
+        XCTAssertEqual(item?.sourceAppName, "Frontmost App")
+    }
+
+    // F (ordering guardrail, fix-14 x feature-07): the .deny hard stop must remain the FIRST gate.
+    // It wins over a denied declared source, and the declared-source metadata read itself must not
+    // happen before it (0 declaredSource reads under .deny). Pins the deny-before-any-read ordering
+    // the 15.4+ access reflection depends on, so the green step's declared-source read lands AFTER
+    // the .deny short-circuit.
+    func testAccessDenyStopsBeforeReadingDeclaredSource() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("hunter2-fake-secret".utf8)],
+            declaredSource: "com.fake.passwordmanager",
+            pasteboardAccess: .deny
+        )
+        var settings = AppSettings.default
+        settings.deniedBundleIDs = ["com.fake.passwordmanager"]
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.frontmostapp",
+                                 sourceAppName: "Frontmost App")
+        XCTAssertEqual(skipped.last, .accessDenied,
+                       "the .deny short-circuit wins over the denied declared source")
+        XCTAssertEqual(snapshot.declaredSourceReads, 0,
+                       "the declared-source read must not happen before the .deny hard stop")
+        XCTAssertEqual(snapshot.contentReads, [])
+    }
+
+    // G (KEY GAP, ui-15 x fix-14): under .ask the per-app choice is still undecided, so the
+    // coordinator DEFERS before reading anything -- including the fix-14 declared-source metadata.
+    // Even a DENIED declared source is not read under .ask: the skip is .accessUndecided (defer),
+    // NOT .deniedSource, and declaredSourceReads stays 0. Pins the orchestrator's conservative
+    // ordering (the declared read sits AFTER the .ask defer), so a future reorder that read the
+    // source under .ask -- reintroducing the very pasteboard prompt ui-15 avoids -- turns this red.
+    func testAskDefersWithoutReadingDeclaredSource() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("hunter2-fake-secret".utf8)],
+            declaredSource: "com.fake.passwordmanager",   // denied, yet must not be read under .ask
+            pasteboardAccess: .ask
+        )
+        var settings = AppSettings.default
+        settings.deniedBundleIDs = ["com.fake.passwordmanager"]
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.frontmostapp",
+                                 sourceAppName: "Frontmost App")
+        XCTAssertEqual(skipped.last, .accessUndecided,
+                       "under .ask the coordinator defers; it does not skip as .deniedSource")
+        XCTAssertEqual(snapshot.declaredSourceReads, 0,
+                       "the declared-source metadata read must not happen under the .ask defer")
+        XCTAssertEqual(snapshot.contentReads, [],
+                       "no pasteboard content is read while access is undecided")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+    }
+
+    // H (fix pin): an EMPTY or WHITESPACE-ONLY org.nspasteboard.source ("", "  ") is normalized to
+    // nil at the read site in CaptureCoordinator, so it is treated as ABSENT, not present.
+    // Attribution falls back to the frontmost sample unchanged, and neither value is ever checked
+    // against the deny list -- a whitespace-only value must not win attribution as a junk bundle id.
+    func testEmptyDeclaredSourceIsTreatedAsAbsentAndFallsBackToFrontmost() async {
+        for declared in ["", "  "] {
+            let snapshot = FakePasteboard(
+                changeCount: 1,
+                types: [PasteboardUTI.utf8PlainText],
+                data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+                declaredSource: declared
+            )
+            let store = FakeStore()
+            let coordinator = CaptureCoordinator(
+                settings: .default,
+                store: store,
+                classifier: Classifier(),
+                crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+            )
+            await coordinator.handle(snapshot: snapshot,
+                                     sourceBundleID: "com.fake.frontmostapp",
+                                     sourceAppName: "Frontmost App")
+            let item = await store.lastInsertedItem
+            XCTAssertNotNil(item, "declared source \"\(declared)\" is not a deny-list match, so the clip still stores")
+            XCTAssertEqual(item?.sourceBundleID, "com.fake.frontmostapp",
+                           "declared source \"\(declared)\" falls back to the frontmost bundle id")
+            XCTAssertEqual(item?.sourceAppName, "Frontmost App",
+                           "declared source \"\(declared)\" falls back to the frontmost app name, not nil")
+        }
+    }
+
+    // I (deny parity, both arms case-sensitive): deniedBundleIDs is a Set<String>; `.contains` is an
+    // EXACT, case-sensitive match on the frontmost arm AND the declared-source arm (the same
+    // `settings.deniedBundleIDs.contains(...)` call), so a case-differing bundle id matches NEITHER.
+    // Pins that the two arms share semantics: neither a frontmost nor a declared "com.Fake.PasswordManager"
+    // is denied against a lowercase deny entry. If one arm ever gained case-folding without the other,
+    // this catches the divergence. (Whether the deny match SHOULD be case-insensitive is a separate,
+    // pre-existing question flagged in the report; this only pins parity.)
+    func testDenyMatchIsCaseSensitiveOnBothArms() async {
+        var settings = AppSettings.default
+        settings.deniedBundleIDs = ["com.fake.passwordmanager"]   // lowercase deny entry
+
+        // Frontmost arm: a case-differing frontmost id is NOT denied (stores).
+        let frontStore = FakeStore()
+        let frontSkip = SkipRecorder()
+        let frontCoordinator = CaptureCoordinator(
+            settings: settings, store: frontStore, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in frontSkip.record(reason) }
+        )
+        let frontSnap = FakePasteboard(changeCount: 1, types: [PasteboardUTI.utf8PlainText],
+                                       data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)])
+        await frontCoordinator.handle(snapshot: frontSnap,
+                                      sourceBundleID: "com.Fake.PasswordManager",   // case differs
+                                      sourceAppName: "Fake Password Manager")
+        let frontInserted = await frontStore.insertedCount
+        XCTAssertEqual(frontInserted, 1, "the frontmost deny match is case-sensitive: a differing case is not denied")
+        XCTAssertNotEqual(frontSkip.last, .deniedSource)
+
+        // Declared-source arm: a case-differing declared id is likewise NOT denied (stores), and it
+        // still wins attribution over the allowed frontmost sample it differs from.
+        let declStore = FakeStore()
+        let declSkip = SkipRecorder()
+        let declCoordinator = CaptureCoordinator(
+            settings: settings, store: declStore, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in declSkip.record(reason) }
+        )
+        let declSnap = FakePasteboard(changeCount: 1, types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("just text".utf8)],
+                                      declaredSource: "com.Fake.PasswordManager")   // case differs
+        await declCoordinator.handle(snapshot: declSnap,
+                                     sourceBundleID: "com.fake.frontmostapp",   // allowed frontmost
+                                     sourceAppName: "Frontmost App")
+        let declInserted = await declStore.insertedCount
+        XCTAssertEqual(declInserted, 1, "the declared-source deny match is case-sensitive, exactly like the frontmost arm")
+        XCTAssertNotEqual(declSkip.last, .deniedSource)
+        let declItem = await declStore.lastInsertedItem
+        XCTAssertEqual(declItem?.sourceBundleID, "com.Fake.PasswordManager",
+                       "the (not-denied) declared source still wins attribution over the frontmost sample")
+    }
+
+    // J (activity log, feature-16 x fix-14): a MISATTRIBUTED row (declared source differs from the
+    // frontmost sample) logs its stored line from attributedAppName (nil), so the line reads
+    // "from an app", NEVER the wrong frontmost name. Guards that the fix threaded the ATTRIBUTED name
+    // (not the raw frontmost `sourceAppName`) into LogMessage.stored.
+    func testMisattributedStoredLogLineDoesNotNameFrontmost() async {
+        let text = "just text"
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data(text.utf8)],
+            declaredSource: "com.fake.declaredsource"
+        )
+        let appLog = RecordingAppLog()
+        let coordinator = CaptureCoordinator(
+            settings: .default,
+            store: FakeStore(),
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            appLog: appLog
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.frontmostapp",
+                                 sourceAppName: "Frontmost App")
+        let stored = appLog.entries.first { $0.message.hasPrefix("Copied") }
+        XCTAssertEqual(stored?.message, "Copied \(text.utf8.count) bytes from an app · text",
+                       "a misattributed row logs the nil-attributed placeholder, not the frontmost name")
+        for message in appLog.messages {
+            XCTAssertFalse(message.contains("Frontmost App"),
+                           "no logged line may name the wrong frontmost app for a misattributed row")
+        }
+    }
+
+    // K (marker interplay): a denied declared source on an item that ALSO carries ConcealedType. The
+    // marker skip is checked BEFORE the declared-source read, so the recorded reason is
+    // deterministically .concealedMarker (the marker wins), nothing stores, and the declared-source
+    // metadata is never even read (declaredSourceReads == 0). Either skip would be safe; this pins
+    // WHICH one fires so the reason stays deterministic and no read precedes the marker stop.
+    func testConcealedMarkerWinsOverDeniedDeclaredSource() async {
+        let snapshot = ContentReadRecordingPasteboard(
+            types: [PasteboardMarker.concealed.rawValue, PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: Data("hunter2-fake-secret".utf8)],
+            declaredSource: "com.fake.passwordmanager"
+        )
+        var settings = AppSettings.default
+        settings.deniedBundleIDs = ["com.fake.passwordmanager"]
+        let store = FakeStore()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, _ in skipped.record(reason) }
+        )
+        await coordinator.handle(snapshot: snapshot,
+                                 sourceBundleID: "com.fake.frontmostapp",
+                                 sourceAppName: "Frontmost App")
+        XCTAssertEqual(skipped.last, .concealedMarker,
+                       "the ConcealedType marker skip wins and is the deterministic recorded reason")
+        XCTAssertEqual(snapshot.declaredSourceReads, 0,
+                       "a marker skip fires before the declared-source metadata read")
+        XCTAssertEqual(snapshot.contentReads, [], "nothing is read for a concealed item")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0, "a concealed item is never stored")
+    }
 }
 
 private struct FakeStoreError: Error {}
@@ -2005,15 +2366,20 @@ private final class ContentReadRecordingPasteboard: PasteboardSnapshotting, @unc
     private let _types: [String]
     private let _data: [String: Data]
     let pasteboardAccess: PasteboardAccess
+    private let _declaredSource: String?
     private let lock = NSLock()
     private var _contentReads: [String] = []
+    private var _declaredSourceReads = 0
 
     /// `data` defaults to empty (every read returns nil), the shape every existing skip-before-
     /// read test relies on. fix-13 D7.4 passes real bytes so a test can pin the exact read
-    /// SEQUENCE for a path that does proceed to read content.
-    init(types: [String], data: [String: Data] = [:], pasteboardAccess: PasteboardAccess = .unknown) {
+    /// SEQUENCE for a path that does proceed to read content. fix-14: `declaredSource` is the
+    /// `org.nspasteboard.source` value; reading it is metadata, so it is NOT recorded in
+    /// `contentReads` (only in the separate `declaredSourceReads` counter).
+    init(types: [String], data: [String: Data] = [:], declaredSource: String? = nil, pasteboardAccess: PasteboardAccess = .unknown) {
         self._types = types
         self._data = data
+        self._declaredSource = declaredSource
         self.pasteboardAccess = pasteboardAccess
     }
 
@@ -2022,9 +2388,22 @@ private final class ContentReadRecordingPasteboard: PasteboardSnapshotting, @unc
         return _contentReads
     }
 
+    /// How many times `declaredSource()` was read: lets a test pin that the declared-source
+    /// metadata read happens AFTER the .deny hard stop (0 reads under .deny), never before it.
+    var declaredSourceReads: Int {
+        lock.lock(); defer { lock.unlock() }
+        return _declaredSourceReads
+    }
+
     func types() -> [String] { _types }
     func data(forType type: String) -> Data? { note("data", type); return _data[type] }
     func string(forType type: String) -> String? { note("string", type); return _data[type].flatMap { String(data: $0, encoding: .utf8) } }
+
+    func declaredSource() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        _declaredSourceReads += 1
+        return _declaredSource
+    }
 
     private func note(_ accessor: String, _ type: String) {
         lock.lock(); defer { lock.unlock() }
@@ -2037,17 +2416,20 @@ private final class FakePasteboard: PasteboardSnapshotting, @unchecked Sendable 
     let _types: [String]
     let _data: [String: Data]
     let pasteboardAccess: PasteboardAccess
+    let _declaredSource: String?
 
-    init(changeCount: Int, types: [String], data: [String: Data], pasteboardAccess: PasteboardAccess = .unknown) {
+    init(changeCount: Int, types: [String], data: [String: Data], declaredSource: String? = nil, pasteboardAccess: PasteboardAccess = .unknown) {
         self.changeCount = changeCount
         self._types = types
         self._data = data
+        self._declaredSource = declaredSource
         self.pasteboardAccess = pasteboardAccess
     }
 
     func types() -> [String] { _types }
     func data(forType type: String) -> Data? { _data[type] }
     func string(forType type: String) -> String? { _data[type].flatMap { String(data: $0, encoding: .utf8) } }
+    func declaredSource() -> String? { _declaredSource }
 }
 
 /// fix-13: settable types/data/changeCount, with a mutation that fires after N content reads

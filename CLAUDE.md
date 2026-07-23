@@ -161,10 +161,14 @@ This is the single most important platform change for a clipboard manager:
   will spam permission prompts on modern macOS — design around detect-then-read
   from day one.
 - **Status in this codebase:** `CaptureCoordinator` checks the type list first
-  (markers, denied-source, and the classifier all run on types), then reads contents
-  only once per real `changeCount` change — so a normal copy triggers at most the
-  expected one-time per-app prompt. The `types()` funnel is the no-read shape-learning
-  channel. `accessBehavior` is now reflected through the `pasteboardAccess` member on
+  (markers, the frontmost-sampled denied-source arm, and the classifier all run on
+  types), then, on a path that proceeds past the `.ask` defer, reads one more piece of
+  metadata: the pasteboard-declared `org.nspasteboard.source` value, ORed into the deny
+  check and preferred for attribution when present (fix-14) -- a live pasteboard value
+  read, metadata by convention rather than clip content. Only after that does it read contents, once per real
+  `changeCount` change — so a normal copy triggers at most the expected one-time
+  per-app prompt. The `types()` funnel is the no-read shape-learning channel.
+  `accessBehavior` is now reflected through the `pasteboardAccess` member on
   `PasteboardSnapshotting` (gated `15.4+` in `SystemPasteboardSnapshot`, `.unknown`
   below), and a `.alwaysDeny` choice short-circuits capture as the `accessDenied` skip
   before any byte read (feature-07). The async `detectPatterns`/`detectMetadata`/
@@ -281,7 +285,9 @@ managers don't capture it.
   check **first** (see §5 — avoids the macOS 15.4+/Tahoe access prompt), and only
   then read contents.
 - **Set `org.nspasteboard.source`** to the originating app when re-placing data,
-  per the nspasteboard.org convention.
+  per the nspasteboard.org convention. CopyNest also honors it on capture (fix-14):
+  the declared value, when present, is OR'd into the deny-list check and preferred
+  over the frontmost-sampled app for attribution.
 - **Screen-capture protection (and its debug-only opt-in).** The history panel and
   any window holding clipboard contents are excluded from screen capture
   (`NSWindow.sharingType = .none`, see `docs/design.md` §6.5). A single

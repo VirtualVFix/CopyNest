@@ -304,3 +304,31 @@ mask either. Pre-existing, not introduced by fix-25; the "324 B" credential line
 is deliberate in the ui-design.md mockups, so suppressing or bucketing it for
 secret-shaped rows (e.g. "< 1 KB", or dropping the segment) is an owner decision.
 Flagged by the fix-25 review; no plan exists yet.
+
+### fix-14's deny check still has two known gaps: no-declared-source background copies, and case-sensitive matching (2026-07-23)
+
+fix-14 ORs the pasteboard-declared `org.nspasteboard.source` into the deny check
+alongside the frontmost-sampled bundle id, closing the case where a denied app
+copies from the background while an allowed app stays frontmost. Two gaps remain,
+both known going in and left as-is:
+
+1. **No declared source, background copy.** An app that never sets
+`org.nspasteboard.source` and copies while a different app is frontmost is still
+attributed to, and evades the deny check under, whichever app is frontmost.
+`NSPasteboard` offers no third signal here; closing it needs the copying app to
+declare a source, which is outside CopyNest's control.
+
+2. **Both arms are case-sensitive.** `deniedBundleIDs` is a `Set<String>`, and
+`.contains` does an exact match on both the frontmost arm (`sourceBundleID`) and
+the new declared-source arm. A bundle id differing only in case (`com.Fake.App`
+vs. a deny entry `com.fake.app`) matches neither arm
+(`testDenyMatchIsCaseSensitiveOnBothArms` pins the parity). Pre-existing on the
+frontmost arm since the deny list shipped; fix-14 kept the new arm symmetric
+rather than folding case on only one side. Whether the match should fold case is
+an owner call, not addressed here.
+
+Files: `Sources/CopyNestCore/Capture/CaptureCoordinator.swift`,
+`Sources/CopyNestCore/Models/Settings.swift` (`deniedBundleIDs`).
+
+Security: informational. Neither gap is a regression from fix-14; both are
+residual limits worth knowing before treating the deny list as a hard guarantee.

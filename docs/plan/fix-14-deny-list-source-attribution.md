@@ -1,6 +1,6 @@
 # Fix 14 · Deny-list source attribution (org.nspasteboard.source)
 
-**Track:** Fix  **Order:** 44  **Status:** Planned  **Depends on:** fix-13 (snapshot shape)
+**Track:** Fix  **Order:** 44  **Status:** Done (2026-07-23; declared read gated to proceed paths, review findings folded)  **Depends on:** fix-13 (snapshot shape)
 
 ## Why
 

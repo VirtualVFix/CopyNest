@@ -77,7 +77,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 43.1 | [Remove the real-size disclosure (size stays metadata only)](fix-25-remove-real-size-disclosure.md) | Done* (2026-07-22; masked render always constant 16, settings field removed with back-compat decode; live pass pending) | none |
 | 43.2 | [Fragment purge reconciliation at launch](fix-26-fragment-purge-launch-reconcile.md) | Done (2026-07-22; launch sweep self-heals hide-all fragments, decrypt-free; review SHIP) | fix-25 (order) |
 | 43.3 | [Ledger and plan-doc corrections (docs only)](fix-27-ledger-plan-doc-corrections.md) | Done (2026-07-23; ledger, README, TODO, and feature-17 Decision 5 reconciled) | fix-25 (docs) |
-| 44 | [Deny-list source attribution](fix-14-deny-list-source-attribution.md) | Planned | fix-13 |
+| 44 | [Deny-list source attribution](fix-14-deny-list-source-attribution.md) | Done (2026-07-23; declared-source deny OR + attribution preference, read only on proceed paths; review folded) | fix-13 |
 | 45 | [Pause semantics (resume backlog + folder watch)](fix-15-pause-semantics.md) | Planned | fix-13 |
 | 46 | [Dedupe correctness (bump, framing, expired rows)](fix-16-dedupe-bump-correctness.md) | Planned | fix-13 |
 | 47 | [TTL and settings decode resilience](fix-17-ttl-settings-resilience.md) | Planned | none |

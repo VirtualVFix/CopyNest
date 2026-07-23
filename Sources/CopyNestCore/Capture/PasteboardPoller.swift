@@ -15,6 +15,10 @@ public protocol PasteboardSnapshotting: Sendable {
     var pasteboardAccess: PasteboardAccess { get }
     func data(forType type: String) -> Data?
     func string(forType type: String) -> String?
+    /// fix-14: the `org.nspasteboard.source` value, if the copying app declared one. On
+    /// `SystemPasteboardSnapshot` this is a live pasteboard value read -- call only on proceed
+    /// paths, after the .deny/.ask gates (see `CaptureCoordinator.handle`).
+    func declaredSource() -> String?
 }
 
 public extension PasteboardSnapshotting {
@@ -22,6 +26,10 @@ public extension PasteboardSnapshotting {
     /// fakes, ScreenshotWatcher's synthesized snapshots) inherit this for free, a no-op delta,
     /// exactly the behavior below 15.4.
     var pasteboardAccess: PasteboardAccess { .unknown }
+
+    /// Default: no declared source. Conformers that never set up the marker (most test fakes,
+    /// ScreenshotWatcher's synthesized snapshots) inherit this for free.
+    func declaredSource() -> String? { nil }
 }
 
 public final class SystemPasteboardSnapshot: PasteboardSnapshotting, @unchecked Sendable {
@@ -52,6 +60,10 @@ public final class SystemPasteboardSnapshot: PasteboardSnapshotting, @unchecked 
 
     public func string(forType type: String) -> String? {
         NSPasteboard.general.string(forType: NSPasteboard.PasteboardType(type))
+    }
+
+    public func declaredSource() -> String? {
+        string(forType: PasteboardMarker.source.rawValue)
     }
 }
 
