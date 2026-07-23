@@ -83,6 +83,10 @@ public actor PasteboardPoller {
     /// where a tick lands between `PasteCoordinator`'s synchronous pasteboard write and the
     /// actor hop that registers its changeCount here.
     private var selfWritesInFlight = 0
+    /// fix-15: while true the poll loop keeps running but never ticks, and never advances
+    /// `lastChangeCount` -- so a clip copied during the pause is still unseen once resumed and
+    /// gets dropped by the resume re-sync below, not captured retroactively.
+    private var isPaused = false
 
     public init(snapshot: PasteboardSnapshotting = SystemPasteboardSnapshot(), settings: AppSettings = .default) {
         self.snapshot = snapshot
@@ -96,6 +100,10 @@ public actor PasteboardPoller {
 
     public func start(tick: @escaping Tick) {
         guard task == nil else { return }
+        // fix-15: mirrors the init sync -- (re)starting the loop must ignore whatever already
+        // sits on the pasteboard, so a stop()/start() restart (the pre-setPaused pause path)
+        // never captures a clip that changed while the loop was down.
+        lastChangeCount = snapshot.changeCount
         task = Task { [weak self] in
             await self?.run(tick: tick)
         }
@@ -104,6 +112,20 @@ public actor PasteboardPoller {
     public func stop() {
         task?.cancel()
         task = nil
+    }
+
+    /// fix-15: pause/resume without stopping the loop. `AppDelegate.togglePause` used to drive
+    /// pause via two unstructured Tasks (stop() then, on resume, start()); if the resume Task's
+    /// start() won the actor race and ran before the pause Task's stop() landed, start() saw a
+    /// live task and no-op'd, and the later stop() then killed the loop for good -- "pause can't
+    /// be resumed". A single idempotent actor call has no stop/start ordering to lose: the loop
+    /// keeps running throughout, `isPaused` just gates whether a tick fires, and resume re-syncs
+    /// `lastChangeCount` before ticking resumes so a paused-era clip is never captured.
+    public func setPaused(_ paused: Bool) {
+        isPaused = paused
+        if !paused {
+            lastChangeCount = snapshot.changeCount
+        }
     }
 
     public func boost() {
@@ -146,6 +168,9 @@ public actor PasteboardPoller {
             // during the window, so the write's changeCount is evaluated fresh once the window
             // closes, on the SAME path (skipChangeCounts lookup) as any other self-write.
             if selfWritesInFlight > 0 { continue }
+            // fix-15: paused -- don't tick, and don't advance lastChangeCount either, so a copy
+            // made while paused stays "unseen" until setPaused(false) re-syncs the baseline.
+            if isPaused { continue }
             let current = snapshot.changeCount
             if current != lastChangeCount {
                 lastChangeCount = current

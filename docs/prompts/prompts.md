@@ -448,7 +448,7 @@ Fix the following issues in CopyNest. These are bug reports and design correctio
    - protect and show buttons in different positions
    - show button requires pwd which close history and never show secret
 6. Lock brolen at all
-7. Pause capture cannot be resumed
+7. Pause capture cannot be resumed. ✅ Fixed (fix-15). Root cause: `togglePause` drove pause via two unstructured Tasks (a pause Task calling `poller.stop()`, a separate resume Task calling `startPolling` → `poller.start()`); if the resume Task won the race and ran first, `start()` saw a live task and no-op'd, then the still-pending pause Task's `stop()` landed after and killed the loop for good. Replaced with one Task that awaits `PasteboardPoller.setPaused`/`ScreenshotWatcher.setPaused` in order, which has no stop/start ordering to lose. Widened along the way per fix-15's own scope: pause now also suspends folder-watch ingestion, and resume never replays what changed on the pasteboard or in a watched folder during the pause.
 
 ## secret fixes
 lets fix secrets:

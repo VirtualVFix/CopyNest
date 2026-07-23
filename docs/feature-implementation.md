@@ -73,6 +73,7 @@ What exists today, grouped by area, with the file that owns it.
 | `accessBehavior` reflection (`pasteboardAccess` seam, gated `15.4+`; `.alwaysDeny` → `accessDenied` skip) | Shipped (feature-07) | `Capture/PasteboardAccess.swift`, `PasteboardPoller.swift` (`SystemPasteboardSnapshot`), `CaptureCoordinator.handle` |
 | Async `detectPatterns` / `detectMetadata` / `detectValues` | Deferred (feature-07b) | absent |
 | Screenshot relay (watched folders, FSEvents) | Shipped | `Capture/ScreenshotWatcher.swift`, `Capture/WatchedFolder.swift`, `Security/FolderAccess.swift`, `Settings/WatchedFoldersList.swift` |
+| Pause / resume capture (one consent boundary over the poller AND the folder watch; fix-15 closes the stop/start race that could leave pause unable to resume) | Shipped | `Capture/PasteboardPoller.swift` (`setPaused`), `Capture/ScreenshotWatcher.swift` (`setPaused`), `AppDelegate.togglePause` |
 
 ### B. Storage, encryption, lock
 
@@ -807,3 +808,7 @@ A suggested order that respects dependencies. Each step is independently shippab
 *Updated: 2026-07-23*
 *Based: fix-14 (Sources/CopyNestCore/Capture/CaptureCoordinator.swift, Sources/CopyNestCore/Capture/PasteboardPoller.swift), docs/plan/fix-14-deny-list-source-attribution.md*
 *Prompt: Note fix-14 in the Source deny-list row: the deny check is now an OR of the frontmost-sampled bundle id and the pasteboard-declared org.nspasteboard.source, and the async-detect-APIs paragraph now accounts for the one metadata read fix-14 adds to the types()-only shape-learning channel.*
+
+*Updated: 2026-07-23*
+*Based: fix-15 (Sources/CopyNestApp/AppDelegate.swift, Sources/CopyNestCore/Capture/PasteboardPoller.swift, Sources/CopyNestCore/Capture/ScreenshotWatcher.swift), docs/plan/fix-15-pause-semantics.md*
+*Prompt: Add the Pause / resume capture row to area A: pause is now one consent boundary over both the poller and the folder watch (PasteboardPoller.setPaused / ScreenshotWatcher.setPaused), and togglePause drives both from a single Task, replacing the stop/start Task pair that could leave pause unable to resume.*

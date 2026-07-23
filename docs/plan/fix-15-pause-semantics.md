@@ -1,6 +1,6 @@
 # Fix 15 · Pause semantics (resume backlog + folder watch)
 
-**Track:** Fix  **Order:** 45  **Status:** Planned  **Depends on:** none (touches the poller fix-13 refactors; run after it)
+**Track:** Fix  **Order:** 45  **Status:** Done (2026-07-23; poller+watcher setPaused, resume re-sync, item-7 stop/start race fixed; review SHIP)  **Depends on:** none (touches the poller fix-13 refactors; run after it)
 
 ## Why
 

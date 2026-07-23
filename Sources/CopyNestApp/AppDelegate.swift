@@ -1170,10 +1170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         } while captureRefreshPending
     }
 
-    /// Starts the pasteboard poll loop. `self` is captured weakly so the running
-    /// loop never keeps the delegate alive. Shared by `bootstrap()` and the
-    /// resume path of `togglePause()` so both stay in sync (same weak capture and
-    /// the same per-tick panel refresh).
+    /// Starts the pasteboard poll loop once, at `bootstrap()`. `self` is captured weakly so the
+    /// running loop never keeps the delegate alive. fix-15: the loop is started exactly once and
+    /// never stopped/restarted for pause/resume anymore -- `togglePause()` calls `poller.setPaused`
+    /// instead, so this function has no resume caller to stay in sync with.
     private func startPolling(_ poller: PasteboardPoller, coordinator: CaptureCoordinator) {
         Task {
             await poller.start { snapshot in
@@ -1221,12 +1221,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         refreshMenuBarCount()
     }
 
+    /// fix-15: a single idempotent `setPaused` call on each actor, not the old stop-then-start
+    /// Task pair. That pair raced: pause spawned a Task to call `poller.stop()`, resume spawned a
+    /// separate Task to call `startPolling` -> `poller.start()`; if the resume Task won the actor
+    /// and ran first, `start()` saw a live task and no-op'd, then the still-pending pause Task's
+    /// `stop()` landed after and killed the loop for good -- pause could not be resumed. One Task
+    /// awaiting both `setPaused` calls in order has no such ordering to lose, and covers folder
+    /// watch too (previously pause never touched `screenshotWatcher` at all).
     private func togglePause() {
         paused.toggle()
-        if paused {
-            Task { [weak self] in await self?.poller?.stop() }
-        } else if let poller, let coordinator {
-            startPolling(poller, coordinator: coordinator)
+        Task { [weak self] in
+            guard let self else { return }
+            // Read `paused` here, not a value captured before this Task was scheduled: a rapid
+            // second toggle can enqueue another Task first, so only a live read inside the body
+            // guarantees whichever Task runs last applies the latest UI state, not a stale snapshot.
+            let isPaused = self.paused
+            await self.poller?.setPaused(isPaused)
+            await self.screenshotWatcher?.setPaused(isPaused)
         }
         // Refresh with the REAL count (and the live last clip) so pausing no longer zeroes
         // the header; the quick row's Pause/Resume label flips from the fed `paused`.

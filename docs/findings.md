@@ -332,3 +332,36 @@ Files: `Sources/CopyNestCore/Capture/CaptureCoordinator.swift`,
 
 Security: informational. Neither gap is a regression from fix-14; both are
 residual limits worth knowing before treating the deny list as a hard guarantee.
+
+### fix-15's pause edges are real but production-unreachable, pinned by direct actor tests anyway (2026-07-23)
+
+fix-15 replaced `AppDelegate.togglePause`'s racy stop()/start() Task pair with
+`PasteboardPoller.setPaused`/`ScreenshotWatcher.setPaused`. Writing the actor-level
+tests surfaced two edges in `PasteboardPoller` itself; neither is reachable through the
+real app, but both are pinned by test so they don't resurface later as mystery reports.
+
+1. **`stop()` doesn't clear `isPaused`.** A poller stopped while paused
+(`testStopWhilePausedThenStartStaysPausedUntilResume`) comes back from a later `start()`
+still paused: `stop()` only cancels the running `Task`, it never touches `isPaused`. This
+is the secure direction (a restart never accidentally un-pauses into capturing), and
+there is no live call site for `poller.stop()` in `Sources/` today (`AppDelegate` never
+stops the poller; the only `stop()` mention there is a doc comment describing the
+pre-fix-15 pause mechanism it replaced). Worth remembering if a future feature adds a
+real stop/restart path: a poller born from `stop()` while paused stays paused until an
+explicit `setPaused(false)`.
+2. **A copy landing between two back-to-back resumes would be dropped.** `setPaused(false)`
+re-syncs `lastChangeCount` to the live `changeCount` every time it runs, so calling it
+twice with a real copy in between drops that copy on the second call
+(`testDoubleResumeStaysCapturingAndDropsPausedClip`). Unreachable in the shipped app:
+`togglePause` toggles `paused` once per call and awaits both `setPaused` calls in a
+single `Task`, so nothing in `AppDelegate` can issue two `setPaused(false)` calls back
+to back without an intervening `setPaused(true)`. Worth knowing if `setPaused` ever
+gets a second caller.
+
+Files: `Sources/CopyNestCore/Capture/PasteboardPoller.swift`,
+`Sources/CopyNestApp/AppDelegate.swift` (`togglePause`),
+`Tests/CopyNestCoreTests/PasteboardPollerTests.swift`.
+
+Security: informational, and if anything the safer direction: the stop()-stays-paused
+edge means a hypothetical restart can never accidentally un-pause, and the
+double-resume edge only ever drops a clip, never captures one it shouldn't.

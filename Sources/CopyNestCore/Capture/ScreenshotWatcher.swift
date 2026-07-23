@@ -35,6 +35,10 @@ public actor ScreenshotWatcher {
     private var notifiedFolders: Set<UUID> = []
     private var monotonicChangeCount: Int = 1
     private var isStarted: Bool = false
+    /// fix-15: while true, `handleEvent` ignores new FSEvents entirely -- pause is a user consent
+    /// boundary, so folder watch must go as silent as the poller. See `setPaused(_:)` for the
+    /// resume re-baseline.
+    private var isPaused: Bool = false
 
     public init(coordinator: CaptureCoordinator, settings: AppSettings, onNotice: NoticeHandler? = nil, onResolveNotice: ResolveHandler? = nil, appLog: AppLogging? = nil) {
         self.coordinator = coordinator
@@ -52,7 +56,7 @@ public actor ScreenshotWatcher {
         self.onNotice = onNotice
         self.onResolveNotice = onResolveNotice
         self.appLog = appLog
-        let baseline = Self.listImages(at: directURL)
+        let baseline = Self.listImages(at: directURL) ?? []
         let state = FolderState(folder: folder, url: directURL, securityScoped: false, lastSeen: baseline, stream: nil)
         self.folderStates = [folder.id: state]
     }
@@ -85,6 +89,31 @@ public actor ScreenshotWatcher {
         // snapshots so resolveAccessLost can mutate notifiedFolders during the loop.
         for id in Array(notifiedFolders) {
             resolveAccessLost(id)
+        }
+    }
+
+    /// fix-15: pause/resume folder-watch ingestion alongside the poller. `handleEvent` no-ops
+    /// entirely while paused, so nothing observed during the pause updates `lastSeen`. On resume
+    /// every watched folder's `lastSeen` is re-baselined to what's on disk right now, so a file
+    /// that appeared while paused reads as "already seen" instead of "new" on the next event --
+    /// mirrors the poller re-syncing `lastChangeCount` on resume: off the record, not replayed.
+    public func setPaused(_ paused: Bool) {
+        isPaused = paused
+        guard !paused else { return }
+        folderStates = folderStates.mapValues { state in
+            var state = state
+            if let listing = Self.listImages(at: state.url) {
+                state.lastSeen = listing
+                state.needsRebaseline = false
+            } else {
+                // Folder unlistable at this instant (permission hiccup, transient FS blip): keep
+                // the pre-pause lastSeen and defer the rebaseline to handleEvent's first successful
+                // listing. Zeroing here would make that listing look like everything is "newly
+                // seen" once the folder recovers, replaying pause-era files -- failure direction
+                // must always be "drop", never "replay".
+                state.needsRebaseline = true
+            }
+            return state
         }
     }
 
@@ -152,7 +181,7 @@ public actor ScreenshotWatcher {
             return
         }
 
-        let baseline = Self.listImages(at: url)
+        let baseline = Self.listImages(at: url) ?? []
         let stream = DirectoryStream(url: url) { [weak self] changed in
             Task { await self?.handleEvent(folderID: folder.id, urls: changed) }
         }
@@ -193,9 +222,25 @@ public actor ScreenshotWatcher {
     }
 
     internal func handleEvent(folderID: UUID, urls: [URL]) async {
+        // fix-15: paused -- ignore the event entirely, and leave lastSeen untouched so a resume
+        // re-baseline (setPaused(false)) is the only thing that can mark a pause-era file "seen".
+        guard !isPaused else { return }
         guard var state = folderStates[folderID] else { return }
-        let current = Self.listImages(at: state.url)
-        let newly = current.subtracting(state.lastSeen)
+        guard let current = Self.listImages(at: state.url) else {
+            // Listing failed (transient FS/permission hiccup, or still unlistable after a resume).
+            // Never zero lastSeen on error -- that would make the NEXT successful listing look like
+            // everything is "newly seen" and replay pause-era files. Leave state untouched and wait.
+            return
+        }
+        let newly: Set<String>
+        if state.needsRebaseline {
+            // First successful listing since a resume landed on an unlistable folder: adopt it as
+            // the baseline wholesale so pause-era files are dropped, not replayed as "newly seen".
+            newly = []
+            state.needsRebaseline = false
+        } else {
+            newly = current.subtracting(state.lastSeen)
+        }
         state.lastSeen = current
         folderStates[folderID] = state
 
@@ -226,6 +271,10 @@ public actor ScreenshotWatcher {
     }
 
     private func ingest(fileURL: URL, folder: WatchedFolder) async {
+        // fix-15: re-check after the awaitStableSize wait (the actor was free during it, so a
+        // pause can have landed mid-flight -- overlaps the disable race fix-22 also re-checks
+        // here; kept as one recheck point). Abort before any store write, never after.
+        guard !isPaused else { return }
         guard let data = try? Data(contentsOf: fileURL) else { return }
         if data.count > settings.maxImageBytes {
             // Same oversize advisory as the clipboard path (req-3): a watched screenshot too big
@@ -280,9 +329,12 @@ public actor ScreenshotWatcher {
         return monotonicChangeCount
     }
 
-    static func listImages(at url: URL) -> Set<String> {
+    /// nil means the listing threw (unlistable folder); an empty set means it succeeded and found
+    /// nothing. Callers that don't need to tell those apart (initial baselines, where there's no
+    /// prior lastSeen to protect) can `?? []`; the resume/handleEvent paths must not.
+    static func listImages(at url: URL) -> Set<String>? {
         let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(atPath: url.path) else { return [] }
+        guard let entries = try? fm.contentsOfDirectory(atPath: url.path) else { return nil }
         return Set(entries.compactMap { name -> String? in
             let lower = (name as NSString).pathExtension.lowercased()
             guard imageExtensions.contains(lower) else { return nil }
@@ -329,6 +381,11 @@ private struct FolderState {
     let securityScoped: Bool
     var lastSeen: Set<String>
     var stream: DirectoryStream?
+    /// Set when a resume's re-baseline listing threw (folder unlistable at that instant). The next
+    /// SUCCESSFUL listing in handleEvent adopts itself as the baseline instead of diffing against
+    /// the stale pre-pause lastSeen, so pause-era files are dropped rather than replayed once the
+    /// folder recovers.
+    var needsRebaseline: Bool = false
 }
 
 private final class DirectoryStream {
