@@ -169,11 +169,7 @@ public final class LogsViewModel: ObservableObject {
     /// group by `LogEntry.noticeID` (feature-16's stable per-notice column), never by parsing the
     /// message, so two folders with the same display name still thread apart.
     static func buildTimeline(from entries: [LogEntry], live: [NoticeEntry]) -> [LogTimelineItem] {
-        let ordered = entries.sorted { lhs, rhs in
-            lhs.timestamp != rhs.timestamp
-                ? lhs.timestamp > rhs.timestamp
-                : lhs.id.uuidString > rhs.id.uuidString
-        }
+        let ordered = entries.sorted { isOlder($1, $0) }   // newest first
         var items: [LogTimelineItem] = []
         var seen: Set<String> = []
         for entry in ordered {
@@ -275,11 +271,18 @@ public final class LogsViewModel: ObservableObject {
     }
 
     private static func newestEntry(_ entries: [LogEntry]) -> LogEntry? {
-        entries.max { lhs, rhs in
-            lhs.timestamp != rhs.timestamp
-                ? lhs.timestamp < rhs.timestamp
-                : lhs.id.uuidString < rhs.id.uuidString
-        }
+        entries.max(by: isOlder)
+    }
+
+    /// Older-first compare: timestamp asc, then rowid (insertion order) asc when both entries carry
+    /// one (a DB fetch), else id.uuidString asc as the fallback for in-memory-only entries (fix-07).
+    /// Deterministic within any single batch (all-fetched or all-nil rowids); a mixed 3+ set can be
+    /// intransitive, but production batches always come from one fetch. Shared by `buildTimeline`'s
+    /// newest-first sort (which reverses the args to flip the direction) and `newestEntry`'s max lookup.
+    private static func isOlder(_ lhs: LogEntry, _ rhs: LogEntry) -> Bool {
+        guard lhs.timestamp == rhs.timestamp else { return lhs.timestamp < rhs.timestamp }
+        if let l = lhs.rowid, let r = rhs.rowid, l != r { return l < r }
+        return lhs.id.uuidString < rhs.id.uuidString
     }
 
     /// A kind-only notice for a historical thread (no live match), used ONLY for its action list +

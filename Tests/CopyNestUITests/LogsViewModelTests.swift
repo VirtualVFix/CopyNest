@@ -385,6 +385,143 @@ final class LogsViewModelTests: XCTestCase {
         XCTAssertTrue(vm.entries.isEmpty, "dispatch reloads (the stub store is empty)")
     }
 
+    // MARK: - 19. Same-timestamp collision pills Resolved, never Active (fix-07, store-backed)
+
+    // The fix-06 symptom (assert-time red against the current id tiebreak): a disable path emits
+    // `.action` then `.resolved` synchronously, so both rows can share an identical timestamp. The
+    // pill must read the LATER-inserted `.resolved` row. The ids are crafted so the old id-only
+    // tiebreak (in both the store fetch and `newestEntry`) picks the ACTION row as "newest" — its
+    // uuidString is the larger — and `pill(for:)` would wrongly read `.active`. The rowid tiebreak
+    // makes the later-inserted resolved row newest, so the pill reads `.resolved`.
+    func testPillReadsResolvedOnTimestampCollisionStoreBacked() async throws {
+        let log = try makeStore()
+        let id = folderID()
+        let noticeID = folderNoticeID(id)
+        let ts = base   // identical timestamp for both transitions
+        let actionID = UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!   // larger uuidString
+        let resolvedID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")! // smaller uuidString
+        // fix-06 order: the functional action first, then the .resolved row, back to back.
+        await log.append(LogEntry(id: actionID, timestamp: ts, level: .info, category: "notice",
+                                  source: .notice, kind: .watchedFolderAccessLost, action: .grantFolderAccess,
+                                  noticeID: noticeID, message: "Granted access to Desktop"))
+        await log.append(LogEntry(id: resolvedID, timestamp: ts, level: .info, category: "notice",
+                                  source: .notice, kind: .watchedFolderAccessLost,
+                                  noticeID: noticeID, message: "Resolved notice: watchedFolderAccessLost"))
+        let entries = await log.recent()
+        XCTAssertEqual(LogsViewModel.pill(for: entries), .resolved,
+                       "an action-then-resolved pair with identical timestamps pills Resolved, never Active")
+        guard let thread = firstThread(in: entries) else { return XCTFail("expected a notice thread") }
+        XCTAssertEqual(thread.pill, .resolved, "the timeline thread's pill flips to Resolved on the collision")
+    }
+
+    // MARK: - 20. newestEntry/pill tiebreak on rowid over id (fix-07, compile-time red, new API)
+
+    // Isolates the view-model tiebreak from the store: two in-memory rows with the SAME timestamp,
+    // where the action row has the LARGER id (it would win the old id compare) but the LOWER rowid,
+    // and the resolved row has the smaller id but the HIGHER rowid. rowid must win, so the resolved
+    // row is newest and the pill reads Resolved. References the new `rowid:` initializer, so this does
+    // not compile until GREEN adds the field.
+    func testNewestEntryTiebreaksOnRowidOverId() {
+        let ts = base
+        let action = LogEntry(id: UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!,
+                              timestamp: ts, level: .info, category: "notice", source: .notice,
+                              kind: .watchedFolderAccessLost, action: .grantFolderAccess,
+                              noticeID: "n", message: "Granted access to Desktop", rowid: 1)
+        let resolved = LogEntry(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                                timestamp: ts, level: .info, category: "notice", source: .notice,
+                                kind: .watchedFolderAccessLost,
+                                noticeID: "n", message: "Resolved notice: watchedFolderAccessLost", rowid: 2)
+        XCTAssertEqual(LogsViewModel.pill(for: [action, resolved]), .resolved,
+                       "the higher-rowid (later-inserted) resolved row is newest, even though its id sorts lower")
+    }
+
+    // MARK: - 21. buildTimeline: timestamp is primary, rowid is the same-timestamp tiebreak (fix-07)
+
+    // `buildTimeline` re-sorts its own input (it does not trust the store's order), so its 3-tier
+    // comparator needs its own pin. Three app rows: the newest-timestamp row carries the LOWEST rowid
+    // (1) and the smallest id, so it can only sort first if timestamp beats both rowid and id. The two
+    // same-timestamp rows have rowid and id DISAGREE (the higher-rowid row has the smaller id), so they
+    // can only order rowid-first, never id-first. Guards a reorder of the comparator's tiers.
+    func testBuildTimelineTimestampPrimaryThenRowidTiebreak() {
+        let big = UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!   // largest uuidString
+        let mid = UUID(uuidString: "88888888-8888-8888-8888-888888888888")!
+        let small = UUID(uuidString: "00000000-0000-0000-0000-000000000001")! // smallest uuidString
+        let entries = [
+            LogEntry(id: small, timestamp: base.addingTimeInterval(10), level: .info, category: "capture",
+                     source: .app, message: "later-ts-lowest-rowid", rowid: 1),
+            LogEntry(id: big, timestamp: base, level: .info, category: "capture",
+                     source: .app, message: "same-ts-bigid-lowrowid", rowid: 5),
+            LogEntry(id: mid, timestamp: base, level: .info, category: "capture",
+                     source: .app, message: "same-ts-midid-highrowid", rowid: 9),
+        ]
+        let messages = LogsViewModel.buildTimeline(from: entries, live: []).compactMap { item -> String? in
+            if case .app(let e) = item { return e.message }
+            return nil
+        }
+        XCTAssertEqual(messages, ["later-ts-lowest-rowid", "same-ts-midid-highrowid", "same-ts-bigid-lowrowid"],
+                       "timestamp DESC first (lowest rowid still wins), then rowid DESC within the collision, never id")
+    }
+
+    // MARK: - 22. buildTimeline: a mixed present/nil rowid pair falls back to the id compare (fix-07)
+
+    // GREEN implemented: when EITHER side lacks a rowid (an in-memory entry mixed with a fetched one),
+    // the comparator ignores rowid entirely and falls back to id.uuidString. Pin that: the nil-rowid
+    // row carries the LARGER id, the present-rowid row carries a real rowid (500) and the smaller id.
+    // id decides, so the nil-rowid/larger-id row sorts first; the present 500 must NOT dominate the nil.
+    func testBuildTimelineMixedRowidAndNilFallsBackToId() {
+        let big = UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!
+        let small = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let entries = [
+            LogEntry(id: big, timestamp: base, level: .info, category: "capture",
+                     source: .app, message: "nil-rowid-larger-id", rowid: nil),
+            LogEntry(id: small, timestamp: base, level: .info, category: "capture",
+                     source: .app, message: "present-rowid-smaller-id", rowid: 500),
+        ]
+        let messages = LogsViewModel.buildTimeline(from: entries, live: []).compactMap { item -> String? in
+            if case .app(let e) = item { return e.message }
+            return nil
+        }
+        XCTAssertEqual(messages, ["nil-rowid-larger-id", "present-rowid-smaller-id"],
+                       "with one rowid absent the comparator falls to id.uuidString; the present rowid does not dominate the nil")
+    }
+
+    // MARK: - 23. newestEntry: a mixed present/nil rowid pair falls back to the id compare (fix-07)
+
+    // The `newestEntry`/`pill` mirror of test 22 (the max(by:) path). Same timestamp, the resolved
+    // row has a nil rowid and the LARGER id, the action row has a real rowid (999) and the smaller id.
+    // id-fallback makes the larger-id resolved row newest -> pill Resolved; if the present 999 wrongly
+    // dominated the nil, the action row would win -> Active.
+    func testNewestEntryMixedRowidAndNilFallsBackToId() {
+        let resolved = LogEntry(id: UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!,
+                                timestamp: base, level: .info, category: "notice", source: .notice,
+                                kind: .watchedFolderAccessLost,
+                                noticeID: "n", message: "Resolved notice: watchedFolderAccessLost", rowid: nil)
+        let action = LogEntry(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                              timestamp: base, level: .info, category: "notice", source: .notice,
+                              kind: .watchedFolderAccessLost, action: .grantFolderAccess,
+                              noticeID: "n", message: "Granted access to Desktop", rowid: 999)
+        XCTAssertEqual(LogsViewModel.pill(for: [resolved, action]), .resolved,
+                       "one rowid absent -> id.uuidString decides newest; the present rowid does not dominate the nil")
+    }
+
+    // MARK: - 24. newestEntry: timestamp is primary over rowid (fix-07)
+
+    // The `newestEntry` mirror of the store-level timestamp-primary pin. The resolved row has the LATER
+    // timestamp but the LOWER rowid and the smaller id; it must still read as newest, so the pill is
+    // Resolved. A rowid-first (or id-first) regression would pick the earlier action row -> Active.
+    func testNewestEntryTimestampPrimaryOverRowid() {
+        let resolved = LogEntry(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                                timestamp: base.addingTimeInterval(5), level: .info, category: "notice",
+                                source: .notice, kind: .watchedFolderAccessLost,
+                                noticeID: "n", message: "Resolved notice: watchedFolderAccessLost", rowid: 1)
+        let action = LogEntry(id: UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!,
+                              timestamp: base, level: .info, category: "notice", source: .notice,
+                              kind: .watchedFolderAccessLost, action: .grantFolderAccess,
+                              noticeID: "n", message: "Granted access to Desktop", rowid: 9)
+        XCTAssertEqual(LogsViewModel.pill(for: [resolved, action]), .resolved,
+                       "the later-timestamp row is newest even with the lower rowid and smaller id")
+    }
+
     // MARK: - METADATA ONLY (structural)
 
     // A LogEntry has no content field, by construction: the VM can only ever surface metadata. This
@@ -392,7 +529,7 @@ final class LogsViewModelTests: XCTestCase {
     func testLogEntryCarriesNoContentField() {
         let entry = appEntry(message: "Copied 4 bytes from VS Code · text")
         let fields = Set(Mirror(reflecting: entry).children.compactMap(\.label))
-        XCTAssertEqual(fields, ["id", "timestamp", "level", "category", "source", "kind", "action", "noticeID", "message"])
+        XCTAssertEqual(fields, ["id", "timestamp", "level", "category", "source", "kind", "action", "noticeID", "message", "rowid"])
         for banned in ["content", "payload", "plaintext", "preview"] {
             XCTAssertFalse(fields.contains(banned), "LogEntry must not carry a \(banned) field")
         }

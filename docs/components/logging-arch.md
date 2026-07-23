@@ -6,6 +6,7 @@
 > [[notifications-arch]]: the notice engine that fires the `onLog` events this store persists
 > [[design]]: §7.7 Observability, the product-level statement of the activity log
 > [[ui-design]]: §16, the Settings ▸ Logs Timeline surface (ui-19, shipped) that reads this store
+> [[findings]]: the random-UUID tiebreak finding (2026-06-28) that fix-07 resolves
 
 The logging subsystem (feature-16) is a metadata-only activity log. It records the important
 app actions (captures, pastes, skips, expiries, security events, behaviour-changing settings,
@@ -66,7 +67,7 @@ imports, so the store stays auditable and the message builders stay headless-tes
 |---|---|---|
 | `LogLevel` | `LogLevel.swift` | `.debug` / `.info` / `.warning` / `.error`. `String`-raw + `Codable` for a stable column and export, `Comparable` so the retention floor is a `>=` check. |
 | `LogSource` | `LogLevel.swift` | `.notice` (a notice transition) or `.app` (a direct app action). Backs ui-19's source filter; the two append paths set it. |
-| `LogEntry` | `LogEntry.swift` | One metadata-only row. NO content field by construction. `kind`/`action`/`noticeID` are non-nil only on notice rows; `noticeID` (the notice's stable `UserNotice.id`) lets ui-19 thread one notice's transitions without parsing the message. Custom `Codable` encodes `action` via its `logToken` and `kind` via its rawValue, so the DB column and the JSON export never drift if the enums are refactored. |
+| `LogEntry` | `LogEntry.swift` | One metadata-only row. NO content field by construction. `kind`/`action`/`noticeID` are non-nil only on notice rows; `noticeID` (the notice's stable `UserNotice.id`) lets ui-19 thread one notice's transitions without parsing the message. Custom `Codable` encodes `action` via its `logToken` and `kind` via its rawValue, so the DB column and the JSON export never drift if the enums are refactored. A fetch-only `rowid: Int64?` (fix-07) carries SQLite's implicit insertion-order rowid back for the newest-first tiebreak; it has no `CodingKeys` case, so it is never encoded and decodes as `nil` (only a row read back from the store carries one). |
 | `LogReading` | `LogReading.swift` | The read seam ui-19's `LogsViewModel` injects (`recent` / `clear` / `export`), so the view model is unit-testable without GRDB. `Sendable`; `LogStore` conforms with an empty extension (the signatures already match). Everything it returns is metadata only. |
 | `LogRetentionPolicy` | `LogRetentionPolicy.swift` | `maxEntries` + `maxAge` + `minLevel`. Build-keyed `.debug` / `.release` / `.current`; injected into the store so the floor and ring-buffer tests run the same regardless of how the test process was compiled. |
 | `AppLogging` / `AppLog` / `NoopAppLog` | `AppLog.swift` | The injectable shim the app-action call sites write to. `AppLog` stamps a `LogEntry(source: .app)` and hands it to a fire-and-forget sink; `NoopAppLog` for unwired sites and tests. |
@@ -98,10 +99,18 @@ feature-10 lands.
 | `notice_id` | TEXT | yes | `UserNotice.id` (notice rows only); ui-19 groups one notice's transitions on it without parsing the message |
 | `message` | TEXT | no | metadata-only string |
 
-Writes are append-only `INSERT`; reads are newest-first (`ORDER BY timestamp DESC, id DESC`,
-the `id` a stable tiebreak for equal-timestamp rows). The `app_log_timestamp_idx` index serves
-both the newest-first read and the age-purge `WHERE timestamp < ?`. No payload, no ciphertext,
-no decrypt: this table never touches `CryptoBox`.
+Writes are append-only `INSERT`; reads are newest-first (`ORDER BY timestamp DESC, rowid DESC`,
+SQLite's implicit `rowid` - insertion order - as the deterministic same-timestamp tiebreak). The
+`recent()` fetch and the `purge()` keep-set share this order through one `LogStore.newestFirstOrder`
+constant, so the two queries can't drift apart. The tiebreak used to be the `id` column, but that is
+a random `UUID()` with no insertion order: two events stamped in the same synchronous call (an
+`.action` then a `.resolved`, back to back) could round to the same stored timestamp and then order
+randomly, which is what let a resolved notice occasionally show as Active (fix-07; see
+[[findings]]). `LogsViewModel.buildTimeline`/`newestEntry` mirror the same rule client-side (a shared
+`isOlder` comparator: timestamp, then `rowid` when both entries carry one, then `id.uuidString` as
+the fallback for in-memory-only entries). The `app_log_timestamp_idx` index serves both the
+newest-first read and the age-purge `WHERE timestamp < ?`. No payload, no ciphertext, no decrypt:
+this table never touches `CryptoBox`.
 
 Plaintext at rest is correct here because every column is metadata (the same posture as
 `source_app_name` and the existing os.log lines). SQLCipher (feature-10) encrypts `app_log` for
@@ -445,3 +454,7 @@ live dispatch are verified by hand in the running app.
 *Updated: 2026-06-27*
 *Based: Sources/CopyNestUI/Settings/{LogsViewModel,LogsTab,SettingsView}.swift, Sources/CopyNestCore/Logging/{LogReading,LogEntry,LogStore}.swift, Sources/CopyNestUI/Notifications/UserNoticeView.swift (NoticeActionState + noticeActionPastTenseLabel), Sources/CopyNestApp/AppDelegate.swift (makeLogsViewModel), Tests/CopyNestUITests/{LogsViewModelTests,SettingsSectionTests}.swift, docs/plan/ui-19-settings-logs-detailed.md*
 *Prompt: Document ui-19 (Settings ▸ Logs) as shipped: the Timeline layout, app-row vs notice-row, noticeID grouping + four-state pill, the reused ui-18 loop + the actionState overlay and live-dispatch gating, the level/source/search filter + build-floor rule, Clear/Export, the LogRetentionPolicy.current footer; add the notice_id column; flip ui-19 to shipped. Metadata-only throughout.*
+
+*Updated: 2026-07-23*
+*Based: Sources/CopyNestCore/Logging/{LogEntry,LogStore}.swift, Sources/CopyNestUI/Settings/LogsViewModel.swift, docs/plan/fix-07-logstore-deterministic-order.md*
+*Prompt: Document fix-07 (deterministic newest-first ordering): the fetch-only LogEntry.rowid field, the shared LogStore.newestFirstOrder SQL constant (rowid DESC replacing the random id DESC tiebreak) covering both recent() and purge(), and the LogsViewModel isOlder comparator buildTimeline/newestEntry now share.*

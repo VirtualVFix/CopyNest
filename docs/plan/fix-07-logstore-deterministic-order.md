@@ -1,6 +1,6 @@
 # Fix 07 · Deterministic LogStore ordering (insertion-order tiebreak)
 
-**Track:** Fix  **Order:** 39  **Status:** Planned (follow-up surfaced by the fix-06 review)  **Depends on:** fix-06 (the path that first exposes it), feature-16 (log store), ui-19 (Logs view)
+**Track:** Fix  **Order:** 39  **Status:** Done (2026-07-23; rowid tiebreak shipped, review SHIP)  **Depends on:** fix-06 (the path that first exposes it), feature-16 (log store), ui-19 (Logs view; satisfied in substance by the fix-04/05/06 Logs surface)
 
 ## Why
 

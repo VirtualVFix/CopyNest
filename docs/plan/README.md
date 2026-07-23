@@ -67,7 +67,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 36 | [Launch perms / screen-capture grant / reentrancy](fix-04-launch-perms-grant-reentrancy.md) | Done (8acef59; reviewed SHIP) | ui-15, ui-13, ui-16, F15/F16, extra-04 |
 | 37 | [Menu-bar + Settings UI corrections](fix-05-menubar-settings-ui-corrections.md) | Done (fad1a5f; reviewed approve) | fix-04, U8/U16, U9, U19, U7 |
 | 38 | [Notice resolution on a disable action](fix-06-notice-resolution-on-disable.md) | Done (d2e4694; test-first, reviewed SHIP) | fix-04, F15, F16, U19 |
-| 39 | [Deterministic LogStore ordering (rowid tiebreak)](fix-07-logstore-deterministic-order.md) | Next (surfaced by the fix-06 review) | fix-06, F16, U19 |
+| 39 | [Deterministic LogStore ordering (rowid tiebreak)](fix-07-logstore-deterministic-order.md) | Done (2026-07-23; fetch-only rowid tiebreak on every ordering surface; review SHIP) | fix-06, F16, U19 |
 | 39.5 | [Secrets reveal/protect UX](fix-09-secrets-reveal-ux.md) | Done (1c05479 + af1c460; live pass 2026-07-05) | F5, F14, U17 |
 | 40 | [Popover lock & auth gating (recent clips)](fix-10-popover-lock-auth-gating.md) | Done* (user live pass pending) | U8, F5 |
 | 40.6 | [Lock button toggles to Unlock when locked](fix-24-lock-button-toggle.md) | Done* (user live pass pending) | fix-10, F5 |

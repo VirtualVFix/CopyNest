@@ -97,6 +97,9 @@ upgrades are deliberate.
   the binaryTarget checksum pin and infrequent GRDB security bumps.
 - **Migration correctness** — the one place data can be lost; needs the plaintext-fixture test +
   an atomic file swap (write keyed DB beside the old, fsync, rename, then secure-delete).
+  Note (fix-07): `sqlcipher_export` copies rows in rowid order and may renumber rowids;
+  `app_log`'s newest-pick tiebreaks on rowid (timestamp stays primary), and copy-in-order
+  preserves relative order, so this is safe — keep it that way if the migration changes shape.
 - **Signed `.app` rpath** for the bundled XCFramework under Hardened Runtime — verify at archive,
   not just `swift build`.
 

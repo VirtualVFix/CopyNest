@@ -273,6 +273,14 @@ SQLite `rowid` (insertion order); tracked as fix-07
 (`docs/plan/fix-07-logstore-deterministic-order.md`). Don't assume `Date()`-stamped log
 rows preserve emit order at sub-microsecond spacing.
 
+**Resolved (2026-07-23, fix-07).** `LogStore` fetch and purge now order
+`timestamp DESC, rowid DESC` through one shared `newestFirstOrder` constant, and
+`LogEntry` carries the row's SQLite `rowid` back as a fetch-only field (never encoded,
+`nil` for anything not read from the store). `LogsViewModel.buildTimeline`/`newestEntry`
+share one `isOlder` comparator: timestamp first, then `rowid` when both entries have one,
+falling back to `id.uuidString` only for in-memory-only entries. No migration, no new
+logged value, metadata only. See `docs/components/logging-arch.md`.
+
 ### A secret's decoded thumbnail can be re-cached by an in-flight decode after Move to Secure (2026-06-28)
 
 `HistoryPanelViewModel.moveToSecure` evicts the row's decoded thumbnail from the in-memory

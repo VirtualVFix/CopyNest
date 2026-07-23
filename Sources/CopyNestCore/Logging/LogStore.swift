@@ -23,6 +23,12 @@ public final class LogStore: Sendable {
     private let policy: LogRetentionPolicy
     private let now: @Sendable () -> Date
 
+    /// Newest-first: timestamp desc, then rowid (insertion order) desc as the deterministic
+    /// same-timestamp tiebreak (fix-07). The random `id` UUID has no insertion ordering, but
+    /// SQLite's implicit rowid does. Shared between `recent()`'s SELECT and `purge()`'s keep-set so
+    /// the two queries can't drift apart.
+    private static let newestFirstOrder = "timestamp DESC, rowid DESC"
+
     /// Shares the ClipStore queue (same prepareDatabase, and the SQLCipher key once feature-10
     /// lands). The `app_log` table is created by ClipStore's v3 migration, so the queue already has it.
     public init(dbQueue: DatabaseQueue, policy: LogRetentionPolicy, now: @escaping @Sendable () -> Date = Date.init) {
@@ -96,11 +102,10 @@ public final class LogStore: Sendable {
             }
             let whereClause = conditions.isEmpty ? "" : "WHERE \(conditions.joined(separator: " AND "))"
             arguments.append(limit)
-            // id DESC is a stable tiebreak so equal-timestamp rows order deterministically.
             let rows = try Row.fetchAll(db, sql: """
-                SELECT id, timestamp, level, category, source, kind, action, notice_id, message
+                SELECT rowid, id, timestamp, level, category, source, kind, action, notice_id, message
                 FROM app_log \(whereClause)
-                ORDER BY timestamp DESC, id DESC
+                ORDER BY \(Self.newestFirstOrder)
                 LIMIT ?
                 """, arguments: StatementArguments(arguments))
             return rows.compactMap(Self.entry(from:))
@@ -117,7 +122,7 @@ public final class LogStore: Sendable {
                                arguments: [now.timeIntervalSince1970 - policy.maxAge])
                 try db.execute(sql: """
                     DELETE FROM app_log WHERE id NOT IN
-                        (SELECT id FROM app_log ORDER BY timestamp DESC, id DESC LIMIT ?)
+                        (SELECT id FROM app_log ORDER BY \(Self.newestFirstOrder) LIMIT ?)
                     """, arguments: [policy.maxEntries])
             }
         } catch {
@@ -153,9 +158,10 @@ public final class LogStore: Sendable {
         let kind = (row["kind"] as String?).flatMap(NoticeKind.init(rawValue:))
         let action = (row["action"] as String?).flatMap(NoticeAction.init(logToken:))
         let noticeID = row["notice_id"] as String?
+        let rowid = row["rowid"] as Int64?
         return LogEntry(id: id, timestamp: Date(timeIntervalSince1970: timestamp), level: level,
                         category: category, source: source, kind: kind, action: action,
-                        noticeID: noticeID, message: message)
+                        noticeID: noticeID, message: message, rowid: rowid)
     }
 
     // MARK: Notice transition mapping (unit-tested through append(event:) + recent())

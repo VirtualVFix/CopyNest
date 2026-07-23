@@ -22,10 +22,13 @@ public struct LogEntry: Sendable, Identifiable, Equatable, Codable {
     // in the Logs view without parsing the message string; metadata, never content.
     public let noticeID: String?
     public let message: String           // metadata only, never content
+    // SQLite's implicit rowid, i.e. insertion order. FETCH-ONLY: never part of Codable persistence
+    // (it's a DB artifact, not app state), nil for any entry not read back from the store.
+    public let rowid: Int64?
 
     public init(id: UUID = UUID(), timestamp: Date, level: LogLevel, category: String,
                 source: LogSource, kind: NoticeKind? = nil, action: NoticeAction? = nil,
-                noticeID: String? = nil, message: String) {
+                noticeID: String? = nil, message: String, rowid: Int64? = nil) {
         self.id = id
         self.timestamp = timestamp
         self.level = level
@@ -35,6 +38,7 @@ public struct LogEntry: Sendable, Identifiable, Equatable, Codable {
         self.action = action
         self.noticeID = noticeID
         self.message = message
+        self.rowid = rowid
     }
 
     // Custom Codable: action <-> logToken string (NoticeAction is not String-raw), kind <-> rawValue.
@@ -53,6 +57,7 @@ public struct LogEntry: Sendable, Identifiable, Equatable, Codable {
         action = try c.decodeIfPresent(String.self, forKey: .action).flatMap(NoticeAction.init(logToken:))
         noticeID = try c.decodeIfPresent(String.self, forKey: .noticeID)
         message = try c.decode(String.self, forKey: .message)
+        rowid = nil
     }
 
     public func encode(to encoder: Encoder) throws {

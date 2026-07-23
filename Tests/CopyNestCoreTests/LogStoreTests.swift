@@ -99,6 +99,106 @@ final class LogStoreTests: ClipStoreTestCase {
         XCTAssertEqual(recent.map(\.message), ["third", "second", "first"])
     }
 
+    // MARK: Deterministic same-timestamp ordering (fix-07)
+
+    // fix-07 (assert-time red against the current `id DESC` tiebreak): two rows sharing an IDENTICAL
+    // timestamp must order newest-first by INSERTION (the rowid), not by the random `id`. The ids are
+    // crafted so the old `ORDER BY timestamp DESC, id DESC` deterministically returns the WRONG order
+    // (the first-inserted row has the larger uuidString, so `id DESC` puts it first). With the rowid
+    // tiebreak the later-inserted "second-inserted" row wins.
+    func testFetchOrdersSameTimestampByInsertionNewestFirst() async {
+        let log = LogStore(dbQueue: store.dbQueue, policy: .debug)
+        let ts = Date(timeIntervalSince1970: 1_700_000_000)   // identical stamp for both rows
+        let firstID = UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!   // larger uuidString
+        let secondID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")! // smaller uuidString
+        await log.append(LogEntry(id: firstID, timestamp: ts, level: .info, category: "capture",
+                                  source: .app, message: "first-inserted"))
+        await log.append(LogEntry(id: secondID, timestamp: ts, level: .info, category: "capture",
+                                  source: .app, message: "second-inserted"))
+        let recent = await log.recent()
+        XCTAssertEqual(recent.map(\.message), ["second-inserted", "first-inserted"],
+                       "same-timestamp rows order newest-first by insertion (rowid), not by random id")
+    }
+
+    // fix-07 (assert-time red): purge keeps the newest maxEntries. On a same-timestamp batch that must
+    // be the LATER-inserted rows. The ids are crafted so the old `id DESC` keep-set retains the two
+    // largest uuidStrings, which here are the two OLDEST-inserted rows — the wrong ones. The rowid
+    // tiebreak keeps e2 and e1 (the later inserts) and drops e0.
+    func testPurgeKeepsLaterInsertedRowsOnTimestampCollision() async {
+        let policy = LogRetentionPolicy(maxEntries: 2, maxAge: 30 * 86_400, minLevel: .debug)
+        let log = LogStore(dbQueue: store.dbQueue, policy: policy)
+        let ts = Date(timeIntervalSince1970: 1_700_000_000)   // identical stamp for all three rows
+        let e0 = UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!   // largest id, oldest insert
+        let e1 = UUID(uuidString: "88888888-8888-8888-8888-888888888888")!   // middle
+        let e2 = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!   // smallest id, newest insert
+        await log.append(LogEntry(id: e0, timestamp: ts, level: .info, category: "capture", source: .app, message: "e0"))
+        await log.append(LogEntry(id: e1, timestamp: ts, level: .info, category: "capture", source: .app, message: "e1"))
+        await log.append(LogEntry(id: e2, timestamp: ts, level: .info, category: "capture", source: .app, message: "e2"))
+        await log.purge(now: ts.addingTimeInterval(1))
+        let recent = await log.recent()
+        XCTAssertEqual(recent.map(\.message), ["e2", "e1"],
+                       "a same-timestamp batch keeps the later-inserted rows (rowid), newest-first")
+    }
+
+    // fix-07 (compile-time red, new API): rowid is a FETCH-ONLY field. A row mapper can carry it, but
+    // it must NEVER be encoded (it is a DB artifact, not part of the export/persistence shape), and a
+    // persisted-format blob that has no rowid key decodes to a nil rowid (back-compat with existing
+    // export JSON). This references the new `LogEntry.rowid` field/initializer, so it does not compile
+    // until GREEN adds it.
+    func testRowidIsFetchOnlyNotEncodedAndDecodesNil() throws {
+        let entry = LogEntry(id: UUID(), timestamp: Date(timeIntervalSince1970: 1_700_000_000),
+                             level: .info, category: "capture", source: .app,
+                             message: "line", rowid: 99)
+        XCTAssertEqual(entry.rowid, 99, "the row mapper can carry a rowid on a fetched entry")
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(entry)
+        let json = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(json.contains("rowid"), "rowid is a DB artifact: never persisted to the export JSON")
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(LogEntry.self, from: data)
+        XCTAssertNil(decoded.rowid, "decoding a persisted-format blob (no rowid key) yields nil rowid (back-compat)")
+        XCTAssertEqual(decoded.id, entry.id, "the rest of the entry round-trips unchanged")
+        XCTAssertEqual(decoded.message, "line")
+    }
+
+    // fix-07 coverage: rowid is only the TIEBREAK. A later timestamp must win even when it carries the
+    // LOWER rowid (the later-stamped row was inserted FIRST, so rowid 1). This forces `timestamp DESC`
+    // to stay the primary key ahead of `rowid DESC`; a regression that ordered by rowid alone would
+    // put the earlier-timestamp/higher-rowid row first.
+    func testFetchOrdersByTimestampBeforeRowidWhenTheyConflict() async {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let log = LogStore(dbQueue: store.dbQueue, policy: .debug)
+        await log.append(makeEntry(message: "later-ts-lower-rowid", timestamp: base.addingTimeInterval(10)))
+        await log.append(makeEntry(message: "earlier-ts-higher-rowid", timestamp: base))
+        let recent = await log.recent()
+        XCTAssertEqual(recent.map(\.message), ["later-ts-lower-rowid", "earlier-ts-higher-rowid"],
+                       "timestamp DESC is primary: the later-stamped row wins despite its lower rowid")
+    }
+
+    // fix-07 coverage: the purge keep-set uses the SAME (timestamp DESC, rowid DESC) ordering as the
+    // fetch, but it is a separate SQL string. Two same-timestamp groups, maxEntries=3, cuts INSIDE the
+    // earlier group: the two later-timestamp rows survive (even the one with rowid 1, the lowest of
+    // all four) and only the higher rowid of the earlier group survives, so the surviving-but-oldest
+    // earlier row (E1, rowid 3) is dropped even though its rowid beats both later rows. Pins both
+    // timestamp-primary in the keep-set and the cross-group cut boundary.
+    func testPurgeKeepSetOrdersByTimestampBeforeRowidAcrossGroups() async {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let policy = LogRetentionPolicy(maxEntries: 3, maxAge: 30 * 86_400, minLevel: .debug)
+        let log = LogStore(dbQueue: store.dbQueue, policy: policy)
+        await log.append(makeEntry(message: "L1", timestamp: base.addingTimeInterval(10)))   // rowid 1
+        await log.append(makeEntry(message: "L2", timestamp: base.addingTimeInterval(10)))   // rowid 2
+        await log.append(makeEntry(message: "E1", timestamp: base))                          // rowid 3
+        await log.append(makeEntry(message: "E2", timestamp: base))                          // rowid 4
+        await log.purge(now: base.addingTimeInterval(20))
+        let recent = await log.recent()
+        XCTAssertEqual(recent.map(\.message), ["L2", "L1", "E2"],
+                       "keep the 3 newest by (timestamp DESC, rowid DESC): E1 drops even though rowid 3 > L1's rowid 1")
+    }
+
     // MARK: Store hygiene
 
     // Test 20: clear() empties the store.
