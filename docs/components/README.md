@@ -19,6 +19,7 @@ spec. These component docs are the detail.
 > [[capture-arch]]: `CaptureCoordinator`: the `handle()` detect-before-read gate pipeline, the fix-16 v2 fingerprint framing and `insertOrBump` commit, the `ClipStoring` protocol seam, the F2b suspension-window tightening, and the fix-19 accumulate-and-continue oversized-sibling policy
 > [[classifier-arch]]: `Classifier`: the format/entropy/PII rule stages in call order, the fix-18 alphabet-aware `.hexSecret` shape rule and its guards/accepted false positives, the narrow IBAN-precedence exception, and the `RedactionRule`/`PrimaryType` mapping downstream code depends on
 > [[settings-arch]]: `AppSettings`/`SettingsStore`: the fix-17 per-field tolerant decode replacing whole-blob-or-default, the `categoryTTLs` backfill-vs-report distinction, the metadata-only `SettingsFallbackReport`, the `settingsReset` advisory, and the credential-TTL unification at capture
+> [[security-arch]]: the fix-20 `KeychainItemClient`/`KeychainItemEngine` seam behind both master-key stores: the factory's committed-state-first precedence table, race-safe add-only key creation (no more `rotate()`), the data-protection-keychain migration with its legacy-tombstone guard, and the `corruptItem` error that replaced a lying `errSecSuccess`
 
 ---
 *Generated: 2026-06-27*
@@ -72,3 +73,7 @@ spec. These component docs are the detail.
 *Updated: 2026-07-24*
 *Based: docs/components/capture-arch.md, docs/components/notifications-arch.md (fix-19 uniform oversized-sibling policy)*
 *Prompt: Note fix-19 in the capture-arch and notifications-arch TOC lines: the accumulate-and-continue policy for oversized non-image representations, and the new oversizedTextSkipped advisory it posts.*
+
+*Updated: 2026-07-24*
+*Based: docs/components/security-arch.md (fix-20 master key store hardening)*
+*Prompt: Add the security-arch component doc to the index, created for fix-20 (the KeychainItemClient/KeychainItemEngine seam, factory committed-state precedence, race-safe creation, data-protection-keychain migration, corruptItem).*

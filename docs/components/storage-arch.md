@@ -5,6 +5,7 @@
 > [[classifier-arch]]: `ClassificationOutcome.labels` is what persists as this table's `labels_json`; `isCredentialShape`/`isPII` drive `primary_type`
 > [[move-to-secure-arch]]: `reclassifyAsCredential`, the other write path on `ClipStore` outside the capture seam
 > [[logging-arch]]: the metadata-only `app_log` table, migrated (v3) in the same `ClipStore` migrator
+> [[security-arch]]: `CryptoBox`'s master key comes from here (`MasterKeyStoring`); the fix-20 `KeychainItemEngine`/data-protection-keychain hardening never touches the AAD or a sealed row
 
 **Big docs**:
 
@@ -282,3 +283,7 @@ caller exists yet).
 *Updated: 2026-07-24*
 *Based: docs/components/classifier-arch.md (fix-18 alphabet-aware hex secret detection)*
 *Prompt: Cross-link the new classifier-arch component doc from the TOC (labels_json is classifier output, persisted here unchanged by fix-18).*
+
+*Updated: 2026-07-24*
+*Based: docs/components/security-arch.md (fix-20 master key store hardening)*
+*Prompt: Cross-link the new security-arch component doc from the TOC: the master key it hardens is what CryptoBox seals payloads under, unchanged by fix-20 (no AAD/HMAC/ClipStore change).*

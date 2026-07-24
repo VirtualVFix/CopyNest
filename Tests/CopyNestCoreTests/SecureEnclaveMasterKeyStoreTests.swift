@@ -186,25 +186,6 @@ final class SecureEnclaveMasterKeyStoreTests: XCTestCase {
         XCTAssertEqual(loaded.keyID, created.keyID)
     }
 
-    // MARK: - 6. rotate mints a new keyID and replaces the wrapped blob
-
-    func testRotateMintsNewKeyIDAndReplacesWrapped() throws {
-        let store = makeStore()
-        let original = try store.loadOrCreate()
-        let originalBlob = try XCTUnwrap(readGenericPassword(service: wrappedService, account: account))
-
-        let rotated = try store.rotate()
-
-        XCTAssertNotEqual(rotated.keyID, original.keyID)
-        XCTAssertNotEqual(rotated.key.withUnsafeBytes { Data($0) }, original.key.withUnsafeBytes { Data($0) })
-        // The wrapped blob on disk was replaced; the old key no longer round-trips out.
-        let newBlob = try XCTUnwrap(readGenericPassword(service: wrappedService, account: account))
-        XCTAssertNotEqual(newBlob, originalBlob)
-        let reloaded = try makeStore().loadOrCreate()
-        XCTAssertEqual(reloaded.keyID, rotated.keyID)
-        XCTAssertEqual(reloaded.key.withUnsafeBytes { Data($0) }, rotated.key.withUnsafeBytes { Data($0) })
-    }
-
     // MARK: - 7. the key round-trips through wrap -> store -> unwrap byte-for-byte
 
     func testKeyMaterialRoundTripsThroughWrapUnwrap() throws {
@@ -259,16 +240,6 @@ final class SecureEnclaveMasterKeyStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.loadOrCreate())
         // Nothing was written on either service.
         XCTAssertNil(readGenericPassword(service: legacyService, account: account))
-        XCTAssertNil(readGenericPassword(service: wrappedService, account: account))
-    }
-
-    func testRotateAlsoFallsBackOnMissingEntitlement() throws {
-        let failing = FailingKeyWrap(status: errSecMissingEntitlement)
-        let store = makeStore(wrap: failing)
-        let (key, _) = try store.rotate()
-        XCTAssertEqual(key.bitCount, 256)
-        // rotate() fell back to the software store, which wrote the raw item.
-        XCTAssertNotNil(readGenericPassword(service: legacyService, account: account))
         XCTAssertNil(readGenericPassword(service: wrappedService, account: account))
     }
 }

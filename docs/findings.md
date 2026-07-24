@@ -693,3 +693,245 @@ Security: informational, accepted trade-off. The gate drops strictly more than a
 content-aware version would, never less, so nothing that should be blocked slips
 through; the only cost is a fitting text representation the user might have expected to
 keep.
+
+### "AAD continuity" was the wrong invariant name; key-material continuity is what opens rows (2026-07-24)
+
+Detailing fix-20 (master key store hardening) surfaced an imprecise premise carried in
+both `CLAUDE.md` §6 and `docs/design.md` §6.2: text describing the feature-11 SE-wrap
+migration as preserving "AAD continuity." The AAD passed to `CryptoBox.seal`/`open` is
+`item.id.uuidString + ref.uti` (`ClipStore.swift`, the `insertRow` payload loop) -- the
+keyID is not part of any AAD, and never has been. What actually keeps an existing sealed
+row opening after a migration is byte-identical key MATERIAL: `AES.GCM.SealedBox.open`
+only needs the right key, and the AAD it checks never changed in the first place.
+
+keyID preservation still matters, for two separate reasons that have nothing to do with
+AAD: the `key_id` column has to stay truthful so fix-21's planned mismatch classification
+(is this row's stored `key_id` the key that decrypted it) means something, and both
+`CLAUDE.md` §6 and `docs/design.md` §6.2 state keyID preservation as an explicit migration
+invariant in its own right. fix-20 preserves both key bytes and keyID through every path
+(software-to-SE-wrap, legacy-to-DP-keychain, and the composite of both) and proves each
+separately -- but the two are independent invariants, not one. Naming them correctly
+matters because a future change could preserve one and silently drop the other while
+"AAD continuity" reads as satisfied either way.
+
+Files: `Sources/CopyNestCore/Storage/ClipStore.swift` (the AAD construction),
+`Sources/CopyNestCore/Security/KeychainItemEngine.swift` (byte-verify migration),
+`docs/plan/fix-20-master-key-store-hardening-detailed.md` (Current state, precision notes).
+
+Security: informational, no defect. The actual behavior was already correct (key
+material and keyID were both preserved before fix-20's detailing pass); this closes an
+imprecise description of why, so the next change doesn't reason from the wrong invariant.
+
+### The light plan's raw-only cell would have made feature-11's migration permanently unreachable (2026-07-24)
+
+`docs/plan/fix-20-master-key-store-hardening.md` (the light plan) states the factory's
+raw-only cell as "software item present and no wrapped blob -> software store." Read
+literally, that routes every machine with an existing raw key straight to
+`KeychainMasterKeyStore` and never again to `SecureEnclaveMasterKeyStore` -- the class
+that owns the entire raw-to-SE-wrap migration logic. On real hardware nothing would ever
+migrate again; the migration arm feature-11 shipped would be dead code from the moment
+fix-20 landed, on every existing install.
+
+The detailed plan (section A) assigns the raw-only cell to the SE store instead. This
+costs nothing on any hardware: SE-capable signed runs migrate as designed, and everything
+else (Intel, unsigned processes) degrades through the existing `-34018`/`errSecUnimplemented`
+fallback-status recognition to the same raw load the software store would have done. The
+light plan's actual INTENT -- committed state must never let a probe blip mint a new key --
+is preserved exactly; only the specific cell assignment was corrected.
+
+Files: `docs/plan/fix-20-master-key-store-hardening.md` (step 1, the raw-only cell as
+originally stated), `docs/plan/fix-20-master-key-store-hardening-detailed.md` (section A,
+the corrected table and the "light-plan refinement" note),
+`Sources/CopyNestCore/Security/MasterKeyStoreFactory.swift`.
+
+Security: protective, caught before landing. Had the literal light-plan wording shipped,
+every future SE-capable install with a pre-existing raw key would stay on the software
+store forever, silently losing the SE hardware-wrap protection feature-11 promised.
+
+### `.keychain(status)` no longer triggers the SE store's software fallback, and that's a deliberate tightening (2026-07-24)
+
+Before fix-20, the SE store's fallback recognition (`isSoftwareFallbackError`) was
+scoped by exclusion and could be read as covering any wrap-path error. fix-20's version
+recognizes exactly two statuses -- `errSecMissingEntitlement` and `errSecUnimplemented`,
+the two shapes that mean "this binary cannot use the permanent SE key" -- and deliberately
+does NOT match `.keychain(status)` (a Keychain-item read fault) or `.corruptItem` (a
+present-but-unparseable item). A `.keychain`/`.corruptItem` error reaching
+`loadOrCreate()`'s outer catch now propagates loud instead of falling back to a legacy
+load that could mint a NEW key over history the wrapped item still points at -- the same
+orphaning shape finding 1 closes, reachable through a different error type if the match
+had stayed broad.
+
+This is a green-step deviation from a literal reading of the light plan (which did not
+itemize the fallback-match set this precisely) rather than a correction of a stated
+decision; it tightens a boundary the light plan left implicit. Pinned by the
+fallback-matrix tests so a future broadening of the match set has to be a deliberate,
+reviewed choice.
+
+Files: `Sources/CopyNestCore/Security/SecureEnclaveMasterKeyStore.swift`
+(`isSoftwareFallbackError`), `Tests/CopyNestCoreTests/SecureEnclaveFallbackMatrixTests.swift`.
+
+Security: protective. Narrowing the fallback match set closes a door that could have let
+a transient or corrupt Keychain read silently degrade to a fresh key mint.
+
+### The migration tombstone is also written on a direct-DP create, protecting fresh signed installs too (2026-07-24)
+
+The tombstone (`<service>.dpMigrated`) was designed as a migration side effect (C decision
+5): a legacy item that moves into the data-protection keychain leaves a tombstone behind
+so a later unsigned run can tell "committed state exists here that I can't read" apart
+from "nothing here yet." fix-20's implementation also writes the tombstone on a **direct
+DP create** -- a fresh signed install that never had a legacy item at all
+(`KeychainItemEngine.create`, the DP-domain branch). Without that, a fresh signed install
+followed by an unsigned `make run` would see no tombstone, read "DP unreachable, nothing
+committed," and mint a duplicate key over a real signed installation's history -- the
+orphaning defect surfacing on a fresh-install path the migration-only design didn't cover.
+
+Green-step deviation, protective: it extends section C's stated guarantee (an unsigned
+run after ANY DP-committed state fails loud) to a case the written decision described only
+for the migration path. Pinned by
+`testSignedFreshInstallWritesToDataProtectionDomain`-adjacent coverage in
+`MasterKeyDataProtectionMigrationTests.swift`.
+
+Files: `Sources/CopyNestCore/Security/KeychainItemEngine.swift` (`create`, the DP-domain
+tombstone write), `Tests/CopyNestCoreTests/MasterKeyDataProtectionMigrationTests.swift`.
+
+Security: protective, closes a gap the written decision didn't explicitly cover.
+
+**Amended (2026-07-25), following an empirical audit.** The mechanism above was still
+incomplete: the tombstone was consulted only inside the DP `.error`-shaped arm. A
+probe-binary audit found an unsigned process's DP presence/fetch reads actually return
+`errSecItemNotFound`, which the real client maps to `.absent`, not `.error(errSecMissingEntitlement)`;
+only a DP ADD returns `-34018`. So a real unsigned run over a DP-migrated machine hit the
+`.absent` arm, which never checked the tombstone at all, and silently minted a duplicate
+key, finding 1 reborn at the DP door in production. `KeychainItemEngine.resolve()`/
+`peekAcrossDomains()` and `MasterKeyStoreFactory.combinedPresence()` now consult the
+tombstone whenever DP fails to answer `.present`, covering both the `.absent` and
+`.error`-34018 shapes; the DP-present arm also now repairs a missing tombstone
+(presence-gated). See the next entry for the full empirical writeup.
+
+### fix-20's accepted residuals, recorded so they aren't rediscovered as bugs (2026-07-24)
+
+From the detailed plan's scope fences (section F), carried here as a single dated entry
+rather than five separate ones since none is independently actionable without a new
+plan:
+
+- **Unsigned runs (`swift test`, `make run`) stay on the legacy file keychain**, where
+  `ThisDeviceOnly` accessibility is stored but not enforced. The shipping posture is the
+  signed `.app`; this is the same accepted gap feature-11 already carried for the SE wrap.
+- **Real DP-keychain acceptance is manual-pass-only.** `swift test` cannot prove real
+  securityd's behavior on the exact DP attribute dictionaries from a sandboxed signed app,
+  the real `-34018` shapes, the access-group default, or the SE+DP composite on real
+  hardware. These extend the existing feature-11 manual checklist.
+- **The tombstone discloses that a DP-migrated key exists, plus its keyID.** This is
+  metadata of the same class as today's item attributes (never key material); the keyID
+  is not a secret.
+- **A cross-domain byte mismatch is handled conservatively, not auto-healed.** If a future
+  bug ever left DP and legacy copies diverging, the migration code deletes nothing and
+  keeps legacy authoritative rather than guessing which copy is right. This code path
+  cannot arise from fix-20's own logic (nothing rewrites a committed item after section B),
+  so the conservative branch is a defensive backstop, not a known-reachable state.
+- **The duplicate-then-vanished creation cell throws loud rather than retrying.** A
+  `SecItemAdd` duplicate whose winner then disappears before the re-fetch is a
+  theoretical window, real only if something outside this code still issues production
+  deletes (nothing does, post-fix-20).
+
+Files: `docs/plan/fix-20-master-key-store-hardening-detailed.md` (section F).
+
+Security: informational. Each residual was a deliberate scope decision weighed against
+the "never mint over committed state" invariant, not an oversight; recorded here so a
+future audit doesn't re-flag them as unaddressed findings.
+
+### An unsigned process's DP presence/fetch reads return .absent, not .error: empirically probed, and it changed where the tombstone check had to live (2026-07-25)
+
+fix-20 shipped on an unverified assumption: that `errSecMissingEntitlement` (-34018) is
+what an unsigned process gets from EVERY data-protection-keychain `SecItem*` call,
+including reads. A follow-up review tested this empirically with an ad-hoc-signed probe
+binary (unsigned/dev-loop shaped, same signing posture as `swift test`/`make run`) that
+called `SecItemCopyMatching` (presence and fetch) and `SecItemAdd` against
+`kSecUseDataProtectionKeychain` items directly. The observed statuses:
+
+- DP presence check, unsigned: `errSecItemNotFound` (-25300), not `errSecMissingEntitlement`.
+- DP fetch, unsigned: `errSecItemNotFound` (-25300), same as above.
+- DP `SecItemAdd`, unsigned: `errSecMissingEntitlement` (-34018), as originally assumed.
+
+Only the ADD path matches the original assumption. `SystemKeychainItemClient.presence`/
+`fetch` map `errSecItemNotFound` to `.absent`, so an unsigned process reading a
+DP-migrated coordinate gets a clean `.absent`, never `.error`. The shipped tombstone guard
+(`KeychainItemEngine.resolve()`/`peekAcrossDomains()`, `MasterKeyStoreFactory.combinedPresence()`)
+consulted the tombstone only inside the `.error(status)`-plus-`isDataProtectionUnreachable`
+arm, which made it dead code in the exact scenario it was built for: after a signed app
+migrates an item to DP, a `make run` launch sees DP `.absent`, never reaches the tombstone
+check, and silently mints a duplicate legacy key. The next signed launch's
+`cleanupAcrossBothDomains()` then deletes that duplicate as a "stray legacy copy" once DP
+resolves again, orphaning every row sealed under it in between: finding 1 (the original
+fix-20 audit target), reborn through the DP door the fix was supposed to close.
+
+**What changed.** `resolveLegacyOnly()`/`peekLegacyOnly()` now consult the tombstone
+whenever the legacy domain is also empty, regardless of which DP shape (`.absent` or
+`.error`) got them there; `MasterKeyStoreFactory.combinedPresence()`'s `.absent` arm falls
+through to the tombstone the same way its `.error` arm already did; a tombstone presence
+read that itself returns `.error` now fails loud too (it was previously read the same as
+absent, silently). The `.error`-34018 arm is kept, not removed: it is harmless, and may be
+the real shape on some OS version this audit didn't probe. `KeychainItemEngine.create()`'s
+legacy-fallback arm also gained a defense-in-depth tombstone check before adding, closing
+the race window between a resolve-time check and a later create-time add (theoretical,
+since `resolve()` already fails loud first on every production path, but cheap to close).
+Every new/extended test scripts the `.absent` shape with NOTHING overridden on the DP
+coordinate (the fake's un-seeded default already IS `.absent`), matching the real client;
+the existing `.error`-34018 tests are kept unmodified as the secondary-shape pin.
+
+**LOW 5, same review: an unwrap failure after a successful `wrappedEngine.create` commit
+must fail loud, not fall back to software.** `SecureEnclaveMasterKeyStore.loadOrCreate()`'s
+create/migrate arm used to run `wrap.unwrap(stored.value)` INSIDE the same `do` block whose
+`catch` falls back to the software store on a capability-shaped wrap error. But by the time
+`wrappedEngine.create` has returned, the wrapped item is already durable in the Keychain;
+falling back from there mints a second, different key while the just-committed wrapped item
+sits unwrappable, and a later launch that CAN unwrap it returns the ORIGINAL key and cleans
+up the raw coordinate, orphaning everything sealed under the fallback key in between --
+finding 1 through the unwrap-error door. The unwrap (and the `validate` after it) now run
+OUTSIDE the fallback-guarded `do`/`catch`, so every unwrap failure fails loud, whether on
+the steady-state (already-wrapped) arm or the create/migrate arm; only pre-commit `wrap()`
+failures (the probe/keyCreate/wrap shapes) still fall back. `SecureEnclaveFallbackMatrixTests.
+testUnwrapFailedOnCreateArmFallsBackToSoftware` pinned the wrong direction and is flipped to
+`testUnwrapFailedAfterCreateCommitFailsLoudNoSecondMint`.
+
+Also fixed in the same pass (audit MEDIUM 3): the DEBUG-only production-Keychain guard
+(`KeychainGuard.isForbiddenTestConstruction`) only ever backed the production-identifier
+CONVENIENCE inits; the client-injecting inits both stores also expose carried no guard at
+all, so `MasterKeyStoreFactory.make(isAvailable:)` (real `SystemKeychainItemClient()` at
+production coordinates, reachable from a test) went completely unguarded -- exactly the
+finding-3 bug class fix-20 was supposed to have closed structurally. A new
+`KeychainGuard.assertNotForbidden(client:coordinates:)` fires the same DEBUG-only
+precondition whenever a REAL `SystemKeychainItemClient` meets a production coordinate under
+XCTest, now called from both client-injecting inits; `make(isAvailable:)` (which existed
+only to route around this) is deleted. Note for future verification: this guard's real
+trigger condition is unreachable under `swift test` itself, SwiftPM's own test runner does
+not set `XCTestConfigurationFilePath`/`XCTestBundlePath` in the process environment (verified
+directly this session), so the trap can only fire under `xcodebuild test`. This matches the
+plan's own stated design ("the trap itself is enforcement, deliberately untestable"); it is
+not a gap introduced by this fix.
+
+**Deferred.** The detailed plan's step 8 promised a "one metadata-only log line" on the
+`-34018`/DP-add failure path (section C, decision 4). No logging call exists yet anywhere in
+`KeychainItemEngine`/`MasterKeyStoreFactory` (grep-verified, matching the module's existing
+no-log discipline for this surface). Surfacing failures, including this log line, is fix-21's
+stated boundary (`docs/plan/fix-21-decrypt-failure-surfacing.md`); this fold does not build
+it, consistent with fix-20's own section F scope fence ("fix-21's surface, untouched").
+
+Files: `Sources/CopyNestCore/Security/KeychainItemEngine.swift` (`resolve`, `peekAcrossDomains`,
+`resolveLegacyOnly`/`peekLegacyOnly`, `create`, the new `tombstoneBlocksFallthrough`/
+`failIfTombstoned`/`repairTombstoneIfAbsent` helpers, `KeychainGuard.assertNotForbidden`),
+`Sources/CopyNestCore/Security/MasterKeyStoreFactory.swift` (`combinedPresence`,
+`legacyThenTombstonePresence`, non-optional `wrappedCoordinates`/`rawCoordinates`,
+`make(isAvailable:)` removed), `Sources/CopyNestCore/Security/MasterKeyStore.swift` and
+`SecureEnclaveMasterKeyStore.swift` (the guard call in both client-injecting inits;
+`loadOrCreate()`'s restructured commit-then-unwrap ordering),
+`Tests/CopyNestCoreTests/MasterKeyDataProtectionMigrationTests.swift`,
+`MasterKeyMigrationFailureTests.swift`, `MasterKeyFactoryErrorArmTests.swift` (the
+`.absent`-shaped twin tests), `SecureEnclaveFallbackMatrixTests.swift` (the flipped test).
+
+Security: MAJOR, protective. This closes finding 1 at the DP door for real: the shipped
+guard was dead code on the exact path (an unsigned run over a DP-migrated machine) it
+existed to protect. Every fix in this entry is a "never mint / never fork a second key"
+tightening; none weakens an existing pin except the two explicitly flipped (the LOW-5 test
+above) or extended (the crash-convergence test now also asserting tombstone repair) as part
+of this same pass.

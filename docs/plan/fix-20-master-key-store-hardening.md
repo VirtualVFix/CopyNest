@@ -1,6 +1,6 @@
 # Fix 20 · Master key store hardening
 
-**Track:** Fix  **Order:** 50  **Status:** Planned  **Depends on:** feature-11 (SE key wrap)
+**Track:** Fix  **Order:** 50  **Status:** Done (2026-07-25; committed-state-first factory, add-only creation, DP keychain migration + tombstone, corruptItem; review SHIP; SE+DP composite on the signed-app manual checklist)  **Depends on:** feature-11 (SE key wrap)
 
 ## Why
 

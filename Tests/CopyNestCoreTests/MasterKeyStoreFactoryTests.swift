@@ -9,31 +9,42 @@ import Security
 import CryptoKit
 @testable import CopyNestCore
 
-/// Factory selection (forced via the internal `make(isAvailable:)`, so the result never depends on the
-/// test host's hardware) plus the keyID/AAD-continuity cross-check at the factory boundary: a key run
-/// through a wrap -> store -> unwrap cycle still opens a `CryptoBox` payload sealed under the original
-/// keyID. Headless: the wrap is the deterministic `FakeKeyWrap`, the store uses UUID-suffixed Keychain
-/// identifiers, and a `tearDown` deletes them.
+/// Factory selection (forced via `make(client:probe:wrap:)` against the in-memory fake, so the result
+/// never depends on the test host's hardware OR touches the real Keychain -- fix-20 audit MEDIUM 3
+/// closed the bypass where a real `SystemKeychainItemClient` at production coordinates under XCTest
+/// went unguarded; `make(isAvailable:)` routed through exactly that bypass and is gone) plus the
+/// keyID/AAD-continuity cross-check at the factory boundary: a key run through a wrap -> store -> unwrap
+/// cycle still opens a `CryptoBox` payload sealed under the original keyID. Headless: the wrap is the
+/// deterministic `FakeKeyWrap`, the store uses UUID-suffixed Keychain identifiers, and a `tearDown`
+/// deletes them.
 final class MasterKeyStoreFactoryTests: XCTestCase {
     private var wrappedService = ""
+    private var rawService = ""
     private var account = ""
 
     override func setUp() {
         super.setUp()
-        wrappedService = "ai.copynest.test.wrapped.\(UUID().uuidString)"
+        let suffix = UUID().uuidString
+        wrappedService = "ai.copynest.test.wrapped.\(suffix)"
+        rawService = "ai.copynest.test.raw.\(suffix)"
         account = "primary"
     }
 
     override func tearDown() {
         deleteGenericPassword(service: wrappedService, account: account)
+        deleteGenericPassword(service: rawService, account: account)
         super.tearDown()
     }
 
     // MARK: - 1. selection
 
     func testFactorySelectsSEWhenAvailableSoftwareOtherwise() {
-        XCTAssertTrue(MasterKeyStoreFactory.make(isAvailable: true) is SecureEnclaveMasterKeyStore)
-        XCTAssertTrue(MasterKeyStoreFactory.make(isAvailable: false) is KeychainMasterKeyStore)
+        // The genuinely-fresh cell (both W and R absent): the probe is the sole decision input, forced
+        // through the fake client rather than the real Secure-Enclave capability probe.
+        XCTAssertTrue(MasterKeyStoreFactory.make(client: FakeKeychainItemClient(), probe: { true }, wrap: FakeKeyWrap())
+                      is SecureEnclaveMasterKeyStore)
+        XCTAssertTrue(MasterKeyStoreFactory.make(client: FakeKeychainItemClient(), probe: { false }, wrap: FakeKeyWrap())
+                      is KeychainMasterKeyStore)
     }
 
     // MARK: - 2. keyID/AAD continuity across the wrap boundary
@@ -44,7 +55,7 @@ final class MasterKeyStoreFactoryTests: XCTestCase {
             wrap: wrap,
             wrappedService: wrappedService,
             account: account,
-            legacy: KeychainMasterKeyStore(service: "ai.copynest.test.raw.\(UUID().uuidString)", account: account)
+            legacy: KeychainMasterKeyStore(service: rawService, account: account)
         )
 
         // Mint + wrap + store the master key.
@@ -53,10 +64,14 @@ final class MasterKeyStoreFactoryTests: XCTestCase {
         let sealed = try CryptoBox(key: key, keyID: keyID).seal(Data("payload".utf8), aad: aad)
 
         // Reopen the store: this unwraps the stored blob back to the same key + keyID.
+        // The reopen MUST carry the same test-scoped `legacy` service; its steady-state
+        // `rawEngine.cleanupAcrossBothDomains()` call would otherwise run against the production
+        // ai.copynest.MasterKey/primary item on the developer's real keychain (finding 3).
         let reopened = SecureEnclaveMasterKeyStore(
             wrap: wrap,
             wrappedService: wrappedService,
-            account: account
+            account: account,
+            legacy: KeychainMasterKeyStore(service: rawService, account: account)
         )
         let (unwrappedKey, unwrappedID) = try reopened.loadOrCreate()
         XCTAssertEqual(unwrappedID, keyID)

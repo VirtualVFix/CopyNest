@@ -82,13 +82,13 @@ What exists today, grouped by area, with the file that owns it.
 |---|---|---|
 | AES-256-GCM per-payload encryption | Shipped | `Security/CryptoBox.swift`, `Storage/ClipStore.swift` |
 | Keyed-HMAC dedupe fingerprint | Shipped (fix-16, 2026-07-24: framed v2 input, one-time amnesty for pre-fix rows) | `Security/CryptoBox.mac`, `CaptureCoordinator.fingerprintInput`, `ClipStore.insertOrBump` |
-| Keychain master key (this-device-only) | Shipped | `Security/MasterKeyStore.swift` |
+| Keychain master key (this-device-only) | Shipped (fix-20, 2026-07-24: routed through `KeychainItemEngine`; data-protection keychain preferred, legacy-file fallback + migration tombstone; add-only creation, no `rotate()`) | `Security/MasterKeyStore.swift`, `Security/KeychainItemEngine.swift`, `Security/KeychainItemClient.swift` |
 | GRDB store: capacity cap, dedupe, pin | Shipped | `Storage/ClipStore.swift`, `Storage/HistoryQuery.swift` |
 | Per-category TTL + purge | Shipped | `categoryTTLs` set the TTL; expired unpinned rows are hidden by the query gate (`HistoryQuery.recent`/`pasteRequest`) and `ClipStore.purgeExpired` runs on every capture and panel open (fix-02). fix-17: a category key missing from a decoded blob backfills from `AppSettings.default` (absence is never keep-forever), and capture's credential TTL reads the live `categoryTTLs[.credential]` instead of a hardcoded 60s. Detail: `docs/components/settings-arch.md` |
 | Decrypted preview text on rows | Shipped | `HistoryQuery.previewText` (feature-01); secret rows masked before decrypt |
 | FTS5 search over content + OCR | Shipped | in-memory trigram `Storage/SearchIndex.swift` (feature-03) + OCR payload via `Transform`-free `indexableEntries` (feature-09) |
 | SQLCipher whole-DB encryption | Planned | `prepareDatabase` no-op; `PRAGMA key` commented out |
-| Secure Enclave key wrap | Shipped | `Security/SecureEnclaveMasterKeyStore.swift` + `SecureEnclaveKeyWrap.swift` + `MasterKeyStoreFactory.swift` (ECIES wrap on SE hardware, software fallback on Intel; SE path verified manually in the signed app) |
+| Secure Enclave key wrap | Shipped (hardened by fix-20, 2026-07-24: committed-state-first factory precedence, add-only race-safe creation, `corruptItem` fails loud) | `Security/SecureEnclaveMasterKeyStore.swift` + `SecureEnclaveKeyWrap.swift` + `MasterKeyStoreFactory.swift` (ECIES wrap on SE hardware, software fallback on Intel; SE path verified manually in the signed app) |
 | Panel screen-capture opt-out (`sharingType = .none`) | Shipped | `Panel/PanelWindow.swift` |
 | Screen-recording detection | Shipped | `Security/ScreenRecordingDetector.swift` (heuristic); feeds the panel VM via AppDelegate (fix-02) |
 | Masked-while-recording mode | Shipped (feature-04) | rows, strip, pane, and peek mask + banner while recording; SCStream deliberately not used (TCC prompt); Touch ID re-reveal is feature-05 |
@@ -330,7 +330,7 @@ This encrypts the metadata columns too, not just payload bytes. Acceptance test:
 copy `clipboard.sqlite` off-device, confirm it is unreadable without the Keychain
 key. No permission. Location: `Storage/ClipStore.swift`.
 
-**Secure Enclave key wrap**: Shipped (feature-11). On Apple-silicon / T2 hardware the
+**Secure Enclave key wrap**: Shipped (feature-11, hardened by fix-20). On Apple-silicon / T2 hardware the
 256-bit master key is ECIES-wrapped (`SecKeyCreateEncryptedData`/`SecKeyCreateDecryptedData`,
 `.eciesEncryptionCofactorVariableIVX963SHA256AESGCM`) under a permanent, non-extractable
 `kSecAttrTokenIDSecureEnclave` P-256 key with `.privateKeyUsage` only (no biometric — silent
@@ -340,9 +340,23 @@ used via `MasterKeyStoreFactory`. A one-time idempotent migration lifts any exis
 re-wraps it under the SE key preserving the `keyID` (AAD unchanged, existing rows still open), then
 deletes the raw item last (crash-safe). No new entitlement (`keychain-access-groups` already ships)
 and no permission. The permanent SE key returns `-34018` from any non-signed binary, so
-`loadOrCreate()`/`rotate()` fall back to software under `swift test`/`make run`; the permanent SE
-path is verified manually in the signed app. Locations: `Security/SecureEnclaveMasterKeyStore.swift`,
-`Security/SecureEnclaveKeyWrap.swift`, `Security/MasterKeyStoreFactory.swift`.
+`loadOrCreate()` falls back to software under `swift test`/`make run`; the permanent SE
+path is verified manually in the signed app.
+
+fix-20 hardened the store and the Keychain access underneath it: `MasterKeyStoreFactory.make()` now
+checks COMMITTED Keychain state (wrapped/raw presence, both domains) before the SE capability probe,
+so a transient probe blip can no longer route to the software store and orphan already-wrapped
+history; the probe fires only in the genuinely fresh cell. Both stores drive their item through a
+shared `KeychainItemEngine` on the `KeychainItemClient` seam, which prefers the data-protection
+keychain (`ThisDeviceOnly` actually enforced there) and migrates a legacy-file item into it lazily
+(add → byte-verify read-back → delete legacy last → `<service>.dpMigrated` tombstone), so a later
+unsigned run that can't reach DP fails loud instead of minting a duplicate. Key creation is add-only
+with duplicate-refetch convergence on `errSecDuplicateItem`; `rotate()` is removed (no production
+path may overwrite a committed key item without re-encrypting first). A present-but-unparseable item
+throws `corruptItem(KeyItemCorruption)`, naming the field shape, never treated as absent. Locations:
+`Security/SecureEnclaveMasterKeyStore.swift`, `Security/SecureEnclaveKeyWrap.swift`,
+`Security/MasterKeyStoreFactory.swift`, `Security/KeychainItemClient.swift`,
+`Security/KeychainItemEngine.swift`. Detail: `docs/components/security-arch.md`.
 
 **Touch ID, lock, panic**: surfaces #8 and #9. Three pieces, Shipped (feature-05,
 extended by fix-09/fix-10/fix-24/fix-11):

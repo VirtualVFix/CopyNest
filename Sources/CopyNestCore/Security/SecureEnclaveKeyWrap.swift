@@ -31,9 +31,13 @@ public enum SecureEnclaveWrapError: Error {
     case wrapFailed(CFError?)
     case unwrapFailed(CFError?)
     case keychain(OSStatus)
+    /// A present wrapped item whose value/keyID does not parse (fix-20 section D). Never
+    /// `errSecSuccess` riding inside `.keychain`: a corrupt read is its own case, and fails loud the
+    /// same as an unwrap failure: never treated as absent, never minted over.
+    case corruptItem(KeyItemCorruption)
 }
 
-/// Production SE wrapper. Permanent P-256 key in the enclave (`.privateKeyUsage` ONLY — no
+/// Production SE wrapper. Permanent P-256 key in the enclave (`.privateKeyUsage` ONLY, no
 /// biometric, decision 2), ECIES wrap/unwrap (decision 1, probe-proven: 32 -> 113 bytes, exact
 /// round-trip). The private key material never leaves the enclave; only a token ref persists.
 public struct SecureEnclaveKeyWrap: KeyWrapping {
@@ -89,7 +93,7 @@ public struct SecureEnclaveKeyWrap: KeyWrapping {
             kSecAttrKeySizeInBits as String: 256,
             kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
             kSecPrivateKeyAttrs as String: [
-                kSecAttrIsPermanent as String: true,           // decision 3 — needs real signing (probe: -34018 otherwise)
+                kSecAttrIsPermanent as String: true,           // decision 3, needs real signing (probe: -34018 otherwise)
                 kSecAttrApplicationTag as String: applicationTag,
                 kSecAttrAccessControl as String: access
             ]
@@ -117,7 +121,7 @@ public struct SecureEnclaveKeyWrap: KeyWrapping {
     }
 }
 
-/// Availability probe (decision 4): try a TRANSIENT SE key (`isPermanent: false` — the probe path
+/// Availability probe (decision 4): try a TRANSIENT SE key (`isPermanent: false`, the probe path
 /// that works WITHOUT entitlement, so this never trips `-34018` on a capable machine) and confirm
 /// ECIES is supported. Returns false on non-SE hardware (no `setoken`) → software fallback.
 public enum SecureEnclaveProbe {
@@ -131,7 +135,7 @@ public enum SecureEnclaveProbe {
             kSecAttrKeySizeInBits as String: 256,
             kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
             kSecPrivateKeyAttrs as String: [
-                kSecAttrIsPermanent as String: false,   // transient — no persistence, no entitlement needed
+                kSecAttrIsPermanent as String: false,   // transient, no persistence, no entitlement needed
                 kSecAttrAccessControl as String: access
             ]
         ]

@@ -93,6 +93,29 @@ func writeGenericPassword(service: String, account: String, blob: Data, keyID: U
     SecItemAdd(add as CFDictionary, nil)
 }
 
+/// Plant a generic-password item whose `kSecAttrGeneric` (keyID) attribute is missing or holds
+/// non-UUID bytes: the "present but unparseable" corrupt-item shape from finding 5. `generic == nil`
+/// omits the attribute entirely (missing keyID); a non-UUID `Data` plants an unparseable keyID.
+/// The item still carries `kSecValueData`, so the store's read matches (`errSecSuccess`) and the
+/// failure is purely the keyID parse, which is exactly what today's lying error mislabels.
+func writeCorruptGenericPassword(service: String, account: String, value: Data, generic: Data?) {
+    let delete: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service,
+        kSecAttrAccount as String: account
+    ]
+    SecItemDelete(delete as CFDictionary)
+    var add: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service,
+        kSecAttrAccount as String: account,
+        kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        kSecValueData as String: value
+    ]
+    if let generic { add[kSecAttrGeneric as String] = generic }
+    SecItemAdd(add as CFDictionary, nil)
+}
+
 /// Remove a test-scoped generic-password item (teardown). Ignores `errSecItemNotFound`.
 func deleteGenericPassword(service: String, account: String) {
     let delete: [String: Any] = [

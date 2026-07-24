@@ -10,99 +10,71 @@ import CryptoKit
 
 public protocol MasterKeyStoring: Sendable {
     func loadOrCreate() throws -> (key: SymmetricKey, keyID: UUID)
-    func rotate() throws -> (key: SymmetricKey, keyID: UUID)
 }
 
+/// Software (raw-key) master-key store: the 256-bit key sits in the Keychain unwrapped. Drives its
+/// coordinate through `KeychainItemEngine`, which supplies committed-state resolution (DP-authoritative,
+/// migrating a legacy-only item into DP), race-safe add-first creation, and truthful corruption
+/// detection (fix-20 sections B/C/D); this class only maps that engine's result onto `SymmetricKey`.
 public final class KeychainMasterKeyStore: MasterKeyStoring, @unchecked Sendable {
-    private let service: String
-    private let account: String
+    private let engine: KeychainItemEngine
+    var coordinates: ItemCoordinates { engine.coordinates }
 
-    public init(service: String = "ai.copynest.MasterKey", account: String = "primary") {
-        self.service = service
-        self.account = account
+    /// Production-identifier convenience init: builds a real `SystemKeychainItemClient()`. Guarded
+    /// (DEBUG-only) against being pointed at the production Keychain item from under XCTest (fix-20
+    /// section E; finding 3), the identifiers have no default, so this can never be reached silently.
+    public init(service: String, account: String) {
+        #if DEBUG
+        precondition(!KeychainGuard.isForbiddenTestConstruction(
+            service: service, account: account, environment: ProcessInfo.processInfo.environment),
+            "KeychainMasterKeyStore constructed with a production Keychain identifier under XCTest")
+        #endif
+        self.engine = KeychainItemEngine(client: SystemKeychainItemClient(),
+                                          coordinates: ItemCoordinates(service: service, account: account))
+    }
+
+    /// Test/factory seam: an explicit client + coordinates. A fake client pointed at production-shaped
+    /// coordinates touches nothing real, so this stays unguarded for fakes; the DEBUG-only backstop
+    /// (fix-20 audit MEDIUM 3) fires only when the caller hands in a REAL `SystemKeychainItemClient` at
+    /// production coordinates under XCTest: the bypass the production-convenience init's own guard
+    /// above cannot see, since the factory reaches this init directly.
+    init(client: KeychainItemClient, coordinates: ItemCoordinates) {
+        #if DEBUG
+        KeychainGuard.assertNotForbidden(client: client, coordinates: coordinates)
+        #endif
+        self.engine = KeychainItemEngine(client: client, coordinates: coordinates)
     }
 
     public func loadOrCreate() throws -> (key: SymmetricKey, keyID: UUID) {
-        if let existing = try fetch() { return existing }
-        return try rotate()
+        do {
+            if let (record, keyID) = try engine.resolve() {
+                return (SymmetricKey(data: record.value), keyID)
+            }
+            return try createFirstKey()
+        } catch let error as KeychainEngineError {
+            throw Self.mapError(error)
+        }
     }
 
-    public func rotate() throws -> (key: SymmetricKey, keyID: UUID) {
+    private func createFirstKey() throws -> (key: SymmetricKey, keyID: UUID) {
         let key = SymmetricKey(size: .bits256)
         let keyID = UUID()
-        try store(key: key, keyID: keyID)
-        return (key, keyID)
+        let record = KeyItemRecord(value: key.withUnsafeBytes { Data($0) }, generic: Data(keyID.uuidString.utf8))
+        let stored = try engine.create(record)
+        let storedKeyID = try engine.validate(stored)
+        return (SymmetricKey(data: stored.value), storedKeyID)
     }
 
-    private func fetch() throws -> (SymmetricKey, UUID)? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnAttributes as String: true,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess,
-              let dict = item as? [String: Any],
-              let data = dict[kSecValueData as String] as? Data,
-              let generic = dict[kSecAttrGeneric as String] as? Data,
-              let idString = String(data: generic, encoding: .utf8),
-              let keyID = UUID(uuidString: idString)
-        else {
-            throw KeyError.keychainFailure(status)
-        }
-        return (SymmetricKey(data: data), keyID)
-    }
-
-    /// Read the legacy RAW master key + its keyID (the migration source for the SE store).
-    /// Thin wrapper over the private `fetch()`; returns nil if no raw item is present.
-    func fetchRaw() throws -> (key: SymmetricKey, keyID: UUID)? {
-        try fetch()
-    }
-
-    /// Delete the legacy RAW item after it has been re-wrapped (the LAST migration step).
-    /// `errSecItemNotFound` is treated as success so the migration stays idempotent.
-    func deleteRaw() throws {
-        let delete: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        let status = SecItemDelete(delete as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw KeyError.keychainFailure(status)
-        }
-    }
-
-    private func store(key: SymmetricKey, keyID: UUID) throws {
-        let delete: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        SecItemDelete(delete as CFDictionary)
-
-        let data = key.withUnsafeBytes { Data($0) }
-        let add: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrGeneric as String: Data(keyID.uuidString.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecValueData as String: data
-        ]
-        let status = SecItemAdd(add as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw KeyError.keychainFailure(status)
+    private static func mapError(_ error: KeychainEngineError) -> KeyError {
+        switch error {
+        case .status(let status): return .keychainFailure(status)
+        case .corrupt(let corruption): return .corruptItem(corruption)
         }
     }
 
     public enum KeyError: Error {
         case keychainFailure(OSStatus)
+        case corruptItem(KeyItemCorruption)
     }
 }
 #endif

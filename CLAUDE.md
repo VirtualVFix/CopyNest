@@ -240,8 +240,25 @@ managers don't capture it.
   migration preserves the `keyID` byte-for-byte, so `CryptoBox`'s AAD and every existing
   sealed row are unchanged. The permanent SE key only succeeds in the signed sandboxed
   `.app`; under `swift test`/`make run` the store falls back to software, so the SE path is
-  verified manually in the signed app. Full-database encryption (SQLCipher), which would
-  also cover the metadata columns, is a tracked follow-up.
+  verified manually in the signed app. **fix-20 hardened the Keychain access itself:** both
+  stores now read/write through a shared `KeychainItemEngine` that prefers the
+  data-protection keychain (where `ThisDeviceOnly` is actually enforced) and migrates a
+  legacy-file item into it lazily (add → byte-verify read-back → delete legacy last → write
+  a `<service>.dpMigrated` tombstone), so a later unsigned run that can't reach DP fails
+  loud instead of minting a duplicate key over migrated history. The tombstone is consulted
+  whenever DP fails to answer `.present`, not only on a DP `.error`: an empirical audit
+  (ad-hoc-signed probe binary) found an unsigned process's DP presence/fetch reads return
+  `errSecItemNotFound` (mapped to `.absent`), only a DP ADD returns `errSecMissingEntitlement`
+  (-34018), so the `.absent` arm needed the same tombstone check as `.error` (dated correction,
+  2026-07-25; the shipped mechanism at first only checked `.error`). `MasterKeyStoreFactory`
+  now picks the store from COMMITTED Keychain state before consulting the SE probe, so a
+  transient probe blip can never orphan SE-wrapped history; key creation is add-only with
+  duplicate-refetch convergence, and `rotate()` is gone (an unconditional delete-then-add
+  could destroy a key another process just committed; the planned re-key feature needs its
+  own re-encrypting two-phase API). A present-but-unparseable Keychain item now throws
+  `corruptItem` naming the field shape and is never treated as absent, never minted over.
+  Detail: `docs/components/security-arch.md`. Full-database encryption (SQLCipher), which
+  would also cover the metadata columns, is a tracked follow-up.
 - **Concealed-by-default mindset.** Provide a per-app/per-source ignore list and
   auto-expiry for stored items; default to conservative retention.
 - **PII tagging is tag-only, never redaction (feature-08, shipped).** The classifier's
