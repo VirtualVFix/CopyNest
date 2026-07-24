@@ -21,10 +21,10 @@ final class LogStoreTests: ClipStoreTestCase {
 
     // MARK: Migration
 
-    // A fresh DB reports v1/v2/v3/v4/v5 applied this launch (AppDelegate logs one line each), and
-    // the v3 app_log table is usable.
+    // A fresh DB reports v1/v2/v3/v4/v5/v6 applied this launch (AppDelegate logs one line each),
+    // and the v3 app_log table is usable.
     func testV3MigrationReportedAndTableUsable() async {
-        XCTAssertEqual(store.appliedMigrationsThisLaunch, ["v1", "v2", "v3", "v4", "v5"])
+        XCTAssertEqual(store.appliedMigrationsThisLaunch, ["v1", "v2", "v3", "v4", "v5", "v6"])
         let log = LogStore(dbQueue: store.dbQueue, policy: .debug)
         await log.append(makeEntry(message: "after migration"))
         let recent = await log.recent()

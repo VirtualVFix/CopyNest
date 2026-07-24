@@ -15,6 +15,8 @@ spec. These component docs are the detail.
 > [[permission-deferral-arch]]: the ui-15 no-launch-prompt flow: the `.accessUndecided` clipboard defer gate in `CaptureCoordinator`, the `ScreenRecordingDetector` preflight seam that moves the detector off the launch path to first panel open, the two never-suppressible `.permission` notice kinds, and the notice → deep-link → resolve loop
 > [[move-to-secure-arch]]: the feature-14 in-place reclassify (Move to Secure): the VM intent → `onMoveToSecure` closure → AppDelegate → `ClipStore.reclassifyAsCredential` seam, the no-re-encrypt rationale (AAD/HMAC/keyID byte-identical), the search-index drop, keeping the record's original expiry (fix-09), the one-way guard, and the one metadata-only `security` log line (ui-17 is the UI consumer)
 > [[paste-delivery-arch]]: the paste delivery pipeline: `PasteRequest` → `PasteCoordinator` (markers, poller self-write skip, target remembering) → `AutoPaster` ⌘V, and the fix-09 S2 ordering rule (grant checked upfront, the panel hidden via `onBeforeKeystroke` BEFORE the keystroke, `.notPermitted` keeps the panel open for the hint)
+> [[storage-arch]]: `ClipStore`/`HistoryQuery`: the schema and its migrations through v6, the fix-16 bump-based dedupe (`insertOrBump`, no more `OR REPLACE`), the v2 framed fingerprint and its one-time amnesty, the `last_seen_at` recency sort key, and the search-index ghost audit
+> [[capture-arch]]: `CaptureCoordinator`: the `handle()` detect-before-read gate pipeline, the fix-16 v2 fingerprint framing and `insertOrBump` commit, the `ClipStoring` protocol seam, and the F2b suspension-window tightening
 
 ---
 *Generated: 2026-06-27*
@@ -52,3 +54,7 @@ spec. These component docs are the detail.
 *Updated: 2026-07-05*
 *Based: docs/components/paste-delivery-arch.md (fix-09 S2 hide-before-keystroke ordering)*
 *Prompt: Add the paste-delivery-arch component doc to the index.*
+
+*Updated: 2026-07-24*
+*Based: docs/components/storage-arch.md, docs/components/capture-arch.md (fix-16 dedupe bump correctness)*
+*Prompt: Add the storage-arch and capture-arch component docs to the index, created for fix-16 (dedupe correctness: bump-based insertOrBump, v2 framed fingerprint, last_seen_at recency, migration v6).*

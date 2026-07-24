@@ -1,6 +1,6 @@
 # Fix 16 · Dedupe correctness (bump, framing, expired rows)
 
-**Track:** Fix  **Order:** 46  **Status:** Planned  **Depends on:** fix-13 (fingerprint built in the payload loop)
+**Track:** Fix  **Order:** 46  **Status:** Done (2026-07-24; insertOrBump bump dedupe, v2 framed fingerprint with amnesty, last_seen_at recency; review SHIP)  **Depends on:** fix-13 (fingerprint built in the payload loop)
 
 ## Why
 
@@ -35,6 +35,10 @@ delete-and-reinsert.
    Version the fingerprint (v2) so old rows' hashes are simply never matched
    against new-format ones (no plaintext recompute needed); note this one-time
    dedupe amnesty in the doc.
+   One-time dedupe amnesty: existing rows keep their v1 digest, so the first
+   re-copy of pre-fix content after this fix inserts a fresh row beside the old
+   one instead of bumping it; the old row ages out through its own TTL,
+   eviction, or manual delete.
 2. Replace the newest-row-only check with a store lookup by fingerprint over LIVE
    (unexpired or pinned) rows, inside one transaction:
    - live match → bump: update `last_seen_at`, refresh `expires_at` from the

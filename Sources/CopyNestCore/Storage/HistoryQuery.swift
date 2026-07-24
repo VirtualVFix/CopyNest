@@ -21,6 +21,11 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
     /// Display name for image/file clips (a screenshot's filename or a synthesized "Image.png");
     /// nil for text. Plaintext metadata, not clipboard content.
     public let fileName: String?
+    /// fix-16 C: the recency sort key (`recent()` orders by this, not `capturedAt`), so a
+    /// frequently re-copied row's displayed age agrees with its position in the list. nil default
+    /// only spares existing test fixtures; production always populates it from the NOT NULL
+    /// `last_seen_at` column.
+    public let lastSeenAt: Date?
     /// feature-17: the plain-text character count written at capture, or nil for an image-only
     /// clip or an older row. Metadata read only (the `char_count` column); never a decrypt.
     public let charCount: Int?
@@ -49,7 +54,8 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
         fileName: String? = nil,
         charCount: Int? = nil,
         maskHead: String? = nil,
-        maskTail: String? = nil
+        maskTail: String? = nil,
+        lastSeenAt: Date? = nil
     ) {
         self.id = id
         self.primaryType = primaryType
@@ -66,6 +72,7 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
         self.charCount = charCount
         self.maskHead = maskHead
         self.maskTail = maskTail
+        self.lastSeenAt = lastSeenAt
     }
 }
 
@@ -182,8 +189,8 @@ public actor HistoryQuery: RevealBypassing {
         try await dbQueue.read { db in
             var sql = """
                 SELECT items.id, primary_type, source_bundle_id, source_app_name,
-                       captured_at, expires_at, pinned, redacted, byte_size, labels_json, file_name, char_count,
-                       mask_head, mask_tail
+                       captured_at, last_seen_at, expires_at, pinned, redacted, byte_size, labels_json, file_name,
+                       char_count, mask_head, mask_tail
                   FROM items
             """
             var args: [DatabaseValueConvertible] = []
@@ -203,7 +210,9 @@ public actor HistoryQuery: RevealBypassing {
                 args.append(like)
             }
             sql += " WHERE " + conditions.joined(separator: " AND ")
-            sql += " ORDER BY pinned DESC, captured_at DESC LIMIT ?"
+            // fix-16 C: last_seen_at, not captured_at -- a bumped row surfaces first, matching the
+            // "last seen just now" age the UI now renders for it (HistoryRowView/QuickStripView).
+            sql += " ORDER BY pinned DESC, last_seen_at DESC LIMIT ?"
             args.append(limit)
 
             let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
@@ -239,7 +248,8 @@ public actor HistoryQuery: RevealBypassing {
                     fileName: row["file_name"],
                     charCount: row["char_count"],
                     maskHead: row["mask_head"],
-                    maskTail: row["mask_tail"]
+                    maskTail: row["mask_tail"],
+                    lastSeenAt: Date(timeIntervalSince1970: row["last_seen_at"])
                 )
             }
         }

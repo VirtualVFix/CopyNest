@@ -9,12 +9,22 @@ import Foundation
 import CryptoKit
 import os
 
+public enum InsertOutcome: Equatable, Sendable {
+    /// A live twin (unexpired or pinned) with the same fingerprint was bumped in place.
+    case bumped
+    /// A fresh row was inserted. `purgedExpiredTwin` is the id of the expired-unpinned
+    /// same-fingerprint row deleted in the same transaction (forward to
+    /// SearchIndexing.remove), or nil when there was no twin.
+    case inserted(purgedExpiredTwin: UUID?)
+}
+
 public protocol ClipStoring: Sendable {
-    func insert(_ item: ClipItem) async throws
-    func recentHash() async -> Data?
-    /// feature-17: refreshes `char_count`/`mask_head`/`mask_tail` alongside `last_seen_at` on a
-    /// dedupe bump, from the SAME `SecretMaskPolicy.storedFragments` call the insert path used.
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws
+    /// fix-16: the capture seam's one commit entry point. SELECT-then-branch on the incoming
+    /// item's `content_hash` twin, all inside one transaction: a live twin (unexpired or pinned)
+    /// bumps in place (identity, pin, payload ciphertext untouched); an expired-unpinned twin is
+    /// purged and replaced; no twin inserts fresh. Replaces the former `insert`/`recentHash`/
+    /// `touchLastSeen` trio so no path can destroy a row as an insert side effect.
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome
     /// Returns the evicted ids so the caller can prune the search index.
     @discardableResult
     func enforceCapacity(maxItems: Int) async throws -> [UUID]
@@ -261,7 +271,6 @@ public actor CaptureCoordinator {
         // skipped outright, so the dedupe MAC still hashes the advertised order, just without repeats.
         var refs: [ContentRef] = []
         var totalBytes = 0
-        var hashInput = Data()
         var primary: PrimaryType = .other
         var oversizedImageTypes: [String] = []
         var seenTypes: Set<String> = []
@@ -293,7 +302,6 @@ public actor CaptureCoordinator {
 
             refs.append(ContentRef(uti: type, storage: .inline(payload), byteSize: payload.count))
             totalBytes += payload.count
-            hashInput.append(payload)
             primary = Self.derivePrimaryType(current: primary, uti: type, hasText: text != nil)
         }
 
@@ -350,39 +358,31 @@ public actor CaptureCoordinator {
         // fragments themselves must be recomputed after it (see the TOCTOU note there).
         let isSecretShaped = committedType == .credential || outcome.rule == .storeMasked
 
-        // Keyed fingerprint (HMAC) rather than a bare SHA-256: the on-disk hash can't be
-        // used to confirm "was value X copied?" without the Keychain key. Dedupe is
-        // unaffected because identical content yields the same MAC under the same key.
-        // Upgrade note: this replaced an earlier bare-SHA-256 fingerprint. No database has
-        // shipped yet (pre-1.0), so there's nothing to migrate; the two schemes can't collide,
-        // meaning any old SHA-256 row simply won't dedupe against a new MAC row. If a release
-        // ships before this lands, add a one-time history clear or re-fingerprint pass instead.
-        let hashDigest = crypto.mac(hashInput)
-        let isDuplicate = await store.recentHash() == hashDigest
+        // Keyed fingerprint (HMAC) over the v2 framed input (fix-16 A): a fixed domain tag then
+        // each advertised uti/payload pair length-prefixed, so neither a split-boundary
+        // concatenation collision nor a same-bytes-different-UTI collision can MAC-collide
+        // anymore. One-time dedupe amnesty: a pre-fix row's unframed digest can never equal a v2
+        // digest, so its first re-copy simply inserts a fresh row beside it (insertOrBump sees no
+        // twin) rather than bumping; the old row ages out through its own TTL/eviction/deletion.
+        // `refs` already holds every stored representation in first-occurrence advertised order
+        // (every entry is `.inline`, since this capture path never emits `.blob`), so the
+        // fingerprint pairs are read off it directly instead of tracked in a second array.
+        let pairs: [(uti: String, payload: Data)] = refs.compactMap { ref in
+            guard case .inline(let payload) = ref.storage else { return nil }
+            return (ref.uti, payload)
+        }
+        let hashDigest = crypto.mac(Self.fingerprintInput(pairs))
 
-        // F2b fix: recompute AFTER the suspension above, from the LIVE actor settings, not
-        // before it. `updateSettings` runs on this same actor and can land while `handle()` was
-        // suspended in `recentHash()`, so a value computed earlier (pre-suspension) could carry a
-        // style the coordinator already abandoned into storage -- a partial-style fragment
-        // surviving a switch to hideAll. `text` is still the already-decoded local from above, so
-        // recomputing here costs nothing extra. It is reused by BOTH the dedupe-bump path below and
-        // the fresh-insert path, so the two can never disagree on what a re-copy would have stored
-        // under the style live right now. Written ONLY for secret-shaped rows, so a previewable
-        // row never grows new at-rest plaintext (its preview is decrypted per query, never
-        // stored); image-only or non-secret clips fall through to nil/nil.
+        // fix-16 B: with recentHash()'s suspension gone, there is no store suspension left
+        // between reading these live actor settings and the single insertOrBump write below -- a
+        // strict tightening of the former F2b window (updateSettings can still land DURING that
+        // write itself; that in-flight-write vs style-switch race is unchanged and stays covered
+        // by fix-26's launch reconcile). `text` is the already-decoded local from above, so
+        // computing this here costs nothing extra. Written ONLY for secret-shaped rows, so a
+        // previewable row never grows new at-rest plaintext (its preview is decrypted per query,
+        // never stored); image-only or non-secret clips fall through to nil/nil.
         let maskFragments: MaskFragments? = (isSecretShaped ? text : nil)
             .flatMap { SecretMaskPolicy.storedFragments(text: $0, style: settings.secretMaskStyle) }
-
-        if isDuplicate {
-            try? await store.touchLastSeen(
-                hash: hashDigest, charCount: charCount, maskHead: maskFragments?.head, maskTail: maskFragments?.tail
-            )
-            // A re-copy of the same content is still a user copy: signal it so the icon pulses
-            // and the open panel refreshes, even though no new row is added.
-            onCapture?(committedType)
-            noteSkip(.duplicate, types, app: sourceAppName)
-            return
-        }
 
         let ttl: TimeInterval?
         switch outcome.rule {
@@ -432,14 +432,17 @@ public actor CaptureCoordinator {
             maskTail: maskFragments?.tail
         )
 
-        // ONLY the insert may raise a capture failure: a throw here means the copy was lost.
+        // ONLY insertOrBump may raise a capture failure: a throw here means the copy was lost.
+        let commitOutcome: InsertOutcome
         do {
-            try await store.insert(item)
+            commitOutcome = try await store.insertOrBump(item, now: Date())
         } catch {
-            // A store write failed (disk full, read-only, crypto/key trouble): a copy is
-            // silently lost otherwise. Log the error TYPE only, never `localizedDescription`
-            // (a GRDB message can embed the SQL and bound arguments, i.e. payload). For the
-            // SQLite result code, ClipStore (which owns GRDB) is the place to add it.
+            // A store write failed (disk full, read-only, crypto/key trouble), or (fix-16 B step
+            // 6) a UNIQUE content_hash conflict the SELECT-then-INSERT inside insertOrBump cannot
+            // itself resolve -- both destroy nothing and must not be swallowed. Log the error TYPE
+            // only, never `localizedDescription` (a GRDB message can embed the SQL and bound
+            // arguments, i.e. payload). For the SQLite result code, ClipStore (which owns GRDB) is
+            // the place to add it.
             Self.log.error("store write failed: \(String(describing: type(of: error)), privacy: .public)")
             // A copy was accepted then lost to an infrastructure failure: surface it (req-4)
             // so the user isn't left thinking it was captured. Types only, never content -- and
@@ -448,6 +451,28 @@ public actor CaptureCoordinator {
             // once the read phase is over).
             noteFailure(.storeWriteFailed, types)
             return
+        }
+
+        switch commitOutcome {
+        case .bumped:
+            // A re-copy of the same content is still a user copy: signal it so the icon pulses
+            // and the open panel refreshes, even though no new row is added. No index add (the
+            // row's entry already exists and a per-id upsert would be idempotent anyway), no
+            // maintenance, no OCR -- the existing row was already fully processed on its own
+            // capture.
+            onCapture?(committedType)
+            noteSkip(.duplicate, types, app: sourceAppName)
+            return
+        case .inserted(let purgedExpiredTwin):
+            if let twinID = purgedExpiredTwin {
+                // The twin's row (and ciphertext) is already gone -- insertOrBump deleted it in
+                // the same transaction as this insert. Forward its id to the index BEFORE the
+                // fresh row's add below (fix-16 D): a ghost is decrypted text lingering for a
+                // dead id, and ordering this first closes that window immediately rather than
+                // waiting for the next purge cadence. SearchIndexing.remove never throws, so this
+                // cannot fail the capture.
+                await indexer?.remove(ids: [twinID])
+            }
         }
 
         // Past this point the row IS stored. Everything below is best-effort housekeeping on a
@@ -548,6 +573,34 @@ public actor CaptureCoordinator {
         if uti == PasteboardUTI.url { return .link }
         if hasText, current == .other { return .text }
         return current
+    }
+
+    /// fix-16 A: the v2 dedupe-fingerprint input, framed so no byte can be read as belonging to
+    /// two different field boundaries: a fixed 14-byte ASCII domain tag, then each advertised
+    /// uti/payload pair as `be64(len(uti)) || utf8(uti) || be64(len(payload)) || payload`, in
+    /// first-occurrence advertised order (mirrors the `seenTypes` discipline in `handle()`). The
+    /// tag also domain-separates every v2 digest from the earlier unframed-concatenation scheme
+    /// (the one-time amnesty; see `handle()`'s fingerprint comment). Pure and static: no crypto
+    /// key, no I/O, unit-testable with fixed byte literals.
+    static func fingerprintInput(_ pairs: [(uti: String, payload: Data)]) -> Data {
+        var input = Data("copynest.fp.v2".utf8)
+        for pair in pairs {
+            let utiBytes = Data(pair.uti.utf8)
+            input.append(be64(UInt64(utiBytes.count)))
+            input.append(utiBytes)
+            input.append(be64(UInt64(pair.payload.count)))
+            input.append(pair.payload)
+        }
+        return input
+    }
+
+    /// Fixed-width 8-byte big-endian length prefix: no continuation-bit state, constant cost at
+    /// clip sizes, and paired with the length-prefixing above makes the encoding injective. Wire
+    /// order is explicit (both shipping architectures are little-endian) so the digest is a
+    /// property of the format, never of host memory order.
+    private static func be64(_ value: UInt64) -> Data {
+        var be = value.bigEndian
+        return Data(bytes: &be, count: MemoryLayout<UInt64>.size)
     }
 
     /// The clip's display name with extension. A watched-folder screenshot keeps its real

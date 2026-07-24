@@ -402,14 +402,17 @@ private actor FakeStore: ClipStoring {
     /// feature-09: records the recognized text attached to each row, so the relay test can
     /// prove a screenshot funneled through `handle` ran OCR and attached its text.
     private(set) var ocrAttaches: [(id: UUID, text: String)] = []
-    private var lastHash: Data?
+    /// content_hash twin table, so a same-fingerprint re-copy bumps instead of re-inserting --
+    /// fix-16 moved dedupe from the coordinator into insertOrBump, so this fake must reproduce it
+    /// for `testSameBytesViaPasteboardThenDiskAreDedupedByHash`. No expiry/pin tracking: nothing
+    /// in this file exercises the expired-twin purge arm.
+    private var rows: Set<Data> = []
 
-    func insert(_ item: ClipItem) async throws {
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome {
+        guard rows.insert(item.contentHash).inserted else { return .bumped }
         captured.append(item)
-        lastHash = item.contentHash
+        return .inserted(purgedExpiredTwin: nil)
     }
-    func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {

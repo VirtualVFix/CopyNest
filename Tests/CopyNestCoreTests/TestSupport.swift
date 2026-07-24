@@ -93,6 +93,28 @@ final class ResolveRecorder: @unchecked Sendable {
     }
 }
 
+/// Thread-safe recorder for the `[String]` UTI-list argument a `@Sendable` capture callback
+/// forwards (onSkip / onFailure carry the advertised types, metadata only). Lets a test prove no
+/// clipboard content rode along in the type list. Same box pattern as `SkipRecorder`.
+final class TypeListRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [[String]] = []
+
+    func record(_ types: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.append(types)
+    }
+
+    var lists: [[String]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    var last: [String]? { lists.last }
+}
+
 /// Thread-safe recorder for the `@Sendable` `ScreenshotWatcher.onNotice` callback.
 final class NoticeRecorder: @unchecked Sendable {
     private let lock = NSLock()

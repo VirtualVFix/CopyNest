@@ -110,83 +110,164 @@ public final class ClipStore: ClipStoring {
                 t.add(column: "mask_tail", .text)
             }
         }
+        // v6: fix-16 C -- both hot recency queries (recent()'s ORDER BY, enforceCapacity's ORDER
+        // BY) now read last_seen_at instead of captured_at, and v1 set the precedent by indexing
+        // captured_at. Index-only: rewrites no rows, adds no column.
+        migrator.registerMigration("v6") { db in
+            try db.create(index: "items_last_seen_at_idx", on: "items", columns: ["last_seen_at"])
+        }
         // Capture which identifiers actually ran this launch so AppDelegate can emit a one-line
         // "Database migrated (vN)". DatabaseMigrator does not surface "what I just ran", so diff the
         // applied set across migrate(). `appliedIdentifiers` order is not registration order, so we
         // filter our own ordered list to log newly-applied migrations in registration order.
-        let registered = ["v1", "v2", "v3", "v4", "v5"]
+        let registered = ["v1", "v2", "v3", "v4", "v5", "v6"]
         let before = try dbQueue.read { try Set(migrator.appliedIdentifiers($0)) }
         try migrator.migrate(dbQueue)
         let after = try dbQueue.read { try Set(migrator.appliedIdentifiers($0)) }
         return registered.filter { after.contains($0) && !before.contains($0) }
     }
 
+    /// Plain-INSERT primitive. Public because tests seed fixtures through it directly; it is
+    /// deliberately NOT on `ClipStoring` (fix-16 B) so the capture seam has exactly one commit
+    /// entry point, `insertOrBump`. No `OR REPLACE`: a `content_hash` collision must throw
+    /// (`DatabaseError`/`SQLITE_CONSTRAINT`), never silently destroy the existing row.
     public func insert(_ item: ClipItem) async throws {
         try await dbQueue.write { db in
-            let labelsJSON = String(
-                data: try JSONEncoder().encode(item.classifierLabels.map(\.rawValue).sorted()),
-                encoding: .utf8
-            ) ?? "[]"
+            try self.insertRow(item, in: db)
+        }
+    }
 
-            try db.execute(sql: """
-                INSERT OR REPLACE INTO items
-                (id, captured_at, last_seen_at, expires_at, primary_type, source_bundle_id, source_app_name,
-                 source_device, pinned, redacted, byte_size, content_hash, labels_json, key_id, cloud_state, file_name,
-                 char_count, mask_head, mask_tail)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [
-                    item.id.uuidString,
-                    item.capturedAt.timeIntervalSince1970,
-                    item.capturedAt.timeIntervalSince1970,
-                    item.expiresAt?.timeIntervalSince1970,
-                    item.primaryType.rawValue,
-                    item.sourceBundleID,
-                    item.sourceAppName,
-                    item.sourceDevice.rawValue,
-                    item.pinned,
-                    item.redacted,
-                    item.byteSize,
-                    item.contentHash,
-                    labelsJSON,
-                    item.encryption.keyID.uuidString,
-                    item.cloudSyncState.rawValue,
-                    item.fileName,
-                    item.charCount,
-                    item.maskHead,
-                    item.maskTail
-                ])
+    /// The row + payloads INSERT, shared by `insert(_:)` and every arm of `insertOrBump` that
+    /// stores a fresh row, so the two statements cannot drift. Runs inside the caller's write
+    /// transaction.
+    private func insertRow(_ item: ClipItem, in db: Database) throws {
+        let labelsJSON = String(
+            data: try JSONEncoder().encode(item.classifierLabels.map(\.rawValue).sorted()),
+            encoding: .utf8
+        ) ?? "[]"
 
-            for ref in item.contentRefs {
-                switch ref.storage {
-                case .inline(let plaintext):
-                    let aad = Data(item.id.uuidString.utf8) + Data(ref.uti.utf8)
-                    let sealed = try self.crypto.seal(plaintext, aad: aad)
-                    try db.execute(sql: """
-                        INSERT INTO payloads (item_id, uti, byte_size, ciphertext, blob_path, nonce, tag)
-                        VALUES (?, ?, ?, ?, NULL, ?, ?)
-                        """, arguments: [
-                            item.id.uuidString,
-                            ref.uti,
-                            ref.byteSize,
-                            sealed.ciphertext,
-                            sealed.nonce,
-                            sealed.tag
-                        ])
-                case .blob(let url):
-                    // v0.1: external blob path is stored unencrypted. CaptureCoordinator
-                    // currently only emits .inline refs, so this path is unused; left wired
-                    // for future large-file storage that will get its own encryption scheme.
-                    try db.execute(sql: """
-                        INSERT INTO payloads (item_id, uti, byte_size, ciphertext, blob_path, nonce, tag)
-                        VALUES (?, ?, ?, NULL, ?, NULL, NULL)
-                        """, arguments: [
-                            item.id.uuidString,
-                            ref.uti,
-                            ref.byteSize,
-                            url.path
-                        ])
-                }
+        try db.execute(sql: """
+            INSERT INTO items
+            (id, captured_at, last_seen_at, expires_at, primary_type, source_bundle_id, source_app_name,
+             source_device, pinned, redacted, byte_size, content_hash, labels_json, key_id, cloud_state, file_name,
+             char_count, mask_head, mask_tail)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [
+                item.id.uuidString,
+                item.capturedAt.timeIntervalSince1970,
+                item.capturedAt.timeIntervalSince1970,
+                item.expiresAt?.timeIntervalSince1970,
+                item.primaryType.rawValue,
+                item.sourceBundleID,
+                item.sourceAppName,
+                item.sourceDevice.rawValue,
+                item.pinned,
+                item.redacted,
+                item.byteSize,
+                item.contentHash,
+                labelsJSON,
+                item.encryption.keyID.uuidString,
+                item.cloudSyncState.rawValue,
+                item.fileName,
+                item.charCount,
+                item.maskHead,
+                item.maskTail
+            ])
+
+        for ref in item.contentRefs {
+            switch ref.storage {
+            case .inline(let plaintext):
+                let aad = Data(item.id.uuidString.utf8) + Data(ref.uti.utf8)
+                let sealed = try self.crypto.seal(plaintext, aad: aad)
+                try db.execute(sql: """
+                    INSERT INTO payloads (item_id, uti, byte_size, ciphertext, blob_path, nonce, tag)
+                    VALUES (?, ?, ?, ?, NULL, ?, ?)
+                    """, arguments: [
+                        item.id.uuidString,
+                        ref.uti,
+                        ref.byteSize,
+                        sealed.ciphertext,
+                        sealed.nonce,
+                        sealed.tag
+                    ])
+            case .blob(let url):
+                // v0.1: external blob path is stored unencrypted. CaptureCoordinator
+                // currently only emits .inline refs, so this path is unused; left wired
+                // for future large-file storage that will get its own encryption scheme.
+                try db.execute(sql: """
+                    INSERT INTO payloads (item_id, uti, byte_size, ciphertext, blob_path, nonce, tag)
+                    VALUES (?, ?, ?, NULL, ?, NULL, NULL)
+                    """, arguments: [
+                        item.id.uuidString,
+                        ref.uti,
+                        ref.byteSize,
+                        url.path
+                    ])
             }
+        }
+    }
+
+    /// fix-16 B: the capture seam's one commit entry point, replacing `insert`/`recentHash`/
+    /// `touchLastSeen`. One `dbQueue.write` transaction: SELECT the twin by `content_hash` (the
+    /// UNIQUE column guarantees at most one), then branch on its liveness.
+    public func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome {
+        try await dbQueue.write { db in
+            guard let twin = try Row.fetchOne(
+                db,
+                sql: "SELECT id, pinned, expires_at FROM items WHERE content_hash = ?",
+                arguments: [item.contentHash]
+            ) else {
+                try self.insertRow(item, in: db)
+                return .inserted(purgedExpiredTwin: nil)
+            }
+
+            let twinID: String = twin["id"]
+            let twinPinned: Bool = twin["pinned"]
+            let twinExpiresAt: Double? = twin["expires_at"]
+            // Same liveness semantics as HistoryQuery.notExpiredCondition (pinned OR no expiry OR
+            // expiry still >= now); the SQL literal can't be reused directly since this three-way
+            // branch (live twin / expired twin / no twin) needs the row's content either way, not
+            // a filtered SELECT. Pinned exempts a past-expiry twin: pinning is the keep-past-TTL
+            // override everywhere else in the app, so a bump honors it here too.
+            let twinIsLive = twinPinned || (twinExpiresAt.map { $0 >= now.timeIntervalSince1970 } ?? true)
+
+            if twinIsLive {
+                // Bump in place. NOT touched: id, captured_at, pinned, primary_type, redacted,
+                // labels_json, source_*, byte_size, content_hash, key_id, file_name, and every
+                // payload row -- a pinned secret re-copied later must never come back unpinned
+                // (CLAUDE.md §6), and a re-seal would draw a fresh nonce, so the ciphertext must
+                // stay byte-identical. Refresh ONLY last_seen_at (the injected `now`, never
+                // `Date()`, for determinism), expires_at (the incoming capture's CURRENT category
+                // TTL -- this deliberately overwrites a per-row custom `setExpiry` TTL: a re-copy
+                // is a fresh capture event that keeps identity but carries the category TTL), and
+                // the feature-17 mask columns (the same values a fresh insert would have written
+                // for this re-copy, R3.1 -- nil fragments under `.hideAll` purge-by-bump). Same
+                // overwrite, less-disclosure direction: a manually-secured row (feature-14)
+                // re-copied once its content classifies non-secret gets its mask columns
+                // overwritten by those incoming (empty) values too.
+                try db.execute(sql: """
+                    UPDATE items SET last_seen_at = ?, expires_at = ?,
+                           char_count = ?, mask_head = ?, mask_tail = ?
+                     WHERE id = ?
+                    """, arguments: [
+                        now.timeIntervalSince1970,
+                        item.expiresAt?.timeIntervalSince1970,
+                        item.charCount,
+                        item.maskHead,
+                        item.maskTail,
+                        twinID
+                    ])
+                return .bumped
+            }
+
+            // Expired and unpinned: dead weight, not a keep-past-TTL row. Purge it through the
+            // shared delete primitive (payloads cascade) and insert the fresh copy in the SAME
+            // transaction, so the caller-visible outcome is atomic: never a moment with both rows
+            // present, or neither. `deletedIDs.first` is the twin's id, forwarded so the caller
+            // can drop it from the search index.
+            let deletedIDs = try Self.deleteItems(ids: [twinID], in: db)
+            try self.insertRow(item, in: db)
+            return .inserted(purgedExpiredTwin: deletedIDs.first)
         }
     }
 
@@ -235,30 +316,6 @@ public final class ClipStore: ClipStoring {
         }
     }
 
-    public func recentHash() async -> Data? {
-        try? await dbQueue.read { db in
-            try Data.fetchOne(db, sql: "SELECT content_hash FROM items ORDER BY captured_at DESC LIMIT 1")
-        }
-    }
-
-    /// feature-17 R3.1: a dedupe bump refreshes `char_count`/`mask_head`/`mask_tail` alongside
-    /// `last_seen_at`, from the SAME `SecretMaskPolicy.storedFragments` call the capture path
-    /// used for this re-copy. A bump under `.hideAll` writes NULLs (purge-by-bump, since the
-    /// caller's fragments are nil under that style); a bump under a partial style backfills or
-    /// refreshes to the current style's guard-legal output. Accepted edge case: a row the user
-    /// manually escalated to Secure (feature-14) while its CONTENT still classifies non-secret
-    /// gets its mask columns NULLed on a later bump of identical content (the incoming re-copy
-    /// computes non-secret-shaped at the capture side, R2.3) -- the failure direction is LESS
-    /// disclosure (hide-all render), so this is accepted with no special case.
-    public func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {
-        try await dbQueue.write { db in
-            try db.execute(
-                sql: "UPDATE items SET last_seen_at = ?, char_count = ?, mask_head = ?, mask_tail = ? WHERE content_hash = ?",
-                arguments: [Date().timeIntervalSince1970, charCount, maskHead, maskTail, hash]
-            )
-        }
-    }
-
     /// feature-17 R4: purge every stored partial-identification fragment when the user switches
     /// the mask style back to `.hideAll` (`SecretMaskPolicy.purgesStoredFragments` gates the
     /// call). Leaves `char_count` and `primary_type` untouched; a later capture or bump under a
@@ -290,9 +347,11 @@ public final class ClipStore: ClipStoring {
                 db, sql: "SELECT COUNT(*) FROM items WHERE pinned = 0"
             ) ?? 0
             guard unpinnedCount > maxItems else { return [] }
+            // fix-16 C: order by last_seen_at, not captured_at -- a frequently re-copied (bumped)
+            // row is never evicted as "oldest"; the row that goes is the one least recently SEEN.
             let ids = try String.fetchAll(
                 db,
-                sql: "SELECT id FROM items WHERE pinned = 0 ORDER BY captured_at ASC LIMIT ?",
+                sql: "SELECT id FROM items WHERE pinned = 0 ORDER BY last_seen_at ASC LIMIT ?",
                 arguments: [unpinnedCount - maxItems]
             )
             return try Self.deleteItems(ids: ids, in: db)

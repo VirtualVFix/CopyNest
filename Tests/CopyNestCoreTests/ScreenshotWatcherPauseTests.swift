@@ -171,14 +171,11 @@ final class ScreenshotWatcherPauseTests: XCTestCase {
 
 private actor FakeStore: ClipStoring {
     private(set) var captured: [ClipItem] = []
-    private var lastHash: Data?
 
-    func insert(_ item: ClipItem) async throws {
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome {
         captured.append(item)
-        lastHash = item.contentHash
+        return .inserted(purgedExpiredTwin: nil)
     }
-    func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { false }

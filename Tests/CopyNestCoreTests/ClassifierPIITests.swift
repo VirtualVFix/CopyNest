@@ -284,16 +284,13 @@ private actor FakeStore: ClipStoring {
     private(set) var insertedCount = 0
     private(set) var lastPrimaryType: PrimaryType?
     private(set) var lastExpiresAt: Date??
-    private var lastHash: Data?
 
-    func insert(_ item: ClipItem) async throws {
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome {
         insertedCount += 1
         lastPrimaryType = item.primaryType
         lastExpiresAt = item.expiresAt
-        lastHash = item.contentHash
+        return .inserted(purgedExpiredTwin: nil)
     }
-    func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }

@@ -365,3 +365,108 @@ Files: `Sources/CopyNestCore/Capture/PasteboardPoller.swift`,
 Security: informational, and if anything the safer direction: the stop()-stays-paused
 edge means a hypothetical restart can never accidentally un-pause, and the
 double-resume edge only ever drops a clip, never captures one it shouldn't.
+
+### `ClipStore.deleteAll(preservePinned:)` has no callers and returns no ids (2026-07-24)
+
+fix-16's search-index ghost audit (step D) confirmed every current removal path
+forwards its deleted ids to `SearchIndexing.remove`, EXCEPT `deleteAll`, which has
+no call sites today (Clear History is not wired yet) and returns `Void`. Whichever
+plan wires a Clear History action must either change the signature to return the
+deleted ids (mirroring `enforceCapacity`/`purgeExpired`) or have the caller wipe the
+whole in-memory index outright. Either is fine; silently deleting rows without
+pruning the index would leave every cleared row's plaintext still matchable by
+search until the next lock.
+
+Files: `Sources/CopyNestCore/Storage/ClipStore.swift` (`deleteAll`).
+
+Security: informational, forward-looking. Not a live leak today (no caller), but a
+trap for whichever plan wires Clear History.
+
+### `last_seen_at` was write-only since schema v1; fix-16 makes it load-bearing (2026-07-24)
+
+The `last_seen_at` column has existed since the v1 migration and was written on
+every insert (equal to `captured_at`) and by the now-removed `touchLastSeen`, but
+until fix-16 nothing ever read it: `recent()` sorted by `captured_at`, and
+`enforceCapacity` evicted by `captured_at` too. fix-16 C is the first code to
+depend on the column's values being correct. There's no known way it could have
+drifted pre-fix-16 (it was always set in lockstep with `captured_at` or by
+`touchLastSeen`), but it's worth remembering that a column that used to be inert
+now directly drives sort order and eviction.
+
+Files: `Sources/CopyNestCore/Storage/ClipStore.swift`, `Sources/CopyNestCore/Storage/HistoryQuery.swift`.
+
+Security: none. Correctness/observability note only.
+
+### A dedupe bump overwrites a per-row custom TTL set via ui-07 Set TTL (2026-07-24)
+
+fix-16 B's bump arm refreshes a live twin's `expires_at` from the INCOMING
+capture's current category TTL, not from whatever `expires_at` the row already
+had. So if a user sets a custom per-row TTL through ui-07's Set TTL action
+(`ClipStore.setExpiry`) and later re-copies the same content, the bump silently
+overwrites that custom TTL with the category default. This is a decided
+semantic, not an oversight: a re-copy is treated as a fresh capture event that
+keeps identity but carries the category TTL, the same rule fix-09 already applies
+to Move to Secure's `expires_at` handling. Pinned by
+`testBumpOverwritesPerRowCustomTTL`. If the owner ever wants
+preserve-custom-TTL-on-bump instead, that's a follow-up toggle, not a defect in
+this fix.
+
+Files: `Sources/CopyNestCore/Storage/ClipStore.swift` (`insertOrBump`),
+`Tests/CopyNestCoreTests/ClipStoreInsertOrBumpTests.swift`.
+
+Security: none, a retention-policy decision. Worth flagging since it can surprise
+a user: "I set a 30-day TTL, then re-copied it, and it reset to the default."
+
+### Expired-but-unpurged rows keep search-index entries until a purge cadence runs (2026-07-24)
+
+fix-16's search-index ghost audit (step D) found this pre-existing and accepted,
+not something the fix needs to close: a row that expires between purge cadences
+(capture and panel open) still has an in-memory search-index entry for its text,
+even though `HistoryQuery.recent`/`pasteRequest`/`fullPreview` all gate visibility
+on `notExpiredCondition` and would hide it from every read surface regardless. The
+index contract is "narrows, never adds" (an index hit can only ever rule a row IN;
+the visible-row query is what actually decides), so nothing is disclosed: a search
+hit on an expired row still fails the same expiry gate before any content reaches
+the UI. Recorded so a future pass doesn't mistake this window for a ghost fix-16
+was supposed to close.
+
+Files: `Sources/CopyNestCore/Storage/SearchIndex.swift`,
+`Sources/CopyNestCore/Storage/HistoryQuery.swift` (`notExpiredCondition`).
+
+Security: none, by design. The visible-row query is the real disclosure boundary,
+not the index.
+
+### `attachOCRText`'s `INSERT OR REPLACE` is not a fix-16 destroy hazard (2026-07-24)
+
+fix-16 removed `INSERT OR REPLACE` from the `items` table because a `content_hash`
+collision there could silently destroy an unrelated existing row. `ClipStore.attachOCRText`
+still uses `INSERT OR REPLACE INTO payloads` on the `(item_id, uti)` primary key, but
+that targets a derived payload row of the SAME item (the OCR text of an image already
+in the table), not a different item's row: at most it replaces its own prior OCR-attach
+attempt, and the per-id search-index upsert downstream is already delete-then-insert, so
+there's no ghost either way. Recorded so fix-16's "no `OR REPLACE`" rule isn't reflexively
+applied here in some future pass; it was audited during fix-16 and is fine as-is.
+
+Files: `Sources/CopyNestCore/Storage/ClipStore.swift` (`attachOCRText`).
+
+Security: none. Confirms an existing pattern is safe; changes nothing.
+
+### A dedupe bump never escalates a previewable row's classification, even after a classifier upgrade (2026-07-24)
+
+fix-16's bump arm deliberately never touches `primary_type`, `redacted`, or
+`labels_json`, so a row stored previewable by an older classifier keeps its
+previewable label, keeps its index entry, and only gets a `.text`-category TTL
+refresh when the same content is re-copied after a classifier upgrade (fix-18's
+entropy detection is queued). The fix-18 plan must decide whether a
+more-protective incoming classification should escalate the row on bump, or
+whether the current behavior is accepted and documented as-is. Pinned today by
+`testBumpLeavesEveryImmutableColumnUntouched`; the less-disclosure mirror (a
+secured row's mask columns NULLed by bump) is already documented.
+
+Files: `Sources/CopyNestCore/Storage/ClipStore.swift` (`insertOrBump`),
+`Tests/CopyNestCoreTests/ClipStoreInsertOrBumpTests.swift`.
+
+Security: informational, forward-looking. Not a live leak today (the fix-18
+entropy detector doesn't exist yet), but the reason fix-18 must decide the
+escalate-on-bump question explicitly rather than silently inheriting fix-16's
+accept-and-document choice.

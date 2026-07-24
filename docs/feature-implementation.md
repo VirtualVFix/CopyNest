@@ -80,7 +80,7 @@ What exists today, grouped by area, with the file that owns it.
 | Feature | Status | Location |
 |---|---|---|
 | AES-256-GCM per-payload encryption | Shipped | `Security/CryptoBox.swift`, `Storage/ClipStore.swift` |
-| Keyed-HMAC dedupe fingerprint | Shipped | `Security/CryptoBox.mac`, `ClipStore.recentHash` |
+| Keyed-HMAC dedupe fingerprint | Shipped (fix-16, 2026-07-24: framed v2 input, one-time amnesty for pre-fix rows) | `Security/CryptoBox.mac`, `CaptureCoordinator.fingerprintInput`, `ClipStore.insertOrBump` |
 | Keychain master key (this-device-only) | Shipped | `Security/MasterKeyStore.swift` |
 | GRDB store: capacity cap, dedupe, pin | Shipped | `Storage/ClipStore.swift`, `Storage/HistoryQuery.swift` |
 | Per-category TTL + purge | Shipped | `categoryTTLs` set the TTL; expired unpinned rows are hidden by the query gate (`HistoryQuery.recent`/`pasteRequest`) and `ClipStore.purgeExpired` runs on every capture and panel open (fix-02) |
@@ -812,3 +812,7 @@ A suggested order that respects dependencies. Each step is independently shippab
 *Updated: 2026-07-23*
 *Based: fix-15 (Sources/CopyNestApp/AppDelegate.swift, Sources/CopyNestCore/Capture/PasteboardPoller.swift, Sources/CopyNestCore/Capture/ScreenshotWatcher.swift), docs/plan/fix-15-pause-semantics.md*
 *Prompt: Add the Pause / resume capture row to area A: pause is now one consent boundary over both the poller and the folder watch (PasteboardPoller.setPaused / ScreenshotWatcher.setPaused), and togglePause drives both from a single Task, replacing the stop/start Task pair that could leave pause unable to resume.*
+
+*Updated: 2026-07-24*
+*Based: fix-16 (Sources/CopyNestCore/Storage/ClipStore.swift, Sources/CopyNestCore/Capture/CaptureCoordinator.swift, Sources/CopyNestCore/Storage/HistoryQuery.swift), docs/plan/fix-16-dedupe-bump-correctness(-detailed).md*
+*Prompt: Correct the Keyed-HMAC dedupe fingerprint row: `ClipStore.recentHash` no longer exists, replaced by `insertOrBump` (bump-or-purge-and-insert, no `OR REPLACE`) and the v2 framed fingerprint (`CaptureCoordinator.fingerprintInput`).*

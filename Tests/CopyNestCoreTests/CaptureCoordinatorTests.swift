@@ -6,6 +6,7 @@
 #if canImport(AppKit)
 import XCTest
 import CryptoKit
+import GRDB
 @testable import CopyNestCore
 
 final class CaptureCoordinatorTests: XCTestCase {
@@ -104,8 +105,10 @@ final class CaptureCoordinatorTests: XCTestCase {
                                       data: [PasteboardUTI.utf8PlainText: payload])
 
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
-        let storedHash = await store.recentHash()
-        XCTAssertEqual(storedHash, crypto.mac(payload), "stored fingerprint must be the keyed MAC, not a bare hash")
+        let storedHash = await store.lastInsertedItem?.contentHash
+        XCTAssertEqual(storedHash,
+                       crypto.mac(CaptureCoordinator.fingerprintInput([(uti: PasteboardUTI.utf8PlainText, payload: payload)])),
+                       "stored fingerprint must be the keyed MAC of the framed v2 input, not a bare hash")
 
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
         let inserted = await store.insertedCount
@@ -126,7 +129,7 @@ final class CaptureCoordinatorTests: XCTestCase {
         )
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
         let ops = await store.ops
-        XCTAssertEqual(ops, ["insert", "purgeExpired", "enforceCapacity"],
+        XCTAssertEqual(ops, ["insertOrBump", "purgeExpired", "enforceCapacity"],
                        "purge must run on every successful capture, before capacity eviction")
     }
 
@@ -1413,8 +1416,8 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertNil(item?.maskTail)
     }
 
-    // Dedupe-bump refresh: a second identical copy under a partial style backfills the SAME
-    // storedFragments the fresh-insert path would have written, via touchLastSeen.
+    // Dedupe-bump refresh: a second identical copy under a partial style hands the SAME
+    // storedFragments the fresh-insert path would have written to insertOrBump on the bump.
     func testDedupeBumpUnderPartialStyleRefreshesMaskColumns() async {
         var settings = AppSettings.default
         settings.secretMaskStyle = .showHead
@@ -1430,11 +1433,11 @@ final class CaptureCoordinatorTests: XCTestCase {
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil) // dedupe bump
 
-        let calls = await store.touchLastSeenCalls
-        XCTAssertEqual(calls.count, 1, "precondition: the second copy deduped, not re-inserted")
-        XCTAssertEqual(calls.first?.charCount, token.count)
-        XCTAssertEqual(calls.first?.maskHead, "ghp_", "n>=16 backfills the retroactive superset head")
-        XCTAssertEqual(calls.first?.maskTail, "CCCC")
+        let bumps = await store.bumpedItems
+        XCTAssertEqual(bumps.count, 1, "precondition: the second copy deduped (bumped), not re-inserted")
+        XCTAssertEqual(bumps.first?.charCount, token.count)
+        XCTAssertEqual(bumps.first?.maskHead, "ghp_", "n>=16 backfills the retroactive superset head")
+        XCTAssertEqual(bumps.first?.maskTail, "CCCC")
     }
 
     // A second copy under hideAll NULLs any fragment the bump would otherwise carry (there is
@@ -1453,27 +1456,26 @@ final class CaptureCoordinatorTests: XCTestCase {
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
         await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
 
-        let calls = await store.touchLastSeenCalls
-        XCTAssertEqual(calls.count, 1)
-        XCTAssertNil(calls.first?.maskHead)
-        XCTAssertNil(calls.first?.maskTail)
+        let bumps = await store.bumpedItems
+        XCTAssertEqual(bumps.count, 1)
+        XCTAssertNil(bumps.first?.maskHead)
+        XCTAssertNil(bumps.first?.maskTail)
     }
 
-    // F2b: a style-switch TOCTOU. `handle()` used to compute `maskFragments` from the
-    // actor's settings BEFORE the `await store.recentHash()` suspension, then carry that
-    // pre-suspension value across the suspension into the insert -- so a settings write that
-    // lands DURING the suspension (updateSettings runs on the same actor and can interleave at
-    // any await point) got silently dropped, and a stale partial-style fragment reached storage
-    // even though the coordinator had already moved to hideAll. This pins that the insert
-    // reflects the style live AT THE RESUME POINT, not the one live when `handle()` started.
-    func testStyleSwitchDuringRecentHashSuspensionDropsStaleFragments() async {
+    // fix-16 F2b re-expression: with recentHash() gone there is NO store suspension between reading
+    // the live style and the single write. `handle()` computes maskFragments from the live style
+    // and immediately calls insertOrBump with the built item, so what the store receives reflects
+    // the style at CALL time. This parks inside insertOrBump and flips the style DURING that write:
+    // the already-built item must still carry the call-time (showHead) fragments -- a flip landing
+    // while the write is in flight cannot rewrite it.
+    func testFragmentsReflectStyleAtInsertOrBumpCallTime() async {
         var settings = AppSettings.default
-        settings.secretMaskStyle = .showHead   // a partial style in effect when handle() starts
+        settings.secretMaskStyle = .showHead   // a partial style in effect when handle() runs
         let token = Self.credentialToken("E")
         let snapshot = FakePasteboard(changeCount: 1,
                                       types: [PasteboardUTI.utf8PlainText],
                                       data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
-        let store = GatedRecentHashStore()
+        let store = GatedInsertOrBumpStore()
         let coordinator = CaptureCoordinator(
             settings: settings, store: store, classifier: Classifier(),
             crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
@@ -1482,11 +1484,11 @@ final class CaptureCoordinatorTests: XCTestCase {
         let handleTask = Task {
             await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
         }
-        // Wait until handle() is genuinely parked inside store.recentHash() -- the exact
-        // suspension point the old code carried its pre-computed maskFragments across.
+        // Wait until handle() is genuinely parked inside store.insertOrBump -- the item was already
+        // built from the call-time style before this suspension.
         while await !store.isWaiting { await Task.yield() }
 
-        // Flip to hideAll WHILE handle() is suspended: the F2b race window.
+        // Flip to hideAll WHILE the write is parked: too late to affect the already-built item.
         var hideAll = settings
         hideAll.secretMaskStyle = .hideAll
         await coordinator.updateSettings(hideAll)
@@ -1495,9 +1497,210 @@ final class CaptureCoordinatorTests: XCTestCase {
 
         let item = await store.lastInsertedItem
         XCTAssertEqual(item?.primaryType, .credential, "precondition: the token still classifies as a credential")
-        XCTAssertNil(item?.maskHead,
-                     "the style flipped to hideAll during the recentHash suspension; the insert must not carry the pre-suspension partial-style fragments")
-        XCTAssertNil(item?.maskTail)
+        XCTAssertEqual(item?.maskHead, "ghp_",
+                       "the item carries the call-time showHead fragment; a flip during the write does not rewrite it")
+    }
+
+    // MARK: - fix-16: insertOrBump coordinator wiring
+
+    // E14. Amnesty, end to end: a pre-fix row carries the v1 digest (a MAC over the raw payload
+    // concatenation). Re-copying that content computes the framed v2 digest, which never matches
+    // the v1 row, so a fresh row is inserted and the old row is left untouched.
+    func testRecopyOfSeededV1RowInsertsFreshRowAndLeavesOldUntouched() async {
+        let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        let payload = Data("pre-fix clip".utf8)
+        let v1Hash = crypto.mac(payload) // old scheme: MAC over the raw concatenation, no framing
+        let store = FakeStore()
+        let seededID = UUID()
+        await store.seedRow(contentHash: v1Hash, id: seededID)
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: store, classifier: Classifier(), crypto: crypto
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: payload])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the re-copy inserts a fresh v2 row beside the un-matched v1 row")
+        let v2Hash = crypto.mac(CaptureCoordinator.fingerprintInput([(uti: PasteboardUTI.utf8PlainText, payload: payload)]))
+        XCTAssertNotEqual(v1Hash, v2Hash, "the v1 and v2 fingerprints differ, so no bump could occur")
+        let oldRowID = await store.rowID(forHash: v1Hash)
+        XCTAssertEqual(oldRowID, seededID, "the pre-fix row is left untouched (not bumped, not replaced)")
+        let newRowID = await store.rowID(forHash: v2Hash)
+        let insertedID = await store.lastInsertedID
+        XCTAssertEqual(newRowID, insertedID, "the fresh row is stored under the v2 fingerprint")
+    }
+
+    // E15. SECURITY PIN: a ghost is decrypted text lingering in the in-memory index for a dead id.
+    // When insertOrBump reports an expired-twin purge, the coordinator removes that id from the
+    // index BEFORE it adds the fresh row's entry.
+    func testExpiredTwinReplacementForwardsTwinIdToSearchIndex() async {
+        let twinID = UUID()
+        let store = ExpiredTwinReplacingStore(purgedTwin: twinID)
+        let index = FakeSearchIndex()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: store, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: index
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("re-copied after expiry".utf8)])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let removed = await index.removed
+        let order = await index.callOrder
+        XCTAssertTrue(removed.contains([twinID]), "the expired twin id is forwarded to the index for removal")
+        if let firstRemove = order.firstIndex(of: "remove"), let firstAdd = order.firstIndex(of: "add") {
+            XCTAssertLessThan(firstRemove, firstAdd, "the twin removal precedes the fresh row's index add")
+        } else {
+            XCTFail("expected both a remove (the twin) and an add (the fresh row)")
+        }
+    }
+
+    // E16. After a bump the index holds exactly the original id: no duplicate entry, no removal.
+    func testBumpAddsNoIndexEntryAndLeavesNoGhost() async {
+        let store = FakeStore()
+        let index = FakeSearchIndex()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: store, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            indexer: index
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("index me once".utf8)])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil) // fresh insert -> one add
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil) // bump -> no index op
+
+        let added = await index.added
+        let removed = await index.removed
+        let insertedID = await store.lastInsertedID
+        XCTAssertEqual(added.count, 1, "the bump adds no second index entry")
+        XCTAssertEqual(added.first?.id, insertedID, "the sole entry is the original row")
+        XCTAssertTrue(removed.isEmpty, "a bump removes nothing: no ghost id is forwarded")
+    }
+
+    // E17. A bump still fires onCapture(committedType) and records a .duplicate skip (UX preserved).
+    func testBumpPulsesOnCaptureAndLogsDuplicateSkip() async {
+        let store = FakeStore()
+        let captured = CaptureRecorder()
+        let skipped = SkipRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: store, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { r, _ in skipped.record(r) },
+            onCapture: { captured.record($0) }
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("pulse on re-copy".utf8)])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the second copy bumps, not re-inserts")
+        XCTAssertEqual(captured.commits, 2, "the bump still fires onCapture (icon pulse / panel refresh)")
+        XCTAssertEqual(skipped.last, .duplicate, "the bump records a .duplicate skip line")
+    }
+
+    // E18. An insertOrBump throw surfaces the loud storeWriteFailed notice and never fires onCapture
+    // (the copy was lost, so the UI must not think it was committed).
+    func testInsertOrBumpThrowSurfacesStoreWriteFailedNotice() async {
+        let failure = FailureRecorder()
+        let captured = CaptureRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: ThrowingStore(), classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onFailure: { f, _ in failure.record(f) },
+            onCapture: { captured.record($0) }
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("boom".utf8)])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(failure.last, .storeWriteFailed, "an insertOrBump throw surfaces the loud store-write-failed notice")
+        XCTAssertEqual(captured.commits, 0, "a lost capture never signals onCapture")
+    }
+
+    // COVERAGE (fix-16 B: the .bumped arm runs NO maintenance/OCR/index-add). The fresh insert runs
+    // insertOrBump -> purgeExpired -> enforceCapacity; the following bump must run insertOrBump ALONE
+    // (the existing row was already fully processed on its own capture). Pins the op sequence so a
+    // stray purge/eviction on the bump path can't slip back in.
+    func testBumpRunsNoPurgeOrCapacityMaintenance() async {
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: store, classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data("run once".utf8)])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil) // fresh insert
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil) // bump
+
+        let ops = await store.ops
+        XCTAssertEqual(ops, ["insertOrBump", "purgeExpired", "enforceCapacity", "insertOrBump"],
+                       "the fresh insert runs the maintenance pair; the bump runs insertOrBump alone (no purge/capacity)")
+    }
+
+    // COVERAGE (plan A, first-occurrence discipline at the fingerprint level): a UTI advertised twice
+    // contributes to the dedupe fingerprint exactly once, in first-occurrence order.
+    // testDuplicateAdvertisedTypeReadOnce pins the READ count; this pins the stored fingerprint
+    // equals the single-occurrence framed input, so a repeat can't inflate or perturb the MAC.
+    func testDuplicateAdvertisedTypeContributesOnceToFingerprint() async {
+        let crypto = CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        let utf8 = Data("hello".utf8)
+        let rtf = Data("rtf-bytes".utf8)
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.rtf, PasteboardUTI.rtf, PasteboardUTI.utf8PlainText],
+            data: [PasteboardUTI.utf8PlainText: utf8, PasteboardUTI.rtf: rtf]
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: store, classifier: Classifier(), crypto: crypto
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let storedHash = await store.lastInsertedItem?.contentHash
+        let expected = crypto.mac(CaptureCoordinator.fingerprintInput([
+            (uti: PasteboardUTI.utf8PlainText, payload: utf8),
+            (uti: PasteboardUTI.rtf, payload: rtf)
+        ]))
+        XCTAssertEqual(storedHash, expected,
+                       "a duplicated advertised type contributes once, in first-occurrence order, to the v2 fingerprint")
+    }
+
+    // COVERAGE (fix-16 B step 6, §6): a UNIQUE-constraint DatabaseError (the realistic conflict type)
+    // is caught by the SAME loud path as any store throw -- .storeWriteFailed, no onCapture -- and the
+    // failure NOTICE carries only the UTI types, never the content-bearing GRDB message (which embeds
+    // the SQL + bound payload arguments). The error TYPE-only os.Logger line is a code guarantee
+    // (`type(of: error)`, never `localizedDescription`), not unit-observable; this pins the observable
+    // no-content surface.
+    func testConflictDatabaseErrorSurfacesLoudFailureWithoutLeakingContent() async {
+        let secret = "ghp_" + String(repeating: "Z", count: 40)
+        let failure = FailureRecorder()
+        let captured = CaptureRecorder()
+        let forwardedTypes = TypeListRecorder()
+        let coordinator = CaptureCoordinator(
+            settings: .default, store: ConflictThrowingStore(secret: secret), classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onFailure: { f, types in failure.record(f); forwardedTypes.record(types) },
+            onCapture: { captured.record($0) }
+        )
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(secret.utf8)])
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(failure.last, .storeWriteFailed, "a DatabaseError conflict surfaces the loud store-write-failed notice")
+        XCTAssertEqual(captured.commits, 0, "a lost capture never signals onCapture")
+        let types = forwardedTypes.last ?? []
+        XCTAssertEqual(types, [PasteboardUTI.utf8PlainText], "the failure notice carries the UTI list only")
+        XCTAssertFalse(types.contains(where: { $0.contains(secret) }), "no clipboard content reaches the failure surface")
     }
 
     // MARK: - feature-16: metadata-only app-action logging
@@ -2333,9 +2536,7 @@ private struct FakeStoreError: Error {}
 
 private actor ThrowingStore: ClipStoring {
     private(set) var ocrAttaches: [(id: UUID, text: String)] = []
-    func insert(_ item: ClipItem) async throws { throw FakeStoreError() }
-    func recentHash() async -> Data? { nil }
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome { throw FakeStoreError() }
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {
@@ -2344,15 +2545,43 @@ private actor ThrowingStore: ClipStoring {
     }
 }
 
-/// Insert succeeds, but a post-insert maintenance step (purge) throws. Proves a stored capture
+/// Throws a realistic GRDB `DatabaseError` (a UNIQUE content_hash conflict) whose message + sql +
+/// bound arguments carry the clipboard content, the way GRDB's own error does. Lets a test prove the
+/// coordinator surfaces the loud failure while the failure NOTICE stays metadata-only (§6): no path
+/// forwards that content-bearing message onward.
+private actor ConflictThrowingStore: ClipStoring {
+    private let secret: String
+    init(secret: String) { self.secret = secret }
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome {
+        throw DatabaseError(resultCode: .SQLITE_CONSTRAINT,
+                            message: "UNIQUE constraint failed: items.content_hash",
+                            sql: "INSERT INTO items (content_hash, ...) VALUES (?, ...)",
+                            arguments: [secret])
+    }
+    func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
+    func purgeExpired(now: Date) async throws -> [UUID] { [] }
+    func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }
+}
+
+/// The commit succeeds, but a post-insert maintenance step (purge) throws. Proves a stored capture
 /// is not reported as a failure and still fires onCapture (the post-insert-throw fix).
 private actor InsertOKPurgeThrowsStore: ClipStoring {
-    private var lastHash: Data?
-    func insert(_ item: ClipItem) async throws { lastHash = item.contentHash }
-    func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome { .inserted(purgedExpiredTwin: nil) }
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { throw FakeStoreError() }
+    func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }
+}
+
+/// Reports a fixed expired-twin purge from insertOrBump, so a test can assert the coordinator
+/// forwards that twin id to the search index for removal BEFORE the fresh row's index add.
+private actor ExpiredTwinReplacingStore: ClipStoring {
+    private let purgedTwin: UUID
+    init(purgedTwin: UUID) { self.purgedTwin = purgedTwin }
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome {
+        .inserted(purgedExpiredTwin: purgedTwin)
+    }
+    func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
+    func purgeExpired(now: Date) async throws -> [UUID] { [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }
 }
 
@@ -2530,9 +2759,8 @@ private actor FakeStore: ClipStoring {
     private(set) var insertedCount: Int = 0
     private(set) var lastInsertedID: UUID?
     private(set) var lastInsertedItem: ClipItem?
-    /// Call order, to lock the insert -> purge -> capacity sequence.
+    /// Call order, to lock the insertOrBump -> purge -> capacity sequence.
     private(set) var ops: [String] = []
-    private var lastHash: Data?
 
     /// feature-09: records every `attachOCRText` call (id + text) so a test can prove
     /// the OCR pipeline attached the recognized text to the right row, and a settable
@@ -2540,23 +2768,50 @@ private actor FakeStore: ClipStoring {
     private(set) var ocrAttaches: [(id: UUID, text: String)] = []
     var attachReturns: Bool = true
 
-    /// feature-17: every `touchLastSeen` call (a dedupe-bump), so a test can assert the SAME
-    /// storedFragments-derived values the fresh-insert path would have written.
-    private(set) var touchLastSeenCalls: [(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?)] = []
+    /// fix-16: every item handed to `insertOrBump` whose call returned `.bumped` (a dedupe bump),
+    /// so a test can assert the mask fragments the bump carried (feature-17 R3.1, formerly the
+    /// `touchLastSeen` arguments).
+    private(set) var bumpedItems: [ClipItem] = []
+
+    /// Twin table keyed on content_hash. Reproduces the store contract the coordinator now
+    /// delegates dedupe to: a live twin bumps in place, an expired-unpinned twin is purged and
+    /// replaced, no twin inserts fresh. Liveness mirrors HistoryQuery.notExpiredCondition
+    /// (pinned, or no expiry, or expiry still in the future relative to the injected `now`).
+    private var rows: [Data: (id: UUID, expiresAt: Date?, pinned: Bool)] = [:]
 
     func setAttachReturns(_ value: Bool) { attachReturns = value }
 
-    func insert(_ item: ClipItem) async throws {
+    /// Seed a pre-existing row without going through insertOrBump (e.g. a v1-fingerprint row for
+    /// the amnesty test), so `insertedCount` counts only capture-path inserts.
+    func seedRow(contentHash: Data, id: UUID = UUID(), expiresAt: Date? = nil, pinned: Bool = false) {
+        rows[contentHash] = (id, expiresAt, pinned)
+    }
+    func rowID(forHash hash: Data) -> UUID? { rows[hash]?.id }
+
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome {
+        ops.append("insertOrBump")
+        if let existing = rows[item.contentHash] {
+            let live = existing.pinned || (existing.expiresAt.map { $0 >= now } ?? true)
+            if live {
+                bumpedItems.append(item)
+                rows[item.contentHash] = (existing.id, item.expiresAt, existing.pinned)
+                return .bumped
+            }
+            rows[item.contentHash] = (item.id, item.expiresAt, item.pinned)
+            recordInsert(item)
+            return .inserted(purgedExpiredTwin: existing.id)
+        }
+        rows[item.contentHash] = (item.id, item.expiresAt, item.pinned)
+        recordInsert(item)
+        return .inserted(purgedExpiredTwin: nil)
+    }
+
+    private func recordInsert(_ item: ClipItem) {
         insertedCount += 1
         lastInsertedID = item.id
         lastInsertedItem = item
-        lastHash = item.contentHash
-        ops.append("insert")
     }
-    func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {
-        touchLastSeenCalls.append((hash, charCount, maskHead, maskTail))
-    }
+
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { ops.append("enforceCapacity"); return [] }
     func purgeExpired(now: Date) async throws -> [UUID] { ops.append("purgeExpired"); return [] }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool {
@@ -2565,30 +2820,22 @@ private actor FakeStore: ClipStoring {
     }
 }
 
-/// F2b (style-switch TOCTOU): a store whose `recentHash()` suspends until the test calls
-/// `release()`, parking `handle()` at exactly the await feature-17's mask-fragment computation
-/// used to precede. `isWaiting` lets a test poll (a `Task.yield()` loop, no sleep -- mirrors
-/// `BlockingAuthGate.isWaiting` in HistoryPanelLockTests) until `handle()` is genuinely parked
-/// here before flipping the coordinator's style and releasing, proving the resume path re-reads
-/// the LIVE style rather than trusting a value computed before this suspension.
-private actor GatedRecentHashStore: ClipStoring {
+/// fix-16 F2b re-expression: with `recentHash()` gone, the only store suspension is `insertOrBump`
+/// itself, and the mask fragments are computed from live settings immediately BEFORE that call.
+/// This store parks inside `insertOrBump` until `release()`, so a test can flip the coordinator's
+/// style DURING the write and prove the item already handed to the store carries the call-time
+/// style's fragments (no mid-write recompute). `isWaiting` lets a test poll (a `Task.yield()`
+/// loop, no sleep) until `handle()` is genuinely parked here.
+private actor GatedInsertOrBumpStore: ClipStoring {
     private(set) var lastInsertedItem: ClipItem?
-    private(set) var touchLastSeenCalls: [(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?)] = []
-    private var lastHash: Data?
     private var continuation: CheckedContinuation<Void, Never>?
 
     var isWaiting: Bool { continuation != nil }
 
-    func insert(_ item: ClipItem) async throws {
-        lastInsertedItem = item
-        lastHash = item.contentHash
-    }
-    func recentHash() async -> Data? {
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in continuation = c }
-        return lastHash
-    }
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {
-        touchLastSeenCalls.append((hash, charCount, maskHead, maskTail))
+        lastInsertedItem = item
+        return .inserted(purgedExpiredTwin: nil)
     }
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { [] }
     func purgeExpired(now: Date) async throws -> [UUID] { [] }
@@ -2654,16 +2901,13 @@ private actor GatedOCRExtractor: OCRExtracting {
 private actor ReportingStore: ClipStoring {
     private let purgeReturns: [UUID]
     private let capacityReturns: [UUID]
-    private var lastHash: Data?
 
     init(purgeReturns: [UUID], capacityReturns: [UUID]) {
         self.purgeReturns = purgeReturns
         self.capacityReturns = capacityReturns
     }
 
-    func insert(_ item: ClipItem) async throws { lastHash = item.contentHash }
-    func recentHash() async -> Data? { lastHash }
-    func touchLastSeen(hash: Data, charCount: Int?, maskHead: String?, maskTail: String?) async throws {}
+    func insertOrBump(_ item: ClipItem, now: Date) async throws -> InsertOutcome { .inserted(purgedExpiredTwin: nil) }
     func enforceCapacity(maxItems: Int) async throws -> [UUID] { capacityReturns }
     func purgeExpired(now: Date) async throws -> [UUID] { purgeReturns }
     func attachOCRText(itemID: UUID, text: String, now: Date) async throws -> Bool { true }

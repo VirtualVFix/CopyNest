@@ -277,7 +277,7 @@ ClipItem
 | Max image size per item | **10 MB** (5/10/25/50 in Settings) | A clipboard image often carries several representations (a huge `public.tiff` and a smaller `public.png`); capture stores the ones that FIT and drops oversized siblings, so a screenshot with a fitting PNG still captures (`CaptureCoordinator.handle()`). Only when NO representation fits does it skip and post the one-line, suppressible advisory ("Screenshot not saved, over the cap"; ui-12), carrying size + source only, never the image. Clipboard image capture is itself an opt-out toggle (`captureClipboardImages`, default on, gates before the size check). A non-size capture failure (store-write error, unreadable image) posts the action-needed `clipboardCaptureFailed` notice (req-4). TIFF→PNG transcoding for the only-an-oversized-TIFF case is a tracked follow-up. |
 | Max text size per item inline | 4 MB | Larger text payloads are stored in the encrypted overflow blob store rather than inline. |
 | Max file-reference size | unlimited (we only store the URL/path bookmark, not the file content) | The referenced file is opened lazily on paste. |
-| Eviction policy | **LRU on capturedAt for unpinned** when the cap is reached | Pinned items are immune to LRU eviction; only TTL or explicit delete removes them. |
+| Eviction policy | **LRU on last_seen_at for unpinned** when the cap is reached | Pinned items are immune to LRU eviction; only TTL or explicit delete removes them. A re-copied (bumped) row moves `last_seen_at` forward, so it is never evicted as "oldest" even if its original `capturedAt` is old (fix-16 C). |
 
 This mirrors Windows 11's capacity defaults exactly while giving the user a generous escape hatch through configuration.
 
@@ -289,6 +289,16 @@ This mirrors Windows 11's capacity defaults exactly while giving the user a gene
 - **Master key**: 256-bit symmetric, generated on first launch, with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. On Apple-silicon / T2 hardware it is **ECIES-wrapped by a permanent, non-extractable Secure Enclave-resident** P-256 key (`.privateKeyUsage` only); only the wrapped blob + `keyID` persist in the Keychain (`SecureEnclaveMasterKeyStore`, feature-11). On older Intel without an SE it stays a raw Keychain generic password (`KeychainMasterKeyStore`, software fallback). The `keyID` is preserved across the raw→wrapped migration so existing sealed rows still open.
 - **Search index**: SQLite **FTS5** virtual table over decrypted content, **rebuilt in memory** on unlock, never persisted in plaintext.
 - **In-memory representation**: bounded LRU; plaintext purged on lock, on idle timeout, or on the panic hotkey.
+- **Dedupe is bump-based, not delete-and-reinsert (fix-16).** `ClipStore.insertOrBump` is the
+  capture seam's one commit entry point: inside a single transaction it looks up the incoming
+  clip's `content_hash` twin and branches on liveness. A live twin (unexpired or pinned) is
+  bumped in place, identity, pin, and payload ciphertext untouched, only `last_seen_at`,
+  `expires_at`, and the feature-17 mask columns refresh. An expired unpinned twin is purged
+  (its id forwarded to the search index) and the fresh copy inserted in the same transaction.
+  No twin is a plain `INSERT`. `INSERT OR REPLACE` is gone from the `items` table; a
+  `content_hash` UNIQUE conflict now throws instead of silently destroying the existing row.
+  Migration v6 adds an index-only `items_last_seen_at_idx` (both hot recency queries now order
+  by `last_seen_at`, not `captured_at`). Detail: [[storage-arch]].
 
 ### 5.4 Capture Pipeline
 
@@ -315,10 +325,13 @@ Size check  ─► image > 10 MB? ─► skip + notify user briefly
 Classifier  ─► sensitive shape detected? ─► apply RedactionRule
         │                                   (drop / store-masked / short-TTL)
         ▼
-Hasher  ─► duplicate of most recent? ─► update lastSeenAt only
-        │
+Fingerprint (v2 framed HMAC)  ─► live twin (unexpired/pinned)? ─► bump in place, done
+        │ no live twin
         ▼
-Encrypt(payload, masterKey)  ─► persist ClipItem
+expired-unpinned twin? ─► purge twin, forward id to index ─┐
+        │ no twin                                          │
+        ▼                                                  ▼
+Encrypt(payload, masterKey)  ─► persist ClipItem  ◄─────────┘
         │
         ▼
 Cap enforcement  ─► count > maxItems(unpinned)? ─► evict LRU unpinned
@@ -335,6 +348,17 @@ Two design points:
 - **Single-read snapshot, changeCount-rechecked (fix-13).** `CaptureCoordinator.handle` pins the pasteboard's `changeCount` as its first statement, gates everything above on that one `types()` list, then reads each advertised payload exactly once into local variables that feed both the classifier and the stored `ContentRef`s (the bytes a clip is judged by and the bytes it is stored as are the same read). Immediately after the read phase, and before the first `await`, it rereads the live `changeCount` and compares it back to the pinned value; a mismatch discards the whole capture as `SkipReason.staleRead` (no store, no index entry, no notice), so a pasteboard mutation mid-capture (a marker-bearing secret arriving between the type check and the byte read included) can never land in history half-classified. The self-write path is closed the same way: `PasteCoordinator` calls `PasteboardPoller.beginSelfWrite()` BEFORE its synchronous pasteboard write and `endSelfWrite(_:)` after, so the poller refuses to tick while a self-write is in flight and never re-captures CopyNest's own re-placed clip. Detail: [[paste-delivery-arch]].
 - **Declared-source deny check and attribution (fix-14).** The frontmost-sampled bundle id (passed into `handle` from `AppDelegate`'s `NSWorkspace` sample) is checked against `deniedBundleIDs` early, alongside the marker check, both before the `.ask` gate. A second signal, the pasteboard-declared `org.nspasteboard.source` value, is read once from the snapshot right after the `.ask` gate and before the first content read, so nothing is read at all on the `.deny`/`.ask` paths (preserving ui-15's no-read-under-ask guarantee). That declared value is ORed into the same deny check, catching a deny-listed app that copies from the background while an allowed app stays frontmost (the frontmost-only check above misses this case). When present and non-empty, the declared source also wins attribution over the frontmost sample for the stored row's `sourceBundleID`; a differing declared source drops the app name rather than mislabel it, since there is no headless-derivable display name for a bare bundle id, and the same attributed name feeds the activity-log line so a misattributed row never names the wrong frontmost app. Residual limit: an app that declares no source at all and copies from the background is still attributed to, and evades the deny check under, whichever app is frontmost; there is no third signal `NSPasteboard` offers here, and closing it needs the copying app to cooperate. Both deny-check arms compare `deniedBundleIDs` (a `Set<String>`) with exact, case-sensitive equality; a case-differing bundle id matches neither arm.
 - **Pause is a consent boundary, not a delay (fix-15).** Before the `changeCount` diamond above even runs, a paused poller has already stopped ticking: `PasteboardPoller.setPaused(true)` leaves the loop `Task` running (there is nothing to restart) but gates every tick out, and freezes `lastChangeCount` so nothing accumulates while paused. `setPaused(false)` re-syncs `lastChangeCount` to the live `changeCount` before ticking resumes, so the item on the pasteboard when the user hits Resume is treated exactly like whatever was on the pasteboard at launch: never captured. `ScreenshotWatcher.setPaused` gates the folder-watch entry point the same way: `handleEvent` (and the mid-flight `ingest` recheck right after `awaitStableSize`, before any read or store) no-ops while paused, and resume re-baselines every watched folder's `lastSeen` set to the files present right now, so a screenshot that landed mid-pause reads as already-seen rather than queued for capture. `AppDelegate.togglePause` awaits both `setPaused` calls in one `Task`, closing a race in the earlier stop()/start() Task pair where a resume's `start()` could land before a pending pause's `stop()`, get no-op'd by the live task, and then be killed by the late `stop()` anyway ("pause can't be resumed"). See `docs/plan/fix-15-pause-semantics.md`.
+- **Dedupe correctness: framed fingerprint, bump not replace (fix-16).** The dedupe MAC now
+  runs over a framed v2 input, a fixed domain tag then each advertised `uti`/payload pair
+  length-prefixed, so neither a split-boundary concatenation collision nor a same-bytes-
+  different-UTI collision can MAC-collide. One-time dedupe amnesty: a pre-fix row's unframed
+  digest can never equal a v2 digest, so its first re-copy after upgrade simply inserts a
+  fresh row beside it rather than matching; the old row ages out through its own TTL,
+  eviction, or manual delete. `insertOrBump` replaces the former single-row `recentHash`
+  check and `INSERT OR REPLACE`: a re-copy of any live (unexpired or pinned) row bumps it in
+  place, and a re-copy of an expired unpinned row purges that row (forwarding its id to the
+  search index) before inserting fresh, so no path deletes a row as a side effect of insert.
+  Detail: [[storage-arch]], [[capture-arch]].
 
 ---
 

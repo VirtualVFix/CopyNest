@@ -286,7 +286,7 @@ struct HistoryRowView: View {
                     .foregroundStyle(.secondary)
             }
             separatorDot
-            RelativeAgeText(capturedAt: row.capturedAt)
+            RelativeAgeText(capturedAt: row.lastSeenAt ?? row.capturedAt)
                 .foregroundStyle(.tertiary)
             separatorDot
             Text(byteSizePretty)
@@ -317,7 +317,7 @@ struct HistoryRowView: View {
                     .layoutPriority(-1)
                 separatorDot
             }
-            RelativeAgeText(capturedAt: row.capturedAt)
+            RelativeAgeText(capturedAt: row.lastSeenAt ?? row.capturedAt)
                 .lineLimit(1)
                 .foregroundStyle(.tertiary)
             separatorDot
