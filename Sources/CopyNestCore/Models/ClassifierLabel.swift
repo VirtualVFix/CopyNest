@@ -19,6 +19,7 @@ public enum ClassifierLabel: String, Codable, Hashable, Sendable, CaseIterable {
     case dotenvLine = "DotEnvLine"
     case bearerToken = "BearerToken"
     case highEntropySecret = "HighEntropySecret"
+    case hexSecret = "HexSecret"
     case personName = "PersonName"
     case postalAddress = "PostalAddress"
     case phoneNumber = "PhoneNumber"
@@ -30,7 +31,7 @@ public enum ClassifierLabel: String, Codable, Hashable, Sendable, CaseIterable {
         switch self {
         case .apiKey, .jwt, .awsKey, .gcpServiceAccount, .sshPrivateBlock,
              .creditCard, .githubPAT, .slackToken, .dotenvLine, .bearerToken,
-             .highEntropySecret:
+             .highEntropySecret, .hexSecret:
             return true
         case .iban, .ssn, .personName, .postalAddress, .phoneNumber, .email:
             return false
@@ -46,7 +47,7 @@ public enum ClassifierLabel: String, Codable, Hashable, Sendable, CaseIterable {
         case .personName, .postalAddress, .phoneNumber, .email:
             return true
         case .apiKey, .jwt, .awsKey, .gcpServiceAccount, .sshPrivateBlock, .creditCard, .iban, .ssn,
-             .githubPAT, .slackToken, .dotenvLine, .bearerToken, .highEntropySecret:
+             .githubPAT, .slackToken, .dotenvLine, .bearerToken, .highEntropySecret, .hexSecret:
             return false
         }
     }

@@ -36,6 +36,22 @@
 4. Move the popover `sharingType` application to the earliest point the window
    exists; verify with the existing `windowNumbers` probe pattern.
 
+## Proposed triage candidates (accumulated by later fixes; owner decides at triage)
+
+Not part of the audit's four items above. Each was deliberately deferred by an
+earlier fix and parked here so the decision is not lost; none is silently in scope
+until the owner says so at this plan's triage step:
+
+- **Re-fire the fragment reconcile from `update(settings:)`'s purgeFailed branch**
+  (fix-26 reviewer MINOR): an immediate in-session retry instead of waiting for the
+  next launch sweep.
+- **Escalate-on-bump reclassify** (fix-16 S1, decided accept-and-document by
+  fix-18): make `insertOrBump` escalate a bumped row when the incoming capture's
+  classification is strictly more protective than the stored one (see findings.md
+  2026-07-24).
+- **Pre-existing `SettingsView` Sendable-capture warnings** (categoryToggleBinding,
+  ~L534/536): quiet them while in the area.
+
 ## Needs
 
 - No new permissions. Items 2-4 touch CLAUDE.md §6 surfaces (logs, capture,

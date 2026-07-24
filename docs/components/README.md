@@ -17,6 +17,7 @@ spec. These component docs are the detail.
 > [[paste-delivery-arch]]: the paste delivery pipeline: `PasteRequest` → `PasteCoordinator` (markers, poller self-write skip, target remembering) → `AutoPaster` ⌘V, and the fix-09 S2 ordering rule (grant checked upfront, the panel hidden via `onBeforeKeystroke` BEFORE the keystroke, `.notPermitted` keeps the panel open for the hint)
 > [[storage-arch]]: `ClipStore`/`HistoryQuery`: the schema and its migrations through v6, the fix-16 bump-based dedupe (`insertOrBump`, no more `OR REPLACE`), the v2 framed fingerprint and its one-time amnesty, the `last_seen_at` recency sort key, and the search-index ghost audit
 > [[capture-arch]]: `CaptureCoordinator`: the `handle()` detect-before-read gate pipeline, the fix-16 v2 fingerprint framing and `insertOrBump` commit, the `ClipStoring` protocol seam, and the F2b suspension-window tightening
+> [[classifier-arch]]: `Classifier`: the format/entropy/PII rule stages in call order, the fix-18 alphabet-aware `.hexSecret` shape rule and its guards/accepted false positives, the narrow IBAN-precedence exception, and the `RedactionRule`/`PrimaryType` mapping downstream code depends on
 > [[settings-arch]]: `AppSettings`/`SettingsStore`: the fix-17 per-field tolerant decode replacing whole-blob-or-default, the `categoryTTLs` backfill-vs-report distinction, the metadata-only `SettingsFallbackReport`, the `settingsReset` advisory, and the credential-TTL unification at capture
 
 ---
@@ -63,3 +64,7 @@ spec. These component docs are the detail.
 *Updated: 2026-07-24*
 *Based: docs/components/settings-arch.md (fix-17 TTL and settings decode resilience)*
 *Prompt: Add the settings-arch component doc to the index, created for fix-17 (per-field tolerant AppSettings decode, categoryTTLs backfill, the settingsReset advisory, credential-TTL unification at capture).*
+
+*Updated: 2026-07-24*
+*Based: docs/components/classifier-arch.md (fix-18 alphabet-aware hex secret detection)*
+*Prompt: Add the classifier-arch component doc to the index, created for fix-18 (the format/entropy/PII rule stages, the new .hexSecret shape rule, the IBAN-precedence exception, the RedactionRule/PrimaryType mapping).*

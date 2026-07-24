@@ -68,6 +68,7 @@ What exists today, grouped by area, with the file that owns it.
 | Source deny-list (never capture from app X; fix-14 ORs the declared `org.nspasteboard.source` into the frontmost-sampled check) | Shipped | `Models/Settings.swift` `deniedBundleIDs`, `CaptureCoordinator.handle` |
 | Classifier: 12 regex formats + Luhn | Shipped | `Classifier/FormatMatcher.swift`, `Luhn` |
 | Classifier: Shannon entropy layer | Shipped | `Classifier/ShannonEntropy.swift`, `Classifier/Classifier.swift` |
+| Classifier: alphabet-aware hex-secret shape rule | Shipped (fix-18, 2026-07-24) | `Classifier/Classifier.swift` (`hexSecretMatch`), `Models/ClassifierLabel.swift` (`.hexSecret`); single-case hex-only >= 32 chars, not digits-only, wins over a lone IBAN format hit when both fire. Detail: `docs/components/classifier-arch.md` |
 | NaturalLanguage PII tagging layer | Shipped (feature-08) | `Classifier/PIITagging.swift` (`NLTagger` names + `NSDataDetector` phone/address behind the `PIITagging` seam), `Classifier/Classifier.swift` (the post-entropy stage); tags `.personalInfo`, EN names v1 |
 | OCR (Vision) over image clips | Planned | absent |
 | `accessBehavior` reflection (`pasteboardAccess` seam, gated `15.4+`; `.alwaysDeny` → `accessDenied` skip) | Shipped (feature-07) | `Capture/PasteboardAccess.swift`, `PasteboardPoller.swift` (`SystemPasteboardSnapshot`), `CaptureCoordinator.handle` |
@@ -273,6 +274,22 @@ filters markers / denied-source / classifier without reading storable bytes; fix
 one more read on this path, the declared `org.nspasteboard.source` string -- a live
 pasteboard value read, metadata by convention rather than clip content, done only on
 paths that already passed the .ask defer), so the no-read goal is met today without them.
+
+**Alphabet-aware hex-secret rule**: Shipped (fix-18, 2026-07-24). The flat 4.0 bits/char
+entropy threshold above is the theoretical maximum for hex's 16-symbol alphabet, so a
+real random hex token (a 64-char secret measures roughly 3.79 bits/char) never crosses
+it on its own. `Classifier.hexSecretMatch` adds a structural rule instead: a trimmed,
+single-case hex-only candidate (all `0-9a-f` or all `0-9A-F`), at least 32 characters,
+not a pure digit run, classifies as the new `.hexSecret` label (`.shortTTL`, credential-
+shaped) regardless of measured entropy. Runs after the entropy layer and only on text
+the format layer didn't claim, except for one scoped precedence exception: an uppercase
+32-34-char hex token whose shape also matches IBAN's regex wins as `.hexSecret` rather
+than `.iban`, because a genuine hex-only IBAN tops out around 24 characters and can
+never reach the 32-char floor. Deliberate, test-pinned accepted false positives (masked
+rather than missed): 40-hex git SHAs, un-dashed 32-hex UUIDs, an all-same-character hex
+run, and fullwidth Unicode hex letters. No new permission; pure `CopyNestCore` change.
+14 new tests (`ClassifierHexEntropyTests.swift`, `ClassifierHexEntropyCaptureTests.swift`).
+Detail: `docs/components/classifier-arch.md`.
 
 **NaturalLanguage PII layer**: Shipped (feature-08). A stage after the entropy layer
 tags person names (`NLTagger` `.nameType`, EN-gated via `NLLanguageRecognizer`), phone
@@ -816,3 +833,7 @@ A suggested order that respects dependencies. Each step is independently shippab
 *Updated: 2026-07-24*
 *Based: fix-16 (Sources/CopyNestCore/Storage/ClipStore.swift, Sources/CopyNestCore/Capture/CaptureCoordinator.swift, Sources/CopyNestCore/Storage/HistoryQuery.swift), docs/plan/fix-16-dedupe-bump-correctness(-detailed).md*
 *Prompt: Correct the Keyed-HMAC dedupe fingerprint row: `ClipStore.recentHash` no longer exists, replaced by `insertOrBump` (bump-or-purge-and-insert, no `OR REPLACE`) and the v2 framed fingerprint (`CaptureCoordinator.fingerprintInput`).*
+
+*Updated: 2026-07-24*
+*Based: fix-18 (Sources/CopyNestCore/Classifier/Classifier.swift, Sources/CopyNestCore/Models/ClassifierLabel.swift), docs/plan/fix-18-classifier-alphabet-entropy.md, docs/components/classifier-arch.md*
+*Prompt: Add the alphabet-aware hex-secret shape rule to area A: a new `.hexSecret` label catches single-case hex-only candidates >= 32 chars that the flat entropy threshold structurally can't (hex's alphabet tops out around 3.79 bits/char), with a scoped precedence exception over a lone IBAN format hit.*

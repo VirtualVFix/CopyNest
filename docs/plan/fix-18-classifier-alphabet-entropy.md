@@ -1,6 +1,6 @@
 # Fix 18 · Alphabet-aware entropy detection (hex secrets)
 
-**Track:** Fix  **Order:** 48  **Status:** Planned  **Depends on:** none
+**Track:** Fix  **Order:** 48  **Status:** Done (2026-07-24; explicit hex rule + .hexSecret label, hex-over-IBAN precedence; review SHIP)  **Depends on:** none
 
 ## Why
 

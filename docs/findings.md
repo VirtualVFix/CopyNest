@@ -538,3 +538,95 @@ Files: `Sources/CopyNestCore/Models/Settings.swift` (`decodeCategoryTTLs`),
 Security: closed. Every `categoryTTLs` corruption shape -- corrupt value, non-array
 container, and now the malformed-pair/dangling-key break -- reports identically, so none
 of them can silently reset a retention setting without the `settingsReset` notice firing.
+
+### fix-16's S1 escalate-on-bump question is decided for fix-18: accept-and-document (2026-07-24)
+
+fix-16 left one question open (S1 in its ledger fold): a dedupe bump never touches
+`primary_type`/`redacted`/`labels_json`, so a row stored previewable under an older
+classifier keeps its previewable classification even after a later classifier upgrade
+makes the same content detectable, and stays that way until it ages out or the user
+Moves it to Secure. fix-18 is exactly that kind of upgrade (it makes single-case
+hex >= 32 chars detectable for the first time), so the question is live now, not
+hypothetical. The decision: **accept and document, don't escalate on bump.**
+
+Rows stored between fix-16 and fix-18 that hold a now-detectable hex secret and get
+re-copied keep their existing `.text` classification; the bump arm only refreshes
+`last_seen_at`, `expires_at`, and the mask columns, never the classification. Reasons
+this is acceptable rather than a defect:
+
+- The affected window is narrow: only rows captured before fix-18 shipped, whose
+  content happens to be single-case hex >= 32 characters, that get re-copied before
+  they age out.
+- The row ages out on its own `.text` category TTL regardless; nothing is retained
+  forever.
+- The user has an explicit escape hatch: Move to Secure (feature-14) reclassifies any
+  stored row to `.credential` in place, one click, and works exactly the same on a
+  pre-fix-18 hex row as on anything else.
+- Escalating classification on bump is a bigger, separate design question (it would
+  mean re-running the classifier against every incoming re-copy even when the
+  fingerprint already matches, and deciding what happens to a row's existing
+  `mask_head`/`mask_tail`/`char_count` when its category changes after the fact) that
+  deserves its own plan, not a side effect bolted onto fix-18's shape rule.
+
+**Still an owner decision, not resolved here:** whether a future fix should make
+`insertOrBump` re-classify and escalate a bumped row when the incoming capture's
+classification is strictly more protective than the stored one. Proposed for the
+fix-22 triage discussion (listed in the fix-22 plan's proposed-candidates section;
+owner decides).
+
+Files: `Sources/CopyNestCore/Storage/ClipStore.swift` (`insertOrBump`),
+`Sources/CopyNestCore/Classifier/Classifier.swift` (`hexSecretMatch`),
+`Tests/CopyNestCoreTests/ClipStoreInsertOrBumpTests.swift`
+(`testBumpLeavesEveryImmutableColumnUntouched`).
+
+Security: informational, accepted residual. A previously-.text hex secret that gets
+re-copied inside the narrow pre-fix-18-to-re-copy window stays previewable and indexed
+until it ages out or the user manually secures it; every row captured fresh after
+fix-18 shipped is protected immediately.
+
+### Hex-secret precedence over IBAN: the structural justification and the collision odds (2026-07-24)
+
+fix-18's `hexSecretMatch` runs after `FormatMatcher` and normally never overrides a
+format hit. The one exception: when `FormatMatcher` returns exactly `[.iban]` and the
+hex rule also fires on the same text, `.hexSecret` wins over `.iban`. The trade: masking
+a real IBAN as a credential costs the user nothing but an extra reveal click (IBANs are
+already not sensitive enough to need a mask, so this is a minor annoyance, not a
+disclosure), while missing a real hex secret because IBAN's format layer claimed it
+first would ship a live credential previewable and full-text indexed.
+
+**Why the exception can't eat real IBANs.** IBAN's regex requires 2 letters, 2 digits,
+then 1-30 more alphanumerics (34 chars max). The hex-secret floor is 32 chars. A
+genuine IBAN whose letters happen to be confined to hex's A-F range (so it could also
+read as hex-only) tops out far below that floor: Germany's published example
+(`DE89370400440532013000`) is 22 characters, Andorra 24, UAE 23, Belgium 16. So the
+window where both rules could even see the same candidate is exactly uppercase,
+hex-only, 32-34 characters -- a length band no real hex-only IBAN reaches. Below 32,
+`hexSecretMatch` can't fire at all, so `.iban` always wins; the 22-char DE example is
+pinned as a regression guard for exactly this boundary.
+
+**How often would the two shapes collide by chance?** For a uniformly random single-case
+uppercase hex string, IBAN's regex only constrains the first four characters (the
+`[A-Z0-9]{1,30}` tail already matches anything hex-only, since hex's alphabet is a
+subset of `A-Z0-9`): the first two characters must both be letters (`A`-`F`, 6 of hex's
+16 symbols) and the next two must be digits (`0`-`9`, 10 of the 16).
+
+```
+P(first four chars look like an IBAN prefix) = (6/16)^2 * (10/16)^2 ~= 5.5%
+```
+
+Roughly one in eighteen random 32-34-char uppercase hex tokens would shape-collide with
+IBAN's prefix pattern by chance alone. That is common enough that leaving the collision
+unresolved (letting IBAN's format-layer precedence silently win) would have meant a
+non-trivial fraction of real hex secrets in that length-and-case band shipping
+previewable instead of masked -- which is why the fix picks the protective direction
+instead of accepting the collision as noise.
+
+Files: `Sources/CopyNestCore/Classifier/Classifier.swift` (the `formatLabels == [.iban]`
+scoped exception, `hexSecretMatch`), `Sources/CopyNestCore/Classifier/FormatMatcher.swift`
+(the IBAN pattern), `Tests/CopyNestCoreTests/ClassifierHexEntropyTests.swift`
+(`testHexSecretWinsOverIbanShapedUppercaseHex`, `testGenuineHexOnlyIbanUnder32StaysIban`).
+
+Security: directly relevant, protective direction. The exception only ever moves a
+candidate from tag-only (`.iban`) to masked (`.hexSecret`); it never removes protection
+from anything, and it is scoped tightly enough (`formatLabels == [.iban]` exactly) that
+no other format rule's precedence is affected.

@@ -2,6 +2,7 @@
 #copynest/capture #arch
 
 > [[storage-arch]]: `ClipStore.insertOrBump`, the fingerprint v2 framing detail, and the recency sort key this pipeline feeds
+> [[classifier-arch]]: the `classify()` rule stages this pipeline calls at Phase 1 (format, entropy, fix-18 hex-secret, PII) and the `RedactionRule` this section's TTL switch reads
 > [[permission-deferral-arch]]: the `.accessUndecided`/`.alwaysDeny` gates this pipeline runs before any content read
 > [[paste-delivery-arch]]: the self-write skip (`PasteboardPoller.beginSelfWrite`/`endSelfWrite`) that keeps CopyNest's own paste from re-entering this pipeline
 > [[notifications-arch]]: the `.storeWriteFailed`/`clipboardCaptureFailed` notice a capture failure posts
@@ -287,3 +288,7 @@ covered by fix-26's launch reconcile (`SecretMaskPolicy.reconcileStoredFragments
 *Updated: 2026-07-24*
 *Based: Sources/CopyNestCore/Capture/CaptureCoordinator.swift (the `.shortTTL` credential-TTL read), Sources/CopyNestCore/Models/Settings.swift, docs/plan/fix-17-ttl-settings-resilience.md, Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift (credential-TTL section)*
 *Prompt: fix-17. Add the TTL assignment section: capture's `.shortTTL` branch now reads the live `categoryTTLs[.credential]` instead of a hardcoded 60s constant, the fix-16 dedupe-bump interaction that keeps a fresh insert and a bump agreeing on one number, and a cross-link to the new settings-arch doc for the decode-side backfill that makes the literal-absence fallback unreachable in production.*
+
+*Updated: 2026-07-24*
+*Based: docs/components/classifier-arch.md (fix-18 alphabet-aware hex secret detection)*
+*Prompt: Cross-link the new classifier-arch component doc from the TOC (the `classify()` stage this pipeline's Phase 1 calls).*

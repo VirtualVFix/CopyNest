@@ -2,6 +2,7 @@
 #copynest/storage #arch
 
 > [[capture-arch]]: the capture pipeline that builds each `ClipItem` and calls `insertOrBump`
+> [[classifier-arch]]: `ClassificationOutcome.labels` is what persists as this table's `labels_json`; `isCredentialShape`/`isPII` drive `primary_type`
 > [[move-to-secure-arch]]: `reclassifyAsCredential`, the other write path on `ClipStore` outside the capture seam
 > [[logging-arch]]: the metadata-only `app_log` table, migrated (v3) in the same `ClipStore` migrator
 
@@ -277,3 +278,7 @@ caller exists yet).
 *Generated: 2026-07-24*
 *Based: Sources/CopyNestCore/Storage/ClipStore.swift, Sources/CopyNestCore/Storage/HistoryQuery.swift, Sources/CopyNestCore/Storage/SearchIndex.swift, Sources/CopyNestCore/Capture/CaptureCoordinator.swift (ClipStoring/InsertOutcome/fingerprintInput), docs/plan/fix-16-dedupe-bump-correctness(-detailed).md, Tests/CopyNestCoreTests/ClipStoreInsertOrBumpTests.swift, Tests/CopyNestCoreTests/ClipStoreDedupeRedTests.swift, Tests/CopyNestCoreTests/FingerprintV2Tests.swift*
 *Prompt: Create the storage-arch component doc (fix-16 dedupe correctness plan loop, docs step): the schema and migrations through v6, the insertOrBump bump/purge/insert transaction replacing recentHash/touchLastSeen/OR REPLACE, the v2 framed fingerprint and its one-time amnesty, the last_seen_at recency decision, the HistoryQuery read surface, the other ClipStore write methods, the search-index ghost audit, and the security invariants + tests.*
+
+*Updated: 2026-07-24*
+*Based: docs/components/classifier-arch.md (fix-18 alphabet-aware hex secret detection)*
+*Prompt: Cross-link the new classifier-arch component doc from the TOC (labels_json is classifier output, persisted here unchanged by fix-18).*
