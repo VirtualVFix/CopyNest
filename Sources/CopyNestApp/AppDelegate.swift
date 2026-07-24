@@ -319,6 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             onSkip: { [weak self] reason, _ in
                 switch reason {
                 case .oversizedImage:  Task { @MainActor in self?.postOversizeNotice() }
+                case .oversizedText:   Task { @MainActor in self?.postOversizedTextNotice() }
                 case .accessUndecided: Task { @MainActor in self?.noticeCenter?.post(.clipboardAccessNeeded()) }
                 default: break
                 }
@@ -581,6 +582,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     /// suppressed kinds are dropped inside the center, so a muted advisory never reappears.
     private func postOversizeNotice() {
         noticeCenter?.post(.oversizedImage(limitBytes: settings.maxImageBytes))
+    }
+
+    /// fix-19: a text-only clip whose every representation was over the inline-text cap. Same
+    /// metadata-only shape as `postOversizeNotice`, keyed off `maxInlineTextBytes` instead.
+    private func postOversizedTextNotice() {
+        noticeCenter?.post(.oversizedText(limitBytes: settings.maxInlineTextBytes))
     }
 
     /// A capture failed for a non-size reason: post the req-4 action-needed notice (no mute).

@@ -50,5 +50,18 @@ extension LogMessageTests {
         XCTAssertEqual(level, .info)
         XCTAssertEqual(message, "Skipped copy from Notes · clipboard access undecided")
     }
+
+    // fix-19: the oversized-text skip line is .info (a notable capture observation, like oversizedImage),
+    // names the reason via the INLINE-TEXT cap (never maxImageBytes), and carries no content. The two
+    // caps are passed distinctly here to prove the text line reads maxInlineTextBytes.
+    func testOversizedTextSkipPhrase() {
+        let (level, message) = LogMessage.skip(
+            reason: .oversizedText, sourceAppName: "Safari",
+            maxImageBytes: 10 * 1024 * 1024, maxInlineTextBytes: 512
+        )
+        XCTAssertEqual(level, .info)
+        XCTAssertEqual(message, "Skipped text · over \(LogMessage.formatBytes(512)) cap",
+                       "the text skip line reads the inline-text cap, not the image cap")
+    }
 }
 #endif

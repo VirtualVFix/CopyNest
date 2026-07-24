@@ -286,6 +286,20 @@ struct CaptureTab: View {
                 Text("Larger images are skipped.")
                     .foregroundStyle(.secondary).font(.callout)
             }
+            // fix-19's MEDIUM finding: the oversized-text notice's "Raise limit" action opens
+            // Settings ▸ Capture, so this control has to exist for that action to land anywhere.
+            // Tiers mirror the image picker (one below default, two above): default is 4 MB.
+            Section("Maximum text size") {
+                Picker("", selection: $settings.maxInlineTextBytes) {
+                    Text("2 MB").tag(2 * 1024 * 1024)
+                    Text("4 MB").tag(4 * 1024 * 1024)
+                    Text("8 MB").tag(8 * 1024 * 1024)
+                    Text("16 MB").tag(16 * 1024 * 1024)
+                }
+                .pickerStyle(.menu)
+                Text("Larger copies (text, HTML, RTF) are skipped.")
+                    .foregroundStyle(.secondary).font(.callout)
+            }
             Section("Screenshots") {
                 Toggle("Capture screenshots & images copied to the clipboard", isOn: $settings.captureClipboardImages)
                 Text("Clipboard screenshots (⌘⇧⌃3 / ⌘⇧⌃4) and any copied image. Turn off to skip images entirely. Independent of the folder option below.")

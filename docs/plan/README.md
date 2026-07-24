@@ -82,7 +82,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 46 | [Dedupe correctness (bump, framing, expired rows)](fix-16-dedupe-bump-correctness.md) | Done (2026-07-24; insertOrBump bump-based dedupe, v2 framed fingerprint + one-time amnesty, last_seen_at recency + v6 index; review SHIP) | fix-13 |
 | 47 | [TTL and settings decode resilience](fix-17-ttl-settings-resilience.md) | Done (2026-07-24; per-field tolerant decode + metadata-only fallback report + settingsReset notice, TTL backfill, credential TTL unified at capture; re-review SHIP) | none |
 | 48 | [Alphabet-aware entropy detection (hex secrets)](fix-18-classifier-alphabet-entropy.md) | Done (2026-07-24; single-case hex >= 32 → .hexSecret credential-shaped, hex-over-IBAN precedence, accepted FPs pinned; review SHIP) | none |
-| 49 | [Oversized non-image sibling policy](fix-19-capture-payload-policy.md) | Planned | fix-13 |
+| 49 | [Oversized non-image sibling policy](fix-19-capture-payload-policy.md) | Done (2026-07-24; per-sibling drop for oversized non-image reps, oversizedTextSkipped advisory, Settings text-cap picker; review SHIP) | fix-13 |
 | 50 | [Master key store hardening](fix-20-master-key-store-hardening.md) | Planned | F11 |
 | 51 | [Decrypt-failure surfacing](fix-21-decrypt-failure-surfacing.md) | Planned | fix-20, F15 |
 | 52 | [Low-priority hardening grab-bag](fix-22-low-priority-hardening.md) | Planned | none |

@@ -20,6 +20,7 @@ extension UserNotice {
         case .clipboardAccessNeeded: return "hand.raised.fill"
         case .screenRecordingNeeded: return "record.circle.fill"
         case .settingsReset: return "arrow.counterclockwise.circle.fill"
+        case .oversizedTextSkipped: return "exclamationmark.triangle.fill"
         }
     }
 

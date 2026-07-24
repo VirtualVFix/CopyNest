@@ -185,6 +185,7 @@ public final class LogStore: Sendable {
             case .clipboardAccessNeeded, .screenRecordingNeeded: return .warning
             case .oversizedImageSkipped: return .info
             case .settingsReset: return .warning
+            case .oversizedTextSkipped: return .info
             }
         default:
             return .info
@@ -229,6 +230,9 @@ public final class LogStore: Sendable {
             }
         case .settingsReset:
             return "Settings reset: some fields reverted to defaults"
+        case .oversizedText(let limitBytes, let sourceApp):
+            let from = sourceApp.map { " from \($0)" } ?? ""
+            return "Copy skipped: over \(LogMessage.formatBytes(limitBytes)) cap\(from)"
         }
     }
 

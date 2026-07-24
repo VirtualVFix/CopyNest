@@ -297,6 +297,7 @@ public final class LogsViewModel: ObservableObject {
         case .clipboardAccessNeeded:  return .clipboardAccessNeeded()
         case .screenRecordingNeeded:  return .screenRecordingNeeded()
         case .settingsReset:          return .settingsReset()
+        case .oversizedTextSkipped:   return .oversizedText(limitBytes: 0)
         }
     }
 

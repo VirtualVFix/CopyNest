@@ -273,6 +273,9 @@ public actor CaptureCoordinator {
         var totalBytes = 0
         var primary: PrimaryType = .other
         var oversizedImageTypes: [String] = []
+        // fix-19: mirrors oversizedImageTypes for the non-image siblings -- a huge inline-data-URI
+        // public.html must not abort a copy that also carries a small fitting text/image.
+        var oversizedNonImageTypes: [String] = []
         var seenTypes: Set<String> = []
 
         for type in types {
@@ -294,10 +297,12 @@ public actor CaptureCoordinator {
                     continue
                 }
             } else if payload.count > settings.maxInlineTextBytes {
-                // Stores nothing and logs metadata only, so unlike every other exit below it
-                // needs no changeCount recheck (fix-13 D2.8).
-                noteSkip(.oversizedText, [type], app: sourceAppName)
-                return
+                // fix-19: drop just this representation, same policy as an oversized image sibling
+                // above -- a browser image copy can carry a small text plus a huge inline-data-URI
+                // html, and the fitting siblings must not be lost to one oversized one. The advisory
+                // (if nothing at all ends up storable) fires once, from the empty-refs branch below.
+                oversizedNonImageTypes.append(type)
+                continue
             }
 
             refs.append(ContentRef(uti: type, storage: .inline(payload), byteSize: payload.count))
@@ -318,7 +323,9 @@ public actor CaptureCoordinator {
 
         if refs.isEmpty {
             // An image was present but every representation was too big: the user-facing
-            // oversize advisory (req-3), distinct from a true empty or an unreadable image.
+            // oversize advisory (req-3), distinct from a true empty or an unreadable image. Wins
+            // over the non-image oversize case below (fix-19) -- an image on the board means the
+            // "Screenshot not saved" wording is the right one, never the text advisory.
             if !oversizedImageTypes.isEmpty {
                 noteSkip(.oversizedImage, oversizedImageTypes, app: sourceAppName)
                 return
@@ -327,6 +334,13 @@ public actor CaptureCoordinator {
             // couldn't read): a non-size capture failure (req-4), not a silent empty.
             if hasImageType {
                 noteFailure(.unreadableImage, types)
+                return
+            }
+            // fix-19: no image was ever in play, but every non-image representation was too big --
+            // a text-only nothing-fits copy. One advisory, covering every oversized UTI, not just
+            // the first one read.
+            if !oversizedNonImageTypes.isEmpty {
+                noteSkip(.oversizedText, oversizedNonImageTypes, app: sourceAppName)
                 return
             }
             noteSkip(.empty, types, app: sourceAppName)

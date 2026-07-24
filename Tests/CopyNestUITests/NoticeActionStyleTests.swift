@@ -100,6 +100,8 @@ final class NoticeActionStyleTests: XCTestCase {
             return .screenRecordingNeeded()
         case .settingsReset:
             return .settingsReset()
+        case .oversizedTextSkipped:
+            return .oversizedText(limitBytes: 64)
         }
     }
 }

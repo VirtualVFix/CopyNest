@@ -261,16 +261,23 @@ managers don't capture it.
   opt-out toggle (`AppSettings.captureClipboardImages`, default on), independent of the folder-watch
   `screenshotAutoCaptureEnabled`. There is no reliable screenshot-vs-pasted-image signal, so it
   gates ALL clipboard images, and it gates BEFORE the size check in `CaptureCoordinator.handle()`
-  so a disabled feature never emits a notice. The capture loop stores every image representation
-  that fits the cap and drops oversized siblings (a screenshot's `public.tiff` may be huge while
-  its `public.png` fits); it only skips+notifies when nothing fits. When CopyNest skips or fails a
-  capture it tells the user via the in-app `NoticeCenter` (CopyNestCore, UI-free; surfaces: menu-bar
-  badge, popover card, fallback-menu row, panel `NoticeBanner`). Three `NoticeKind`s: advisory
-  `oversizedImageSkipped` (suppressible), action-needed `clipboardCaptureFailed` and
-  `watchedFolderAccessLost` (never suppressible). **Invariant:** a permission/action-needed kind can
-  never enter `AppSettings.suppressedNotices` (guard in `NoticeCenter.suppress`; unit-pinned, a
-  release blocker if violated). A notice carries METADATA ONLY (kind, byte cap, source name, folder
-  name), never clipboard content, and nothing is logged with content.
+  so a disabled feature never emits a notice (it also drops any fitting text on that same clip,
+  since the gate can't read the text to check it fits without giving up its no-read property). The
+  capture loop stores every representation, image or not, that fits its cap and drops an oversized
+  sibling on its own (a screenshot's `public.tiff` may be huge while its `public.png` fits, and
+  fix-19 applies the identical policy to non-image siblings like a huge inline-data-URI
+  `public.html`); it only skips+notifies when nothing at all fits, in a fixed arm order
+  (`.oversizedImage` > `.unreadableImage` > `.oversizedText` > `.empty`; the never-suppressible
+  failure deliberately outranks the muteable advisory). When CopyNest skips or fails a capture it
+  tells the user via the in-app `NoticeCenter` (CopyNestCore, UI-free; surfaces: menu-bar badge,
+  popover card, fallback-menu row, panel `NoticeBanner`). `NoticeKind` currently has seven cases,
+  split by severity: advisory and suppressible (`oversizedImageSkipped`, fix-19's
+  `oversizedTextSkipped`, fix-17's `settingsReset`) and permission/action-needed, never suppressible
+  (`clipboardCaptureFailed`, `watchedFolderAccessLost`, and the two ui-15 access-consent kinds).
+  **Invariant:** a permission/action-needed kind can never enter `AppSettings.suppressedNotices`
+  (guard in `NoticeCenter.suppress`; unit-pinned, a release blocker if violated). A notice carries
+  METADATA ONLY (kind, byte cap, source name, folder name), never clipboard content, and nothing is
+  logged with content.
 - **Plaintext never leaves the device.** Clipboard *contents* must never leave the
   device in readable form, and no telemetry may ever include clipboard content. The
   only bytes permitted to leave are zero-knowledge end-to-end-encrypted ciphertext that

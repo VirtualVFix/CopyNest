@@ -41,4 +41,29 @@ final class UserNoticeTests: XCTestCase {
                                    count: 3)
         XCTAssertEqual(coalesced.title, "3 items not captured")
     }
+
+    // fix-19: the text-only nothing-fits advisory mirrors the image one's metadata-only contract.
+    // Its title says "Copy", never "Screenshot" (a text-only copy is not an image), and its message
+    // shows the CAP + optional source display name, never the copy's real size (the detail has no
+    // real-size field: `.oversizedText(limitBytes:sourceApp:)` carries only those two, by construction).
+    func testOversizedTextTitleAndMessageAreMetadataOnly() {
+        let one = UserNotice.oversizedText(limitBytes: 64, sourceApp: "Safari")
+        XCTAssertEqual(one.kind, .oversizedTextSkipped)
+        XCTAssertEqual(one.title, "Copy not saved", "a text-only copy is not a Screenshot")
+        XCTAssertTrue(one.message.contains("from Safari"))
+        XCTAssertTrue(one.message.contains("64"), "the cap is shown, not the real copy size")
+        guard case .oversizedText(let limitBytes, let sourceApp) = one.detail else {
+            return XCTFail("expected the oversizedText detail")
+        }
+        XCTAssertEqual(limitBytes, 64)
+        XCTAssertEqual(sourceApp, "Safari")
+
+        let noSource = UserNotice.oversizedText(limitBytes: 64)
+        XCTAssertFalse(noSource.message.contains("from"), "no source -> no ' from …' clause, still no content")
+
+        let coalesced = UserNotice(kind: .oversizedTextSkipped,
+                                   detail: .oversizedText(limitBytes: 64, sourceApp: nil),
+                                   count: 3)
+        XCTAssertEqual(coalesced.title, "3 items not captured")
+    }
 }

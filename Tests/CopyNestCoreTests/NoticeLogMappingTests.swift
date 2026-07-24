@@ -97,6 +97,19 @@ final class NoticeLogMappingTests: ClipStoreTestCase {
         XCTAssertEqual(recording?.message, "Screen recording access needed")
     }
 
+    // fix-19: a posted oversizedText notice logs at .info (a routine advisory, like the image skip)
+    // with a metadata-only line naming the cap + source app, never the copy's real size or content.
+    func testOversizedTextPostedIsInfoWithCapAndSource() async {
+        let log = makeLog()
+        let notice = UserNotice.oversizedText(limitBytes: 64, sourceApp: "Safari")
+        await log.append(NoticeLogEvent(notice: notice, transition: .posted))
+        let row = await log.recent().first
+
+        XCTAssertEqual(row?.level, .info, "an oversized-text advisory is .info, matching the image skip")
+        XCTAssertEqual(row?.message, "Copy skipped: over \(LogMessage.formatBytes(64)) cap from Safari")
+        XCTAssertEqual(row?.kind, .oversizedTextSkipped)
+    }
+
     // L4 (ui-15): the three new actions map to fixed, metadata-only action lines.
     func testActionMessagesForNewActions() async {
         let log = makeLog()

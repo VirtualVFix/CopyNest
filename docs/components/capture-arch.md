@@ -5,8 +5,9 @@
 > [[classifier-arch]]: the `classify()` rule stages this pipeline calls at Phase 1 (format, entropy, fix-18 hex-secret, PII) and the `RedactionRule` this section's TTL switch reads
 > [[permission-deferral-arch]]: the `.accessUndecided`/`.alwaysDeny` gates this pipeline runs before any content read
 > [[paste-delivery-arch]]: the self-write skip (`PasteboardPoller.beginSelfWrite`/`endSelfWrite`) that keeps CopyNest's own paste from re-entering this pipeline
-> [[notifications-arch]]: the `.storeWriteFailed`/`clipboardCaptureFailed` notice a capture failure posts
+> [[notifications-arch]]: the `.storeWriteFailed`/`clipboardCaptureFailed` notice a capture failure posts, and the `oversizedTextSkipped` kind the fix-19 policy below posts
 > [[settings-arch]]: the `categoryTTLs` backfill guarantee behind the credential-TTL read below, and the per-field decode resilience that makes the "absent key" fallback arm unreachable in practice
+> [[findings]]: the fix-19 empty-refs ordering decision and the ui-12 gate-divergence finding it surfaced
 
 **Big docs**:
 
@@ -64,10 +65,10 @@ flowchart TD
     H -->|no| I["PHASE 1: read utf8 plain text (one read)"]
     I --> J["classifier.classify(text, types)"]
     J -->|".drop"| S7["skip .classifierDrop"]
-    J -->|else| K["PHASE 2: read every other advertised type ONCE each"]
+    J -->|else| K["PHASE 2: read every other advertised type ONCE each -- an oversized rep is dropped and the loop continues, image or not (fix-19)"]
     K --> L{"changeCount == changeCount0 ?"}
     L -->|no| S8["skip .staleRead (fix-13 D3)"]
-    L -->|yes, refs empty| S9["skip .oversizedImage / fail .unreadableImage / skip .empty"]
+    L -->|yes, refs empty| S9["arm order (fix-19): skip .oversizedImage -> fail .unreadableImage -> skip .oversizedText -> skip .empty"]
     L -->|yes, refs non-empty| M["fingerprintInput(pairs) -> crypto.mac (fix-16 A)"]
     M --> N["store.insertOrBump(item, now) (fix-16 B)"]
     N -->|throws| S10["fail .storeWriteFailed -- no row written"]
@@ -91,7 +92,8 @@ succeeded.
 | `accessDenied` | `pasteboardAccess == .deny` |
 | `accessUndecided` | `pasteboardAccess == .ask`; deferred rather than tripping the OS prompt (ui-15) |
 | `clipboardImageDisabled` | `captureClipboardImages` off and the type list advertises an image |
-| `oversizedImage` / `oversizedText` | over the configured byte cap |
+| `oversizedImage` | nothing at all fit AND an image representation was among those considered (fix-19: wins over `oversizedText` whenever an image was in play, even if the image itself was the oversized one) |
+| `oversizedText` | nothing at all fit AND no image representation was ever considered (fix-19) -- an oversized non-image sibling that has a fitting twin (a huge `public.html` beside a small `public.utf8-plain-text`) is dropped silently, no skip at all, because the capture still has something to store |
 | `empty` | nothing readable |
 | `duplicate` | `insertOrBump` returned `.bumped` (fix-16; used to mean "matched the newest row only") |
 | `classifierDrop` | the classifier's `RedactionRule.drop` |
@@ -105,6 +107,64 @@ succeeded.
 Both enums are metadata only (a case name + the UTI type list); no clipboard content is
 ever part of a skip or failure signal, matching CLAUDE.md §6's no-content-in-telemetry
 rule.
+
+## Oversized-sibling policy: accumulate and continue, not abort (fix-19)
+
+Before fix-19, phase 2 treated one oversized NON-image representation as fatal: the first
+`payload.count > settings.maxInlineTextBytes` hit called `noteSkip(.oversizedText, ...)`
+and returned immediately, discarding everything else on the pasteboard. A browser image
+copy that carries a small plain text, a fitting PNG, AND a huge inline-data-URI
+`public.html` lost the whole clip to that one oversized sibling -- the image-representation
+case already had the better behavior (accumulate into `oversizedImageTypes`, `continue`),
+the non-image case just hadn't been brought in line with it yet.
+
+fix-19 makes every representation independent, image or not: an oversized rep is appended
+to its own tracking array (`oversizedImageTypes` / `oversizedNonImageTypes`) and the loop
+`continue`s to the next advertised type. A clip stores whatever fits; only when `refs` is
+still empty after the whole phase-2 pass does the coordinator report a skip or failure, in
+a fixed arm order:
+
+```swift
+if !oversizedImageTypes.isEmpty {
+    noteSkip(.oversizedImage, oversizedImageTypes, app: sourceAppName)
+    return
+}
+if hasImageType {
+    noteFailure(.unreadableImage, types)
+    return
+}
+if !oversizedNonImageTypes.isEmpty {
+    noteSkip(.oversizedText, oversizedNonImageTypes, app: sourceAppName)
+    return
+}
+noteSkip(.empty, types, app: sourceAppName)
+```
+
+The order is a deliberate stack: `.oversizedImage` outranks `.unreadableImage` outranks
+`.oversizedText` outranks `.empty`. Putting the `.unreadableImage` FAILURE (action-needed,
+never suppressible) above the `.oversizedText` advisory (muteable) is a specific choice --
+when both are true at once (an advertised image produced no usable bytes AND a non-image
+sibling was oversized), the louder, non-suppressible notice wins, so the user is told the
+image specifically failed to read rather than left wondering why a copy silently vanished.
+Pinned by `testUnreadableImageWinsOverOversizedNonImageSibling`; see [[findings]] for the
+write-up of this decision. Both new skips carry every oversized UTI seen, not just the
+first: a text-only clip with two oversized siblings (say `public.html` and `public.rtf`)
+fires exactly one `.oversizedText` advisory whose type list names both.
+
+`AppDelegate` maps the new `.oversizedText` skip the same way it already mapped
+`.oversizedImage`: `onSkip` routes it to `postOversizedTextNotice()`, which posts
+`.oversizedText(limitBytes: settings.maxInlineTextBytes)` (keyed off the text cap, not
+`maxImageBytes`). The resulting `oversizedTextSkipped` notice is advisory, suppressible,
+and carries no "Disable capture" action -- there is no text-capture toggle to turn off, so
+Raise limit and Don't show again are the only affirmative moves. Detail:
+[[notifications-arch]].
+
+One gate sits entirely upstream of this policy and is unaffected by it: when
+`captureClipboardImages` is off, the type-only disable gate (fix-13 D2, before phase 1)
+drops a clip advertising any image type in full, before phase 2 ever runs -- a fitting text
+representation on that same clip is not stored either, since the gate cannot read the text
+to check it fits without giving up its no-read property. See [[findings]] for that
+gate-divergence write-up.
 
 ## TTL assignment: credential TTL is one number everywhere (fix-17)
 
@@ -277,7 +337,7 @@ covered by fix-26's launch reconcile (`SecretMaskPolicy.reconcileStoredFragments
 
 | Test file | Pins |
 |---|---|
-| `CaptureCoordinatorTests.swift` | the full gate ordering (markers before deny, deny before ask, ask before declared-source, declared-source before image-gate, image-gate before text read, classifier-drop before phase 2, stale-read after phase 2); fix-16: `.bumped` still pulses `onCapture` and logs `.duplicate`, `.inserted(twinID)` forwards the twin id to the index before the new add, a throwing store surfaces `.storeWriteFailed` with no `onCapture`, a bump runs no purge/capacity/OCR maintenance, the v1-seed amnesty inserts fresh and leaves the old row untouched, mask-column refresh reflects the style live at `insertOrBump` call time (not a stale pre-suspension read), a duplicate advertised type contributes to the fingerprint once; fix-17: a captured credential honors a custom `categoryTTLs[.credential]` (seconds and days), falls back to 60s only when the entry is genuinely absent, a `.forever` credential TTL never expires, and a dedupe bump of a live credential refreshes `expires_at` from the same TTL the original capture used |
+| `CaptureCoordinatorTests.swift` | the full gate ordering (markers before deny, deny before ask, ask before declared-source, declared-source before image-gate, image-gate before text read, classifier-drop before phase 2, stale-read after phase 2); fix-16: `.bumped` still pulses `onCapture` and logs `.duplicate`, `.inserted(twinID)` forwards the twin id to the index before the new add, a throwing store surfaces `.storeWriteFailed` with no `onCapture`, a bump runs no purge/capacity/OCR maintenance, the v1-seed amnesty inserts fresh and leaves the old row untouched, mask-column refresh reflects the style live at `insertOrBump` call time (not a stale pre-suspension read), a duplicate advertised type contributes to the fingerprint once; fix-17: a captured credential honors a custom `categoryTTLs[.credential]` (seconds and days), falls back to 60s only when the entry is genuinely absent, a `.forever` credential TTL never expires, and a dedupe bump of a live credential refreshes `expires_at` from the same TTL the original capture used; fix-19: an oversized non-image sibling is dropped, not whole-capture-aborting (image present or not), the nothing-fits arm order (`.oversizedImage` > `.unreadableImage` > `.oversizedText` > `.empty`), one advisory covers every oversized non-image UTI, the changeCount recheck still outranks the new advisory, and the `captureClipboardImages`-off gate still drops a fitting text sibling in full |
 | `FingerprintV2Tests.swift` | the pure `fingerprintInput` framing in isolation (see [[storage-arch]] for the full list) |
 
 ---
@@ -292,3 +352,7 @@ covered by fix-26's launch reconcile (`SecretMaskPolicy.reconcileStoredFragments
 *Updated: 2026-07-24*
 *Based: docs/components/classifier-arch.md (fix-18 alphabet-aware hex secret detection)*
 *Prompt: Cross-link the new classifier-arch component doc from the TOC (the `classify()` stage this pipeline's Phase 1 calls).*
+
+*Updated: 2026-07-24*
+*Based: Sources/CopyNestCore/Capture/CaptureCoordinator.swift (phase-2 payload loop, empty-refs arms), Sources/CopyNestApp/AppDelegate.swift (postOversizedTextNotice), Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift (fix-19 section)*
+*Prompt: fix-19. Document the uniform oversized-sibling policy: non-image representations now accumulate into `oversizedNonImageTypes` and the loop continues instead of aborting, mirroring the existing image handling; the pipeline diagram and SkipReason table now show the nothing-fits arm order (`.oversizedImage` > `.unreadableImage` > `.oversizedText` > `.empty`); a new "Oversized-sibling policy" section covers the policy, the deliberate arm order, the AppDelegate notice mapping, and the untouched `captureClipboardImages`-off gate; cross-linked to the new findings.md entries.*

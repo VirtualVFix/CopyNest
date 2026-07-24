@@ -95,7 +95,32 @@ final class NoticeDecisionTests: XCTestCase {
     func testNoticeKindRawValuesAreStable() {
         XCTAssertEqual(NoticeKind.allCases.map(\.rawValue),
                        ["oversizedImageSkipped", "clipboardCaptureFailed", "watchedFolderAccessLost",
-                        "clipboardAccessNeeded", "screenRecordingNeeded", "settingsReset"])
+                        "clipboardAccessNeeded", "screenRecordingNeeded", "settingsReset",
+                        "oversizedTextSkipped"])
+    }
+
+    // fix-19 (SECURITY, CLAUDE.md §6: notices are metadata-only): a text-only clip whose every
+    // representation is oversized (nothing fit, no image on the board) gets its OWN advisory, since
+    // the image advisory would misname it "Screenshot". The new kind mirrors oversizedImageSkipped:
+    // advisory severity, suppressible (it CAN enter suppressedNotices -- muting it hides nothing the
+    // user needs), and a factory that carries ONLY the byte cap + source name (no content, no real
+    // size). Compile-red until green adds `NoticeKind.oversizedTextSkipped` and the matching factory;
+    // the name is green's call (the plan allows a rename), and if renamed green updates this pin.
+    func testOversizedTextSkippedIsAdvisorySuppressibleMetadataOnly() {
+        let notice = UserNotice.oversizedText(limitBytes: 64, sourceApp: "Safari")
+        XCTAssertEqual(notice.kind, .oversizedTextSkipped)
+        XCTAssertEqual(notice.severity, .advisory, "a nothing-fits text notice is informational, not action-needed")
+        XCTAssertTrue(notice.kind.isSuppressible, "an advisory kind can be muted into suppressedNotices")
+    }
+
+    // fix-19: the suppression-decision layer for the new advisory kind. It presents when unmuted and
+    // is dropped once its raw value is in the muted set (mirrors oversizedImageSkipped) -- muting a
+    // "copy too big" advisory hides nothing the user needs, unlike a permission kind.
+    func testOversizedTextSkippedPresentsUnlessSuppressed() {
+        XCTAssertTrue(NoticeDecision.shouldPresent(kind: .oversizedTextSkipped, suppressed: []))
+        XCTAssertFalse(NoticeDecision.shouldPresent(
+            kind: .oversizedTextSkipped,
+            suppressed: [NoticeKind.oversizedTextSkipped.rawValue]))
     }
 
     // D2 (SECURITY): the two ui-15 kinds are .permission severity, so isSuppressible is false. A

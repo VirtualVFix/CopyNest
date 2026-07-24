@@ -51,6 +51,11 @@ until the owner says so at this plan's triage step:
   2026-07-24).
 - **Pre-existing `SettingsView` Sendable-capture warnings** (categoryToggleBinding,
   ~L534/536): quiet them while in the area.
+- **Deep-link `openSettings(to:)` for the Raise-limit notice action** (fix-19
+  reviewer suggestion): `openSettings()` opens on the last-selected section, so
+  both oversized advisories land the user somewhere that may not show the cap
+  picker. Deep-linking to Settings > Capture would fix it for the image and text
+  kinds at once.
 
 ## Needs
 

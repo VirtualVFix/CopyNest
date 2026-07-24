@@ -630,3 +630,66 @@ Security: directly relevant, protective direction. The exception only ever moves
 candidate from tag-only (`.iban`) to masked (`.hexSecret`); it never removes protection
 from anything, and it is scoped tightly enough (`formatLabels == [.iban]` exactly) that
 no other format rule's precedence is affected.
+
+### fix-19's empty-refs arm order: the never-suppressible failure deliberately outranks the muteable advisory (2026-07-24)
+
+`CaptureCoordinator`'s phase-2 payload loop now drops an oversized representation per
+sibling instead of aborting the whole capture (fix-19), so the empty-refs branch only
+runs when NOTHING at all fit. Two of its conditions can be true at the same time: an
+advertised image type produced no usable bytes (`.unreadableImage`, a `CaptureFailure`)
+AND a non-image sibling was oversized (`.oversizedText`, a `SkipReason`). The arms run
+in a fixed order -- `.oversizedImage` first, then `.unreadableImage`, then
+`.oversizedText`, then `.empty` -- so when both are true, `.unreadableImage` wins and no
+`.oversizedText` skip fires at all.
+
+The decision: keep it that way. `.unreadableImage` maps to `clipboardCaptureFailed`, an
+action-needed permission notice that can never be suppressed; `.oversizedText` maps to
+the new advisory `oversizedTextSkipped`, which the user can mute. Firing the louder,
+non-suppressible notice first is the protective direction -- the user is told the image
+specifically couldn't be read, rather than shown a muteable "copy not saved" that a
+prior "Don't show again" click could have silenced, leaving them to wonder why a copy
+silently vanished. Pinned by
+`testUnreadableImageWinsOverOversizedNonImageSibling` (`CaptureCoordinatorTests.swift`)
+so a future reordering has to be a deliberate choice, not drift.
+
+Files: `Sources/CopyNestCore/Capture/CaptureCoordinator.swift` (the empty-refs branch),
+`Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift`.
+
+Security: protective, no open item. The ordering never hides a failure behind an
+advisory; it only ever picks the louder of two true conditions.
+
+### The `captureClipboardImages`-off gate still drops a fitting text sibling in full, and that's judged correct (2026-07-24)
+
+Coverage for fix-19 turned up a second gate whose behavior doesn't match the new
+per-representation policy, and it's upstream of it entirely. The clipboard-image
+disable gate (fix-13 D2) is TYPE-ONLY and runs before phase 1: if `captureClipboardImages`
+is off and the advertised type list includes ANY image type, the whole clip skips as
+`.clipboardImageDisabled` right there. With a mixed clip -- a small plain text that
+would fit `maxInlineTextBytes` next to an image, oversized or not -- the text is not
+stored either, even though fix-19's own payload loop would have kept it if the gate had
+let the clip through.
+
+Judged intentional, not a fix-19 regression to close. The gate's whole point is to
+decide "capture this or not" without reading any content (the same no-read discipline
+CLAUDE.md §5/§6 require of every gate ahead of the phase-1 text read); to keep the text
+selectively it would have to read the text to know it fits, which defeats the gate's
+no-read property for the sake of a narrower drop. Between "drop more, stay no-read" and
+"read a little to drop less," dropping more is the conservative, protective choice for a
+gate that exists to enforce a user's explicit opt-out. Pinned by
+`testImageDisabledGateDropsMixedImageTextClipWithoutStoringText`
+(`CaptureCoordinatorTests.swift`), which documents the actual (conservative) behavior
+rather than the theoretically-nicer one.
+
+A surgical "keep the fitting text when the gate fires" change is possible (split the
+gate to read text-only types up front, still without reading the image), but it is a
+separate production change with its own trade-offs to weigh -- not something to fold
+into fix-19's data-loss fix. Left as the owner's call.
+
+Files: `Sources/CopyNestCore/Capture/CaptureCoordinator.swift` (the
+`captureClipboardImages`-off gate, before phase 1),
+`Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift`.
+
+Security: informational, accepted trade-off. The gate drops strictly more than a
+content-aware version would, never less, so nothing that should be blocked slips
+through; the only cost is a fitting text representation the user might have expected to
+keep.

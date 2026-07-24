@@ -31,10 +31,14 @@ public enum NoticeKind: String, Codable, CaseIterable, Sendable {
     /// corrupt field within it, degraded to its default. Advisory, suppressible -- unlike the
     /// permission kinds, muting "some settings were reset" doesn't hide a denied capability.
     case settingsReset
+    /// A text-only clip whose every representation was over the inline-text cap and skipped
+    /// (fix-19): the non-image twin of `oversizedImageSkipped`, kept separate so the wording
+    /// never claims a text-only copy was a "Screenshot". Advisory, suppressible.
+    case oversizedTextSkipped
 
     public var severity: NoticeSeverity {
         switch self {
-        case .oversizedImageSkipped, .settingsReset: return .advisory
+        case .oversizedImageSkipped, .settingsReset, .oversizedTextSkipped: return .advisory
         case .clipboardCaptureFailed, .watchedFolderAccessLost,
              .clipboardAccessNeeded, .screenRecordingNeeded: return .permission
         }
@@ -82,6 +86,9 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
         /// the fallen-back field NAMES live only in `SettingsFallbackReport` and the one metadata-
         /// only log line the app writes alongside this notice, never in the notice payload itself.
         case settingsReset
+        /// fix-19: the text-only nothing-fits case. Same metadata-only shape as `.oversizedImage`:
+        /// `limitBytes` is the cap, never the real size; `sourceApp` is a display name when known.
+        case oversizedText(limitBytes: Int, sourceApp: String?)
     }
 
     public init(kind: NoticeKind, detail: Detail, count: Int = 1) {
@@ -142,6 +149,13 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
             }
         case .settingsReset:
             list = [.init(id: .suppressAdvisory, title: "Don't show again", role: .destructive)]
+        case .oversizedText:
+            // No "Disable capture" remedy here: unlike images, there is no text-capture toggle to
+            // turn off, so raising the cap or muting the advisory are the only moves.
+            list = [
+                .init(id: .raiseLimit, title: "Raise limit", role: .primary),
+                .init(id: .suppressAdvisory, title: "Don't show again", role: .destructive),
+            ]
         }
         list.append(.init(id: .later, title: "Later", role: .cancel))
         return list
@@ -184,6 +198,8 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
             }
         case .settingsReset:
             return "Some settings were reset"
+        case .oversizedText:
+            return count > 1 ? "\(count) items not captured" : "Copy not saved"
         }
     }
 
@@ -209,6 +225,10 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
             }
         case .settingsReset:
             return "CopyNest couldn't read part of your saved settings and reset those to safe defaults. Check Settings to confirm your preferences."
+        case .oversizedText(let limitBytes, let sourceApp):
+            let limit = Self.formatBytes(limitBytes)
+            let from = sourceApp.map { " from \($0)" } ?? ""
+            return "A copy\(from) was over the \(limit) capture limit and wasn't saved."
         }
     }
 
@@ -216,6 +236,11 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
 
     public static func oversizedImage(limitBytes: Int, sourceApp: String? = nil) -> UserNotice {
         UserNotice(kind: .oversizedImageSkipped, detail: .oversizedImage(limitBytes: limitBytes, sourceApp: sourceApp))
+    }
+
+    /// fix-19: the text-only nothing-fits advisory. Same metadata-only contract as `oversizedImage`.
+    public static func oversizedText(limitBytes: Int, sourceApp: String? = nil) -> UserNotice {
+        UserNotice(kind: .oversizedTextSkipped, detail: .oversizedText(limitBytes: limitBytes, sourceApp: sourceApp))
     }
 
     public static func captureFailed(reason: CaptureFailureReason, sourceApp: String? = nil) -> UserNotice {

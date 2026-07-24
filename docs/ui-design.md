@@ -1230,9 +1230,9 @@ drops an oversized watched screenshot, the notice posts. It carries metadata onl
 │  ⚠  Screenshot not saved                      │
 │     Over the 10 MB capture limit              │
 │                                              │
-│  A 14.2 MB image from Shottr was skipped to   │
-│  keep history light. Raise it in Settings ▸   │
-│  Capture.                                     │
+│  An image from Shottr was over the 10 MB      │
+│  capture limit and wasn't saved. Raise it in  │
+│  Settings ▸ Capture.                          │
 │                                              │
 │  ☐ Don't show this again          [ Got it ]  │
 └──────────────────────────────────────────────┘
@@ -1279,6 +1279,32 @@ cosmetic-only fallback (row density, say) stays silent: no notice, no log line.
 Unlike the two permission kinds, this one IS suppressible: muting "some settings were
 reset" only silences the one-time nudge to check Settings, it doesn't hide a denied
 capability. Decode/report detail: [[settings-arch]].
+
+**Advisory: oversized text skip (fix-19).** The non-image twin of the 10 MB image skip
+above. A copy can advertise several non-image representations at once (plain text, HTML,
+RTF); capture keeps whatever fits `maxInlineTextBytes` and drops an oversized sibling on
+its own, so a fitting plain text next to a huge inline-data-URI HTML still captures. This
+notice fires only when NOTHING at all fits (no fitting image either -- when an image
+representation is in play, the image advisory above wins instead). Metadata only (byte
+cap + source app), never the text.
+
+```
+┌──────────────────────────────────────────────┐
+│  ⚠  Copy not saved                            │
+│     Over the 4 MB capture limit               │
+│                                              │
+│  A copy from Notes was over the 4 MB capture  │
+│  limit and wasn't saved. Raise it in          │
+│  Settings ▸ Capture.                          │
+│                                              │
+│  ☐ Don't show this again          [ Got it ]  │
+└──────────────────────────────────────────────┘
+Panel banner:  ⚠ Copy not saved — over the 4 MB cap   Details  ✕
+```
+
+Unlike the image advisory, there is no "Disable capture" action: there is no
+text-capture toggle to turn off, so Raise limit and Don't show again are the only
+affirmative moves. Detail: [[notifications-arch]], [[capture-arch]].
 
 **Suppression and the invariant.** Advisory "Don't show this again" writes the notice's
 kind into `AppSettings.suppressedNotices: Set<NoticeKind>`; a General-tab "Show all

@@ -1,6 +1,6 @@
 # Fix 19 · Oversized non-image sibling policy
 
-**Track:** Fix  **Order:** 49  **Status:** Planned  **Depends on:** fix-13 (payload loop)
+**Track:** Fix  **Order:** 49  **Status:** Done (2026-07-24; accumulate-and-continue sibling policy + oversizedTextSkipped advisory + text-cap picker; review SHIP)  **Depends on:** fix-13 (payload loop)
 
 ## Why
 

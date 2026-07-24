@@ -482,6 +482,28 @@ final class NoticeCenterTests: XCTestCase {
         XCTAssertTrue(box.settings.suppressedNotices.contains(NoticeKind.oversizedImageSkipped.rawValue))
     }
 
+    // fix-19: the new advisory kind flows through the suppress mechanism exactly like the image one:
+    // suppress writes its raw value into suppressedNotices and removes the live entry, and a later
+    // post of the muted kind never becomes an entry. The permission-kind guard is unchanged (it is
+    // pinned generally by testSuppressWritesOnlyForSuppressibleKinds); this is the new-kind arm.
+    func testOversizedTextSuppressionWritesRemovesAndThenDrops() {
+        let (center, box) = makeCenter()
+        center.post(.oversizedText(limitBytes: 64))
+        XCTAssertFalse(center.entries.isEmpty, "an unmuted oversizedText advisory becomes an entry")
+
+        center.suppress(.oversizedTextSkipped)
+        XCTAssertTrue(center.entries.isEmpty, "suppress removes the live entry")
+        XCTAssertTrue(box.settings.suppressedNotices.contains(NoticeKind.oversizedTextSkipped.rawValue),
+                      "the advisory kind's raw value is written into the muted set")
+
+        let spy = LogSpy()
+        center.onLog = { spy.record($0) }
+        center.post(.oversizedText(limitBytes: 64))
+        XCTAssertTrue(center.entries.isEmpty, "a muted oversizedText never becomes an entry again")
+        XCTAssertNil(center.badgeSeverity)
+        XCTAssertTrue(spy.events.isEmpty, "nothing fired, so nothing is logged")
+    }
+
     func testDisableClipboardImageCaptureFlipsSettingAndClearsNotices() {
         let (center, box) = makeCenter()
         center.post(.oversizedImage(limitBytes: 10 * 1024 * 1024))

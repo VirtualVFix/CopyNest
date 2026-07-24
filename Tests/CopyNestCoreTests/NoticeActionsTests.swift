@@ -73,6 +73,20 @@ final class NoticeActionsTests: XCTestCase {
         ])
     }
 
+    // fix-19: the oversized-text advisory's buttons. It shares Raise limit + Don't-show-again + Later
+    // with the image advisory, but has NO "Disable capture" -- there is no text-capture toggle to turn
+    // off (unlike clipboard images), so raising the cap or muting are the only moves.
+    func testOversizedTextActionsAreData() {
+        let notice = UserNotice.oversizedText(limitBytes: 64)
+        XCTAssertEqual(notice.actions, [
+            .init(id: .raiseLimit, title: "Raise limit", role: .primary),
+            .init(id: .suppressAdvisory, title: "Don't show again", role: .destructive),
+            .init(id: .later, title: "Later", role: .cancel),
+        ])
+        XCTAssertFalse(ids(notice).contains(.disableCapture),
+                       "there is no text-capture toggle, so no Disable-capture affordance")
+    }
+
     // Test 7: an unreadable-image failure offers Disable capture (the only remedy) + Later.
     func testUnreadableFailureActionsAreData() {
         let notice = UserNotice.captureFailed(reason: .unreadable)
@@ -149,6 +163,8 @@ final class NoticeActionsTests: XCTestCase {
             return .screenRecordingNeeded()
         case .settingsReset:
             return .settingsReset()
+        case .oversizedTextSkipped:
+            return .oversizedText(limitBytes: 64)
         }
     }
 }

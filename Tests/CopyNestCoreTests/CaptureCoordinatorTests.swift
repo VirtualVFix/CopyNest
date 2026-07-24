@@ -1211,6 +1211,341 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertNil(failure.last, "oversize is a skip, not a failure")
     }
 
+    // MARK: - fix-19: oversized non-image sibling policy
+
+    // fix-19 (SECURITY, CLAUDE.md §6): the headline defect. A browser image copy puts a small
+    // plain text, a huge public.html data-URI, AND a fitting PNG on the pasteboard. Today one
+    // oversized NON-image representation aborts the WHOLE capture (.oversizedText), silently losing
+    // both the small text and the fitting PNG -- a user copy vanishes with no notice. The oversized
+    // html must be dropped per-sibling exactly like an oversized image, and the capture must proceed
+    // with every representation that fit.
+    func testOversizedNonImageSiblingDroppedNotWholeCaptureAborted() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16          // small text cap so the html is deterministically oversized
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.html, PasteboardUTI.png],
+            data: [
+                PasteboardUTI.utf8PlainText: Data("hello".utf8),                          // 5 bytes, fits
+                PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8),          // 64 bytes, oversized
+                PasteboardUTI.png: makeFakePNG(),                                          // fits the image cap
+            ]
+        )
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the fitting text + png are captured; the oversized html is not a whole-capture abort")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.contentRefs.map(\.uti), [PasteboardUTI.utf8PlainText, PasteboardUTI.png],
+                       "only the representations that fit are stored, in advertised order; the oversized html is dropped")
+        XCTAssertNil(skip.last, "a sibling that fit means no skip -- the copy is not lost")
+        XCTAssertNil(failure.last)
+    }
+
+    // fix-19 (SECURITY, CLAUDE.md §6): the no-image variant of the same data-loss defect. A fitting
+    // plain text followed by a huge non-image sibling (no image on the board at all). The small text
+    // must survive; today the oversized sibling aborts the whole capture and the text is lost silently.
+    func testFittingTextSurvivesOversizedNonImageSibling() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.html],
+            data: [
+                PasteboardUTI.utf8PlainText: Data("hello".utf8),                          // fits
+                PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8),          // oversized
+            ]
+        )
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the fitting text is captured; the oversized sibling does not abort the copy")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.contentRefs.map(\.uti), [PasteboardUTI.utf8PlainText],
+                       "only the plain text fit; the oversized html is dropped, not stored")
+        XCTAssertNil(skip.last, "a sibling that fit means no skip")
+        XCTAssertNil(failure.last)
+    }
+
+    // fix-19: nothing fits AND an image representation was among those considered -> the ONE
+    // advisory is the existing oversizedImage kind (an image was present), never two notices. The
+    // html is dropped per-sibling, the oversized png is dropped per-sibling, and the empty-refs exit
+    // reports .oversizedImage. Today the html aborts first and reports .oversizedText even though an
+    // image was on the board.
+    func testNothingFitsWithImagePresentSkipsAsOversizedImage() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16
+        settings.maxImageBytes = 1024
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.html, PasteboardUTI.png],   // html first: it must not short-circuit the image accounting
+            data: [
+                PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8),   // oversized non-image
+                PasteboardUTI.png: makeFakePNG(),                                    // 4096 bytes, over the 1024 image cap
+            ]
+        )
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.reasons.count, 1, "exactly one advisory for one capture, never two")
+        XCTAssertEqual(skip.last, .oversizedImage,
+                       "an image was among the considered reps, so the image advisory covers the nothing-fits case")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        XCTAssertNil(failure.last)
+    }
+
+    // fix-19 (SECURITY, CLAUDE.md §6: notices are metadata-only, exactly one per capture): nothing
+    // fits and there is NO image representation -- a text-only clip whose every representation is
+    // oversized. Exactly one advisory fires, and it accounts for ALL the oversized non-image reps,
+    // not just the first. Today the loop aborts on the FIRST oversized rep (html) and never even
+    // reads the rtf, so the second oversized sibling is invisible to the skip. The reason is NOT the
+    // image advisory (no image was present); its exact spelling is green's call (the plan lets
+    // .oversizedText survive for the nothing-fits case, or be renamed) -- this pins the observable
+    // shape, not the enum name.
+    func testNothingFitsTextOnlyFiresOneAdvisoryCoveringAllOversizedReps() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16
+        let skip = SkipRecorder(); let typeList = TypeListRecorder(); let failure = FailureRecorder()
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.html, PasteboardUTI.rtf],   // no image, both oversized
+            data: [
+                PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8),
+                PasteboardUTI.rtf: Data(String(repeating: "y", count: 64).utf8),
+            ]
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, types in skip.record(reason); typeList.record(types) },
+            onFailure: { f, _ in failure.record(f) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.reasons.count, 1, "nothing-fits fires exactly one advisory, never one-per-oversized-rep")
+        XCTAssertNotEqual(skip.last, .oversizedImage, "no image was present, so the image advisory must not be used")
+        let reportedTypes = Set(typeList.last ?? [])
+        XCTAssertTrue(reportedTypes.contains(PasteboardUTI.html) && reportedTypes.contains(PasteboardUTI.rtf),
+                      "the single advisory accounts for every oversized non-image rep, not just the first one read")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        XCTAssertNil(failure.last)
+    }
+
+    // fix-19 empty-refs ORDERING PIN: an image type is advertised but unreadable (no bytes) AND a
+    // non-image sibling is oversized. Both conditions are true at the refs.isEmpty exit, but the arms
+    // run image-oversized -> unreadable-image-FAILURE -> non-image-oversized -> empty, so the
+    // unreadable-image failure wins. Decision (CLAUDE.md §6): the failure is the louder, action-needed,
+    // NEVER-suppressible notice, while .oversizedText is a muteable advisory -- firing the failure first
+    // is the protective direction (the user is told the image couldn't be read, not left thinking a
+    // copy silently vanished). This pins CURRENT behavior; if the arm order is ever reworked, decide
+    // deliberately, don't let it drift.
+    func testUnreadableImageWinsOverOversizedNonImageSibling() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.png, PasteboardUTI.html],   // png advertised but no bytes; html oversized
+            data: [PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8)]   // png absent -> unreadable
+        )
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(failure.last, .unreadableImage,
+                       "the unreadable-image failure arm wins over the oversized-text advisory arm")
+        XCTAssertNil(skip.last, "no .oversizedText skip fires when the louder failure claims the empty-refs exit")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+    }
+
+    // fix-19 x ui-12 gate: the clipboard-image disable gate is a TYPE-ONLY, no-content-read gate
+    // (fix-13 D2), placed before phase-1, so when captureClipboardImages is off and ANY image type is
+    // advertised it drops the WHOLE clip as .clipboardImageDisabled -- it cannot read the text to know
+    // it would fit, so a mixed {oversized image + fitting text} clip is skipped in full and the text is
+    // NOT stored. This pins the actual, conservative (drops more) behavior; the reworked oversized-loop
+    // is never reached here (the gate returns first), so no oversize/oversizedText notice fires either.
+    func testImageDisabledGateDropsMixedImageTextClipWithoutStoringText() async {
+        var settings = AppSettings.default
+        settings.captureClipboardImages = false
+        settings.maxImageBytes = 1024
+        settings.maxInlineTextBytes = 16
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.png],
+            data: [
+                PasteboardUTI.utf8PlainText: Data("hello".utf8),          // 5 bytes, would fit the text cap
+                PasteboardUTI.png: Data(count: 4096),                     // over the 1024 image cap
+            ]
+        )
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.reasons, [.clipboardImageDisabled],
+                       "the type-only disable gate drops the whole clip; the fitting text does not save it")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0, "the fitting text is NOT stored: the gate returns before the payload loop")
+        XCTAssertNil(failure.last)
+    }
+
+    // fix-19 x fix-13 D3 recheck PRIORITY: the changeCount recheck sits BEFORE the refs.isEmpty branch
+    // where the oversizedText arm lives, so a nothing-fits-text clip whose pasteboard is replaced
+    // mid-read (count moves) discards as the silent .staleRead, never surfaces the .oversizedText
+    // advisory. The red pins used a fixed changeCount; this exercises the moving case for the new path.
+    func testStaleReadWinsOverOversizedTextWhenChangeCountMovesMidRead() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16
+        let snapshot = MutatingPasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.html, PasteboardUTI.rtf],   // no image, both oversized
+            data: [
+                PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8),
+                PasteboardUTI.rtf: Data(String(repeating: "y", count: 64).utf8),
+            ],
+            mutateAfterReads: 1                               // bump the count after the first rep read
+        ) {
+            (
+                types: [PasteboardUTI.html, PasteboardUTI.rtf],
+                data: [
+                    PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8),
+                    PasteboardUTI.rtf: Data(String(repeating: "y", count: 64).utf8),
+                ],
+                changeCount: 2
+            )
+        }
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.reasons, [.staleRead],
+                       "a mid-read count move discards as staleRead, before the oversizedText arm is ever reached")
+        XCTAssertNotEqual(skip.last, .oversizedText, "the stale discard wins; no oversizedText advisory fires")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        XCTAssertNil(failure.last)
+    }
+
+    // fix-19 per-sibling byte accounting BOUNDARY (both directions): the cap test is `> maxInlineTextBytes`,
+    // so a non-image rep EXACTLY at the cap fits and stores, and one byte over drops. An all-dropped
+    // clip then exits as the .oversizedText advisory.
+    func testNonImageSiblingExactlyAtCapFitsOneByteOverDrops() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16
+
+        // Exactly at the cap: 16 bytes is NOT > 16, so it fits and stores.
+        let atCap = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.html],
+            data: [PasteboardUTI.html: Data(String(repeating: "x", count: 16).utf8)]
+        )
+        let atCapStore = FakeStore()
+        let atCapSkip = SkipRecorder(); let atCapFailure = FailureRecorder()
+        let atCapCoordinator = imageCoordinator(settings: settings, store: atCapStore, skip: atCapSkip, failure: atCapFailure)
+        await atCapCoordinator.handle(snapshot: atCap, sourceBundleID: nil, sourceAppName: nil)
+
+        let atCapInserted = await atCapStore.insertedCount
+        XCTAssertEqual(atCapInserted, 1, "a rep exactly at the cap fits (the check is strictly `>`)")
+        let atCapItem = await atCapStore.lastInsertedItem
+        XCTAssertEqual(atCapItem?.contentRefs.map(\.uti), [PasteboardUTI.html])
+        XCTAssertNil(atCapSkip.last)
+
+        // One byte over the cap: 17 bytes IS > 16, so it drops; html-only means refs empty -> oversizedText.
+        let overCap = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.html],
+            data: [PasteboardUTI.html: Data(String(repeating: "x", count: 17).utf8)]
+        )
+        let overStore = FakeStore()
+        let overSkip = SkipRecorder(); let overFailure = FailureRecorder()
+        let overCoordinator = imageCoordinator(settings: settings, store: overStore, skip: overSkip, failure: overFailure)
+        await overCoordinator.handle(snapshot: overCap, sourceBundleID: nil, sourceAppName: nil)
+
+        let overInserted = await overStore.insertedCount
+        XCTAssertEqual(overInserted, 0, "one byte over the cap drops the rep")
+        XCTAssertEqual(overSkip.last, .oversizedText, "an all-dropped non-image clip exits as the oversizedText advisory")
+        XCTAssertNil(overFailure.last)
+    }
+
+    // fix-19: a fitting text with MULTIPLE oversized non-image siblings stores just the text and fires
+    // NO notice (a sibling fit, so nothing was lost). The red covered a single oversized sibling; this
+    // pins that every oversized sibling is dropped per-rep, not just the first, without aborting.
+    func testFittingTextSurvivesMultipleOversizedNonImageSiblings() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.utf8PlainText, PasteboardUTI.html, PasteboardUTI.rtf],
+            data: [
+                PasteboardUTI.utf8PlainText: Data("hello".utf8),                   // fits
+                PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8),   // oversized
+                PasteboardUTI.rtf: Data(String(repeating: "y", count: 64).utf8),    // oversized
+            ]
+        )
+        let store = FakeStore()
+        let skip = SkipRecorder(); let failure = FailureRecorder()
+        let coordinator = imageCoordinator(settings: settings, store: store, skip: skip, failure: failure)
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 1, "the fitting text survives two oversized siblings")
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.contentRefs.map(\.uti), [PasteboardUTI.utf8PlainText],
+                       "only the fitting text stores; both oversized siblings are dropped per-rep")
+        XCTAssertNil(skip.last, "a sibling fit -> nothing was lost -> no advisory")
+        XCTAssertNil(failure.last)
+    }
+
+    // fix-19: the nothing-fits-text advisory forwards EXACTLY the oversized non-image types, in
+    // advertised order -- not the full advertised `types` list. A read-but-empty sibling (url with no
+    // bytes) is present in `types` but never enters the forwarded list, since only reps that were read
+    // AND exceeded the cap accumulate. Strengthens the red's `contains` check to exact-order equality.
+    func testNothingFitsTextForwardsExactlyOversizedTypesInAdvertisedOrder() async {
+        var settings = AppSettings.default
+        settings.maxInlineTextBytes = 16
+        let skip = SkipRecorder(); let typeList = TypeListRecorder(); let failure = FailureRecorder()
+        let snapshot = FakePasteboard(
+            changeCount: 1,
+            types: [PasteboardUTI.url, PasteboardUTI.html, PasteboardUTI.rtf],   // url advertised but has no bytes
+            data: [
+                PasteboardUTI.html: Data(String(repeating: "x", count: 64).utf8),
+                PasteboardUTI.rtf: Data(String(repeating: "y", count: 64).utf8),
+            ]
+        )
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID()),
+            onSkip: { reason, types in skip.record(reason); typeList.record(types) },
+            onFailure: { f, _ in failure.record(f) }
+        )
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        XCTAssertEqual(skip.reasons, [.oversizedText], "exactly one advisory")
+        XCTAssertEqual(typeList.last, [PasteboardUTI.html, PasteboardUTI.rtf],
+                       "the forwarded list is exactly the oversized non-image reps in order; the unread url is excluded")
+        let inserted = await store.insertedCount
+        XCTAssertEqual(inserted, 0)
+        XCTAssertNil(failure.last)
+    }
+
     // req-4: an image type advertised on the pasteboard but with no readable bytes (promised /
     // lazy data) is a capture FAILURE, not a silent empty.
     func testUnreadableImageFiresFailure() async {
