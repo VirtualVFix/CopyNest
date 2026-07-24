@@ -29,11 +29,27 @@ public struct SettingsStore {
     }
 
     public func load() -> AppSettings {
-        guard
-            let data = defaults.data(forKey: key),
-            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data)
-        else { return .default }
-        return decoded
+        loadReporting().settings
+    }
+
+    /// fix-17: `load()`'s reporting twin, and `load()`'s sole implementation -- installing the
+    /// (discarded, when unused) `SettingsFallbackBox` doesn't change what gets decoded, only
+    /// whether the fallbacks are observed, so there is exactly one decode-with-fallback path to
+    /// keep correct. Returns the settings alongside a `SettingsFallbackReport` (field NAMES only,
+    /// never a value). A missing blob (first launch) and a fully-formed blob both report empty. An
+    /// unparseable blob (tier a) still degrades to `.default`, but is no longer silent: the report
+    /// names `SettingsFallbackReport.wholeBlob`.
+    public func loadReporting() -> SettingsLoadResult {
+        guard let data = defaults.data(forKey: key) else {
+            return SettingsLoadResult(settings: .default, report: SettingsFallbackReport())
+        }
+        let box = SettingsFallbackBox()
+        let decoder = JSONDecoder()
+        decoder.userInfo[SettingsCodingUserInfo.fallbackReportKey] = box
+        guard let decoded = try? decoder.decode(AppSettings.self, from: data) else {
+            return SettingsLoadResult(settings: .default, report: SettingsFallbackReport(fields: [SettingsFallbackReport.wholeBlob]))
+        }
+        return SettingsLoadResult(settings: decoded, report: SettingsFallbackReport(fields: box.fields))
     }
 
     public func save(_ settings: AppSettings) {
@@ -41,5 +57,17 @@ public struct SettingsStore {
         // never worth crashing the app over.
         guard let data = try? JSONEncoder().encode(settings) else { return }
         defaults.set(data, forKey: key)
+    }
+}
+
+/// The result of `SettingsStore.loadReporting()`: the decoded (or degraded) settings, plus a
+/// metadata-only report of which fields, if any, fell back to their default during decode.
+public struct SettingsLoadResult: Equatable, Sendable {
+    public let settings: AppSettings
+    public let report: SettingsFallbackReport
+
+    public init(settings: AppSettings, report: SettingsFallbackReport) {
+        self.settings = settings
+        self.report = report
     }
 }

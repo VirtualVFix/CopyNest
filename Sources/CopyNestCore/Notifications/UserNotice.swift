@@ -27,10 +27,14 @@ public enum NoticeKind: String, Codable, CaseIterable, Sendable {
     case clipboardAccessNeeded
     /// The recording mask wants Screen Recording, but the preflight is denied (ui-15).
     case screenRecordingNeeded
+    /// A security-relevant settings fallback fired on load (fix-17): a corrupt blob, or a
+    /// corrupt field within it, degraded to its default. Advisory, suppressible -- unlike the
+    /// permission kinds, muting "some settings were reset" doesn't hide a denied capability.
+    case settingsReset
 
     public var severity: NoticeSeverity {
         switch self {
-        case .oversizedImageSkipped: return .advisory
+        case .oversizedImageSkipped, .settingsReset: return .advisory
         case .clipboardCaptureFailed, .watchedFolderAccessLost,
              .clipboardAccessNeeded, .screenRecordingNeeded: return .permission
         }
@@ -74,6 +78,10 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
         case watchedFolderAccessLost(folderID: UUID, folderDisplayName: String)
         /// ui-15: a not-yet-granted capability. Metadata only: no id, no bytes, no content.
         case permissionNeeded(capability: PermissionCapability)
+        /// fix-17: some settings fields fell back to their defaults on load. No associated data --
+        /// the fallen-back field NAMES live only in `SettingsFallbackReport` and the one metadata-
+        /// only log line the app writes alongside this notice, never in the notice payload itself.
+        case settingsReset
     }
 
     public init(kind: NoticeKind, detail: Detail, count: Int = 1) {
@@ -132,6 +140,8 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
                     .init(id: .reviewPermissions, title: "Review permissions…", role: .standard),
                 ]
             }
+        case .settingsReset:
+            list = [.init(id: .suppressAdvisory, title: "Don't show again", role: .destructive)]
         }
         list.append(.init(id: .later, title: "Later", role: .cancel))
         return list
@@ -172,6 +182,8 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
             case .clipboard:       return "Clipboard access needed"
             case .screenRecording: return "Recording mask needs permission"
             }
+        case .settingsReset:
+            return "Some settings were reset"
         }
     }
 
@@ -195,6 +207,8 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
             case .screenRecording:
                 return "CopyNest masks your history while your screen is recorded, which needs Screen Recording permission to detect a recording. The panel is hidden from capture either way."
             }
+        case .settingsReset:
+            return "CopyNest couldn't read part of your saved settings and reset those to safe defaults. Check Settings to confirm your preferences."
         }
     }
 
@@ -226,6 +240,10 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
 
     public static func screenRecordingNeeded() -> UserNotice {
         UserNotice(kind: .screenRecordingNeeded, detail: .permissionNeeded(capability: .screenRecording))
+    }
+
+    public static func settingsReset() -> UserNotice {
+        UserNotice(kind: .settingsReset, detail: .settingsReset)
     }
 
     private static func formatBytes(_ bytes: Int) -> String {

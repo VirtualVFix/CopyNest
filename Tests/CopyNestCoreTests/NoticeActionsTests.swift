@@ -147,6 +147,8 @@ final class NoticeActionsTests: XCTestCase {
             return .clipboardAccessNeeded()
         case .screenRecordingNeeded:
             return .screenRecordingNeeded()
+        case .settingsReset:
+            return .settingsReset()
         }
     }
 }

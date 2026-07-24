@@ -387,7 +387,16 @@ public actor CaptureCoordinator {
         let ttl: TimeInterval?
         switch outcome.rule {
         case .shortTTL:
-            ttl = 60
+            // fix-17: honor the user's credential TTL (same categoryTTLs[.credential] value the
+            // Settings UI shows), so capture and the rest of the app agree on one retention. The
+            // 60s constant survives only as the genuinely-absent-entry fallback: decode-time
+            // backfill (Settings.swift) makes that unreachable in practice, but a directly-built
+            // AppSettings value (tests, or a future caller) can still omit the key.
+            if let credentialTTL = settings.categoryTTLs[.credential] {
+                ttl = credentialTTL.ttl()
+            } else {
+                ttl = 60
+            }
         case .drop:
             ttl = 0
         case .storeMasked, .tag:

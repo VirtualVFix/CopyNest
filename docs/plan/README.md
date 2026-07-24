@@ -80,7 +80,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 44 | [Deny-list source attribution](fix-14-deny-list-source-attribution.md) | Done (2026-07-23; declared-source deny OR + attribution preference, read only on proceed paths; review folded) | fix-13 |
 | 45 | [Pause semantics (resume backlog + folder watch)](fix-15-pause-semantics.md) | Done (2026-07-23; poller+watcher setPaused, resume re-baseline, failed-listing rebaseline flag, item-7 race fixed; review SHIP) | fix-13 |
 | 46 | [Dedupe correctness (bump, framing, expired rows)](fix-16-dedupe-bump-correctness.md) | Done (2026-07-24; insertOrBump bump-based dedupe, v2 framed fingerprint + one-time amnesty, last_seen_at recency + v6 index; review SHIP) | fix-13 |
-| 47 | [TTL and settings decode resilience](fix-17-ttl-settings-resilience.md) | Planned | none |
+| 47 | [TTL and settings decode resilience](fix-17-ttl-settings-resilience.md) | Done (2026-07-24; per-field tolerant decode + metadata-only fallback report + settingsReset notice, TTL backfill, credential TTL unified at capture; re-review SHIP) | none |
 | 48 | [Alphabet-aware entropy detection (hex secrets)](fix-18-classifier-alphabet-entropy.md) | Planned | none |
 | 49 | [Oversized non-image sibling policy](fix-19-capture-payload-policy.md) | Planned | fix-13 |
 | 50 | [Master key store hardening](fix-20-master-key-store-hardening.md) | Planned | F11 |

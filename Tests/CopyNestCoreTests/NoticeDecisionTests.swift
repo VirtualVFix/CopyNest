@@ -90,11 +90,12 @@ final class NoticeDecisionTests: XCTestCase {
     }
 
     // D1: these rawValues persist in suppressedNotices, so renaming a case would orphan an old
-    // mute. The two ui-15 kinds are appended LAST (the CaseIterable-stability discipline).
+    // mute. Each new kind is appended LAST (the CaseIterable-stability discipline) -- fix-17's
+    // settingsReset is the newest.
     func testNoticeKindRawValuesAreStable() {
         XCTAssertEqual(NoticeKind.allCases.map(\.rawValue),
                        ["oversizedImageSkipped", "clipboardCaptureFailed", "watchedFolderAccessLost",
-                        "clipboardAccessNeeded", "screenRecordingNeeded"])
+                        "clipboardAccessNeeded", "screenRecordingNeeded", "settingsReset"])
     }
 
     // D2 (SECURITY): the two ui-15 kinds are .permission severity, so isSuppressible is false. A

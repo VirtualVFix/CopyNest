@@ -1,6 +1,6 @@
 # Fix 17 · TTL and settings decode resilience
 
-**Track:** Fix  **Order:** 47  **Status:** Planned  **Depends on:** none
+**Track:** Fix  **Order:** 47  **Status:** Done (2026-07-24; per-field tolerant decode + fallback report + settingsReset notice, TTL backfill, credential TTL unified at capture; re-review SHIP)  **Depends on:** none
 
 ## Why
 

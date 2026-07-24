@@ -192,7 +192,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // poller, coordinator, and watcher start from the user's saved values rather
         // than the in-memory defaults. The login-item flag is re-hydrated from OS
         // state below, since that registration can drift from the stored flag.
-        self.settings = settingsStore.load()
+        //
+        // fix-17: loadReporting() (not the plain load()) so a corrupt blob or a corrupt field
+        // within it is visible instead of silent. The report is metadata-only (field names, never
+        // a value); it is posted as one advisory notice + one log line once noticeCenter/appLog
+        // exist, further down.
+        let settingsLoad = settingsStore.loadReporting()
+        self.settings = settingsLoad.settings
 
         // Load the transforms config and build the engine (feature-06). Default is empty: no
         // user scripts and no rules, so JS never runs until a user adds and enables a script.
@@ -285,6 +291,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 self.panelVM?.listedNotices = self.noticeCenter?.listed ?? []   // Active ∪ Snoozed
                 self.refreshMenuBarCount()                                       // feeds badge + listed + inbox
             }
+
+        // fix-17: a security-relevant settings fallback (a corrupt blob, or a corrupt field within
+        // it) gets exactly ONE advisory notice, never silence and never one per field. This writes
+        // two metadata-only log lines, not one: the explicit line below, and the standard
+        // notice-trail entry noticeCenter.onLog appends for every post. `SettingsResetNotice.mapping`
+        // is the pure, unit-tested decision; this is the thin caller. A clean load or a cosmetic-only
+        // fallback (e.g. rowDensity) maps to nil, so nothing is posted or logged.
+        if let (notice, logMessage) = SettingsResetNotice.mapping(for: settingsLoad.report) {
+            noticeCenter.post(notice)
+            appLog.info("security", logMessage)
+        }
 
         let classifier = Classifier()
         // The coordinator logs skips and store failures itself (reason + UTI types only, never

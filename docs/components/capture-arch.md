@@ -5,6 +5,7 @@
 > [[permission-deferral-arch]]: the `.accessUndecided`/`.alwaysDeny` gates this pipeline runs before any content read
 > [[paste-delivery-arch]]: the self-write skip (`PasteboardPoller.beginSelfWrite`/`endSelfWrite`) that keeps CopyNest's own paste from re-entering this pipeline
 > [[notifications-arch]]: the `.storeWriteFailed`/`clipboardCaptureFailed` notice a capture failure posts
+> [[settings-arch]]: the `categoryTTLs` backfill guarantee behind the credential-TTL read below, and the per-field decode resilience that makes the "absent key" fallback arm unreachable in practice
 
 **Big docs**:
 
@@ -30,6 +31,7 @@ detailed in the linked docs above.
 - Sources/CopyNestCore/Storage/HistoryQuery.swift (`shouldMaskPreview`, reused for the index gate)
 - Sources/CopyNestCore/Storage/SearchIndex.swift
 - Sources/CopyNestCore/Security/CryptoBox.swift (`mac`, keyed HMAC)
+- Sources/CopyNestCore/Models/Settings.swift (`categoryTTLs`, `TTLOption.ttl()`)
 - Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift
 - Tests/CopyNestCoreTests/FingerprintV2Tests.swift
 - docs/plan/fix-16-dedupe-bump-correctness.md, docs/plan/fix-16-dedupe-bump-correctness-detailed.md
@@ -102,6 +104,48 @@ succeeded.
 Both enums are metadata only (a case name + the UTI type list); no clipboard content is
 ever part of a skip or failure signal, matching CLAUDE.md §6's no-content-in-telemetry
 rule.
+
+## TTL assignment: credential TTL is one number everywhere (fix-17)
+
+Once a copy clears every skip gate and the classifier assigns a `RedactionRule`, the
+committed row's `expiresAt` is computed from that rule before the fingerprint/commit
+step:
+
+```swift
+let ttl: TimeInterval?
+switch outcome.rule {
+case .shortTTL:
+    if let credentialTTL = settings.categoryTTLs[.credential] {
+        ttl = credentialTTL.ttl()
+    } else {
+        ttl = 60
+    }
+case .drop:
+    ttl = 0
+case .storeMasked, .tag:
+    ttl = settings.categoryTTLs[committedType]?.ttl()
+}
+```
+
+Before fix-17 the `.shortTTL` arm (credential-shaped content: a source-layer or
+format-layer hit) hardcoded `ttl = 60`, ignoring whatever credential TTL the user had set
+in Settings ▸ Security. Now it reads the live `settings.categoryTTLs[.credential]` at
+capture time -- the same field Settings ▸ Security shows -- so raising the credential
+retention (or setting it to `.forever`) takes effect on the very next credential capture,
+not just on a later Move to Secure. The `else` arm (a literal 60 s) survives only for a
+directly-constructed `AppSettings` that omits the `.credential` key entirely; [[settings-arch]]'s
+decode-time backfill makes that key always present for anything that went through
+`SettingsStore`, so the arm is unreachable in production. `.storeMasked`/`.tag` already
+keyed off `categoryTTLs[committedType]`, unchanged by this fix.
+
+This interacts with fix-16's dedupe bump: a re-copy of a still-live credential bumps the
+existing row rather than inserting, and the bump refreshes `expires_at` from the row
+`insertOrBump` is handed -- which this same branch just computed from the CURRENT
+`categoryTTLs[.credential]`. So a fresh insert and a bump of the same content always
+agree on one retention number; pinned end-to-end by
+`testCredentialCaptureAndDedupeBumpAgreeOnCredentialTTL`. See [[settings-arch]] for the
+decode-side half of this fix (the backfill, the fallback report, and why capture's fix is
+a different decision from Move to Secure's fix-09 non-read of this same field).
 
 ## Fingerprint v2 framing (fix-16 A)
 
@@ -232,10 +276,14 @@ covered by fix-26's launch reconcile (`SecretMaskPolicy.reconcileStoredFragments
 
 | Test file | Pins |
 |---|---|
-| `CaptureCoordinatorTests.swift` | the full gate ordering (markers before deny, deny before ask, ask before declared-source, declared-source before image-gate, image-gate before text read, classifier-drop before phase 2, stale-read after phase 2); fix-16: `.bumped` still pulses `onCapture` and logs `.duplicate`, `.inserted(twinID)` forwards the twin id to the index before the new add, a throwing store surfaces `.storeWriteFailed` with no `onCapture`, a bump runs no purge/capacity/OCR maintenance, the v1-seed amnesty inserts fresh and leaves the old row untouched, mask-column refresh reflects the style live at `insertOrBump` call time (not a stale pre-suspension read), a duplicate advertised type contributes to the fingerprint once |
+| `CaptureCoordinatorTests.swift` | the full gate ordering (markers before deny, deny before ask, ask before declared-source, declared-source before image-gate, image-gate before text read, classifier-drop before phase 2, stale-read after phase 2); fix-16: `.bumped` still pulses `onCapture` and logs `.duplicate`, `.inserted(twinID)` forwards the twin id to the index before the new add, a throwing store surfaces `.storeWriteFailed` with no `onCapture`, a bump runs no purge/capacity/OCR maintenance, the v1-seed amnesty inserts fresh and leaves the old row untouched, mask-column refresh reflects the style live at `insertOrBump` call time (not a stale pre-suspension read), a duplicate advertised type contributes to the fingerprint once; fix-17: a captured credential honors a custom `categoryTTLs[.credential]` (seconds and days), falls back to 60s only when the entry is genuinely absent, a `.forever` credential TTL never expires, and a dedupe bump of a live credential refreshes `expires_at` from the same TTL the original capture used |
 | `FingerprintV2Tests.swift` | the pure `fingerprintInput` framing in isolation (see [[storage-arch]] for the full list) |
 
 ---
 *Generated: 2026-07-24*
 *Based: Sources/CopyNestCore/Capture/CaptureCoordinator.swift, Sources/CopyNestCore/Storage/ClipStore.swift (ClipStoring/InsertOutcome), docs/plan/fix-16-dedupe-bump-correctness(-detailed).md, docs/plan/fix-13-capture-single-read-toctou.md, docs/plan/fix-14-deny-list-source-attribution.md, Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift, Tests/CopyNestCoreTests/FingerprintV2Tests.swift*
 *Prompt: Create the capture-arch component doc (fix-16 dedupe correctness plan loop, docs step): the handle() gate pipeline with the detect-before-read ordering made explicit, the v2 fingerprint framing, the insertOrBump commit and its two outcomes, the ClipStoring protocol seam post-fix-16, the F2b window tightening, and the security invariants + tests.*
+
+*Updated: 2026-07-24*
+*Based: Sources/CopyNestCore/Capture/CaptureCoordinator.swift (the `.shortTTL` credential-TTL read), Sources/CopyNestCore/Models/Settings.swift, docs/plan/fix-17-ttl-settings-resilience.md, Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift (credential-TTL section)*
+*Prompt: fix-17. Add the TTL assignment section: capture's `.shortTTL` branch now reads the live `categoryTTLs[.credential]` instead of a hardcoded 60s constant, the fix-16 dedupe-bump interaction that keeps a fresh insert and a bump agreeing on one number, and a cross-link to the new settings-arch doc for the decode-side backfill that makes the literal-absence fallback unreachable in production.*

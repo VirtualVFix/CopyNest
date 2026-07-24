@@ -19,6 +19,7 @@ extension UserNotice {
         case .watchedFolderAccessLost: return "folder.badge.questionmark"
         case .clipboardAccessNeeded: return "hand.raised.fill"
         case .screenRecordingNeeded: return "record.circle.fill"
+        case .settingsReset: return "arrow.counterclockwise.circle.fill"
         }
     }
 

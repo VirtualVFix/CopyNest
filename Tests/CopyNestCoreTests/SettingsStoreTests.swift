@@ -51,12 +51,23 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.load().maxItems, 200)
     }
 
-    func testLoadWithCorruptDataReturnsDefault() {
+    // fix-17: the silent-reset contract flips. An unparseable blob still degrades to `.default`
+    // (never crash/throw), but the reset is no longer INVISIBLE: `loadReporting()` surfaces a
+    // metadata-only fallback report naming the whole blob, which the app maps to one advisory
+    // "settings reset" notice + a metadata-only log line. (Was: pinned the silent reset as intended.)
+    func testLoadWithCorruptDataDegradesToDefaultAndReportsReset() {
         let (store, defaults, key) = makeStore()
         defaults.set(Data("not json".utf8), forKey: key)
 
-        // Must degrade, not crash or throw.
-        XCTAssertEqual(store.load(), .default)
+        // Back-compat: the non-reporting load() still returns .default (existing call sites keep working).
+        XCTAssertEqual(store.load(), .default, "must degrade, not crash or throw")
+
+        // The new seam makes the reset visible instead of silent.
+        let result = store.loadReporting()
+        XCTAssertEqual(result.settings, .default)
+        XCTAssertFalse(result.report.isEmpty, "the reset must be reported, not silent")
+        XCTAssertTrue(result.report.fields.contains(SettingsFallbackReport.wholeBlob),
+                      "an unparseable blob reports the whole blob, not a single field")
     }
 
     /// A blob written by an older build that lacks newer fields must decode field by

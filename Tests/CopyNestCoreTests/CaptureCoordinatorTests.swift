@@ -181,6 +181,169 @@ final class CaptureCoordinatorTests: XCTestCase {
         XCTAssertTrue(added.isEmpty, "a credential-shaped capture must never reach the search index")
     }
 
+    // fix-17 (SECURITY PIN, CLAUDE.md §6 auto-expiry): a captured credential must expire on the
+    // user's categoryTTLs[.credential] -- the SAME number Move-to-Secure honors -- not a constant.
+    // Today the .shortTTL branch hardcodes 60s and ignores the setting, so a user who chose 300s
+    // gets 60s at capture: one category, two retentions. RED until the branch reads the setting.
+    func testCredentialCaptureHonorsCustomCredentialTTL() async throws {
+        var settings = AppSettings.default
+        settings.categoryTTLs[.credential] = .seconds(300)
+
+        let token = "ghp_" + String(repeating: "A", count: 40)   // a real GitHub PAT shape
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+
+        let before = Date()
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .credential, "the ghp_ token must classify as a credential")
+        let expiresAt = try XCTUnwrap(item?.expiresAt, "a credential always expires")
+        // No wall-clock wait: pin the offset against a bracket time. 300s vs the hardcoded 60s
+        // differ by 240s, far outside sub-second bracket jitter, so accuracy 5 cleanly separates them.
+        let offset = expiresAt.timeIntervalSince(before)
+        XCTAssertEqual(offset, 300, accuracy: 5,
+                       "capture must honor the custom credential TTL (300s), not the hardcoded 60s")
+    }
+
+    // fix-17 fallback guard (NOT a red: holds before and after the fix). When categoryTTLs carries
+    // NO .credential entry, the .shortTTL branch keeps its 60s default. Decode-time backfill makes an
+    // absent entry unreachable in production, but a directly-constructed settings value reaches it,
+    // so this pins the constant's role and stops green from deleting the 60s fallback.
+    func testCredentialCaptureFallsBackTo60WhenCredentialTTLAbsent() async throws {
+        var settings = AppSettings.default
+        settings.categoryTTLs.removeValue(forKey: .credential)
+
+        let token = "ghp_" + String(repeating: "B", count: 40)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+
+        let before = Date()
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .credential)
+        let expiresAt = try XCTUnwrap(item?.expiresAt)
+        let offset = expiresAt.timeIntervalSince(before)
+        XCTAssertEqual(offset, 60, accuracy: 5, "an absent credential TTL falls back to the 60s constant")
+    }
+
+    // fix-17 (SECURITY PIN): the user may set a credential TTL of .forever (an explicit keep-past-TTL
+    // choice, same as the categoryTTLs value Move-to-Secure reads). forever.ttl() is nil, so the
+    // committed row must carry no expiry. This exercises the .shortTTL branch's nil-ttl arm, which
+    // the seconds/days cases don't.
+    func testCredentialCaptureWithForeverTTLNeverExpires() async {
+        var settings = AppSettings.default
+        settings.categoryTTLs[.credential] = .forever
+
+        let token = "ghp_" + String(repeating: "C", count: 40)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .credential, "the ghp_ token must classify as a credential")
+        XCTAssertNil(item?.expiresAt,
+                     "a .forever credential TTL means the row never expires (expires_at nil)")
+    }
+
+    // fix-17: a custom credential TTL expressed in a coarser unit (.days) is honored verbatim, not
+    // just .seconds. Pins that the branch runs the value through TTLOption.ttl() (days -> 86400s)
+    // rather than assuming a seconds payload. 2 days = 172800s, nowhere near the 60s constant.
+    func testCredentialCaptureHonorsCustomDaysTTL() async throws {
+        var settings = AppSettings.default
+        settings.categoryTTLs[.credential] = .days(2)
+
+        let token = "ghp_" + String(repeating: "D", count: 40)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+
+        let before = Date()
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+
+        let item = await store.lastInsertedItem
+        XCTAssertEqual(item?.primaryType, .credential)
+        let expiresAt = try XCTUnwrap(item?.expiresAt, "a .days(2) credential still expires")
+        XCTAssertEqual(expiresAt.timeIntervalSince(before), 172800, accuracy: 5,
+                       "a custom .days(2) credential TTL yields a 2-day expiry, not the 60s constant")
+    }
+
+    // fix-17 x fix-16 interaction (SECURITY PIN): capture and the dedupe bump must agree on ONE
+    // credential retention. A re-copy of a still-live credential bumps the existing row rather than
+    // inserting, and fix-16 refreshes its expires_at from the row handed to insertOrBump -- which the
+    // coordinator recomputes from the CURRENT categoryTTLs[.credential] each call. If capture and bump
+    // read different numbers, a bumped credential could outlive (or under-live) a freshly captured
+    // one. This proves both paths use the same 300s.
+    func testCredentialCaptureAndDedupeBumpAgreeOnCredentialTTL() async throws {
+        var settings = AppSettings.default
+        settings.categoryTTLs[.credential] = .seconds(300)
+
+        let token = "ghp_" + String(repeating: "E", count: 40)
+        let snapshot = FakePasteboard(changeCount: 1,
+                                      types: [PasteboardUTI.utf8PlainText],
+                                      data: [PasteboardUTI.utf8PlainText: Data(token.utf8)])
+        let store = FakeStore()
+        let coordinator = CaptureCoordinator(
+            settings: settings,
+            store: store,
+            classifier: Classifier(),
+            crypto: CryptoBox(key: SymmetricKey(size: .bits256), keyID: UUID())
+        )
+
+        // First copy: a fresh insert.
+        let beforeInsert = Date()
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let inserted = await store.lastInsertedItem
+        let insertOffset = try XCTUnwrap(inserted?.expiresAt).timeIntervalSince(beforeInsert)
+
+        // Same content again: the live twin bumps (no second row), and the bumped item carries a
+        // freshly computed expiry off the same credential TTL.
+        let beforeBump = Date()
+        await coordinator.handle(snapshot: snapshot, sourceBundleID: nil, sourceAppName: nil)
+        let insertedCount = await store.insertedCount
+        let bumped = await store.bumpedItems
+        XCTAssertEqual(insertedCount, 1, "the re-copy bumps the live twin, it does not insert a second row")
+        XCTAssertEqual(bumped.count, 1, "exactly one bump")
+        let bumpOffset = try XCTUnwrap(bumped.last?.expiresAt).timeIntervalSince(beforeBump)
+
+        XCTAssertEqual(insertOffset, 300, accuracy: 5, "capture uses the custom 300s credential TTL")
+        XCTAssertEqual(bumpOffset, 300, accuracy: 5,
+                       "the dedupe bump refreshes expiry from the SAME 300s TTL capture used")
+    }
+
     // feature-03: the purge + capacity id lists the store reports are forwarded to the
     // indexer's remove(), as their union, AFTER the new row's add().
     func testPurgedAndEvictedIDsForwardToIndexerRemove() async {

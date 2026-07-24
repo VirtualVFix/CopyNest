@@ -8,6 +8,7 @@
 > [[design]]: §6 security architecture and §7.5 the entitlement status table this pane surfaces read-only
 > [[ui-design]]: §8 the Settings window spec (the per-section inventory and the Permissions grouping)
 > [[permission-deferral-arch]]: the ui-15 defer gate `PasteboardAccess` feeds, and fix-12's `.default` to `systemDefault` remap
+> [[settings-arch]]: the fix-17 per-field decode resilience behind every field this window reads/writes, and the `settingsReset` advisory a corrupt saved blob can surface
 
 The Settings window is a `NavigationSplitView` sidebar (ui-09): a `SettingsSection` enum drives a
 left list, and the selected section renders its `Form` in the detail pane. This doc covers the
@@ -335,3 +336,7 @@ live greying are verified by hand in the running app.
 *Updated: 2026-07-19*
 *Based: Sources/CopyNestUI/Settings/PermissionsViewModel.swift (clipboardStatus/clipboardDetail/clipboardLogPhrase), Sources/CopyNestCore/Capture/PasteboardAccess.swift, docs/plan/fix-12-pasteboard-access-default-mapping.md*
 *Prompt: fix-12 added a fifth PasteboardAccess case, systemDefault, and the clipboard row's three exhaustive switches gained a case for it. Added the missing row to the pip/detail mapping table, which only covered the four cases that existed when this doc was generated.*
+
+*Updated: 2026-07-24*
+*Based: docs/components/settings-arch.md (new, fix-17)*
+*Prompt: Cross-link the new settings-arch component doc (per-field decode resilience behind the fields this window edits).*

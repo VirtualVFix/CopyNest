@@ -83,7 +83,7 @@ What exists today, grouped by area, with the file that owns it.
 | Keyed-HMAC dedupe fingerprint | Shipped (fix-16, 2026-07-24: framed v2 input, one-time amnesty for pre-fix rows) | `Security/CryptoBox.mac`, `CaptureCoordinator.fingerprintInput`, `ClipStore.insertOrBump` |
 | Keychain master key (this-device-only) | Shipped | `Security/MasterKeyStore.swift` |
 | GRDB store: capacity cap, dedupe, pin | Shipped | `Storage/ClipStore.swift`, `Storage/HistoryQuery.swift` |
-| Per-category TTL + purge | Shipped | `categoryTTLs` set the TTL; expired unpinned rows are hidden by the query gate (`HistoryQuery.recent`/`pasteRequest`) and `ClipStore.purgeExpired` runs on every capture and panel open (fix-02) |
+| Per-category TTL + purge | Shipped | `categoryTTLs` set the TTL; expired unpinned rows are hidden by the query gate (`HistoryQuery.recent`/`pasteRequest`) and `ClipStore.purgeExpired` runs on every capture and panel open (fix-02). fix-17: a category key missing from a decoded blob backfills from `AppSettings.default` (absence is never keep-forever), and capture's credential TTL reads the live `categoryTTLs[.credential]` instead of a hardcoded 60s. Detail: `docs/components/settings-arch.md` |
 | Decrypted preview text on rows | Shipped | `HistoryQuery.previewText` (feature-01); secret rows masked before decrypt |
 | FTS5 search over content + OCR | Shipped | in-memory trigram `Storage/SearchIndex.swift` (feature-03) + OCR payload via `Transform`-free `indexableEntries` (feature-09) |
 | SQLCipher whole-DB encryption | Planned | `prepareDatabase` no-op; `PRAGMA key` commented out |
@@ -140,7 +140,7 @@ What exists today, grouped by area, with the file that owns it.
 | Defer first-launch permission prompts | Shipped | ui-15: no TCC dialog at launch. SR detector preflights + starts on panel open; capture defers under clipboard `.ask`. `Capture/CaptureCoordinator.swift`, `Security/ScreenRecordingDetector.swift`. Detail: `docs/components/permission-deferral-arch.md` |
 | Settings: General / Capture / Security / Sync / Keyboard | Shipped | `Settings/SettingsView.swift` |
 | Settings: View tab | Shipped | `Settings/SettingsView.swift` (ui-01) |
-| Settings persistence across launches | Shipped | `Storage/SettingsStore.swift`, UserDefaults JSON (infra-01) |
+| Settings persistence across launches | Shipped | `Storage/SettingsStore.swift`, UserDefaults JSON (infra-01). fix-17: decode is per-field tolerant (a corrupt field falls back alone, never the whole blob); `loadReporting()` returns a metadata-only fallback report that a security-relevant fallback maps to one `settingsReset` advisory + one log line. Detail: `docs/components/settings-arch.md` |
 | Settings: sidebar nav (variant B) | Shipped | ui-09: `NavigationSplitView` sidebar, `Settings/SettingsView.swift` |
 | Settings: Permissions pane | Shipped | ui-13: `Settings/{PermissionsViewModel,PermissionsTab}.swift`, the `.permissions` case + `selectionDefaultsKey` deep-link seam in `Settings/SettingsView.swift`, `AppDelegate.makePermissionsViewModel`/`openSettings(to:)`. Read-only grant view, four groups by controller, deep-links to System Settings, no new permission. Detail: `docs/components/ui-settings-arch.md` |
 | Settings: Logs view | Shipped | ui-19: see area F "Activity log" below and `docs/components/logging-arch.md` |

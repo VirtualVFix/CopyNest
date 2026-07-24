@@ -1258,6 +1258,28 @@ muting it would silently disable a feature the user turned on.
 Panel banner:  📁 Grant access to Screenshots to resume capture   Grant…  Stop watching
 ```
 
+**Advisory: some settings were reset (fix-17).** Settings decode is per-field tolerant,
+not whole-blob-or-default: a corrupt or unreadable saved blob degrades only the fields
+that actually fail, and if any of those are security-relevant (an auth gate, a category
+TTL, the deny list, notice suppression), this notice fires once at launch. A
+cosmetic-only fallback (row density, say) stays silent: no notice, no log line.
+
+```
+┌──────────────────────────────────────────────┐
+│  ↺  Some settings were reset                  │
+│                                                │
+│  CopyNest couldn't read part of your saved    │
+│  settings and reset those to safe defaults.   │
+│  Check Settings to confirm your preferences.  │
+│                                                │
+│  ☐ Don't show this again          [ Later ]   │
+└──────────────────────────────────────────────┘
+```
+
+Unlike the two permission kinds, this one IS suppressible: muting "some settings were
+reset" only silences the one-time nudge to check Settings, it doesn't hide a denied
+capability. Decode/report detail: [[settings-arch]].
+
 **Suppression and the invariant.** Advisory "Don't show this again" writes the notice's
 kind into `AppSettings.suppressedNotices: Set<NoticeKind>`; a General-tab "Show all
 notifications again" reset clears it. **Only advisory kinds may enter the set**: a

@@ -17,6 +17,7 @@ spec. These component docs are the detail.
 > [[paste-delivery-arch]]: the paste delivery pipeline: `PasteRequest` → `PasteCoordinator` (markers, poller self-write skip, target remembering) → `AutoPaster` ⌘V, and the fix-09 S2 ordering rule (grant checked upfront, the panel hidden via `onBeforeKeystroke` BEFORE the keystroke, `.notPermitted` keeps the panel open for the hint)
 > [[storage-arch]]: `ClipStore`/`HistoryQuery`: the schema and its migrations through v6, the fix-16 bump-based dedupe (`insertOrBump`, no more `OR REPLACE`), the v2 framed fingerprint and its one-time amnesty, the `last_seen_at` recency sort key, and the search-index ghost audit
 > [[capture-arch]]: `CaptureCoordinator`: the `handle()` detect-before-read gate pipeline, the fix-16 v2 fingerprint framing and `insertOrBump` commit, the `ClipStoring` protocol seam, and the F2b suspension-window tightening
+> [[settings-arch]]: `AppSettings`/`SettingsStore`: the fix-17 per-field tolerant decode replacing whole-blob-or-default, the `categoryTTLs` backfill-vs-report distinction, the metadata-only `SettingsFallbackReport`, the `settingsReset` advisory, and the credential-TTL unification at capture
 
 ---
 *Generated: 2026-06-27*
@@ -58,3 +59,7 @@ spec. These component docs are the detail.
 *Updated: 2026-07-24*
 *Based: docs/components/storage-arch.md, docs/components/capture-arch.md (fix-16 dedupe bump correctness)*
 *Prompt: Add the storage-arch and capture-arch component docs to the index, created for fix-16 (dedupe correctness: bump-based insertOrBump, v2 framed fingerprint, last_seen_at recency, migration v6).*
+
+*Updated: 2026-07-24*
+*Based: docs/components/settings-arch.md (fix-17 TTL and settings decode resilience)*
+*Prompt: Add the settings-arch component doc to the index, created for fix-17 (per-field tolerant AppSettings decode, categoryTTLs backfill, the settingsReset advisory, credential-TTL unification at capture).*

@@ -90,54 +90,179 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public static let maxItemsStep: Int = 25
     public static let menuRecentItemRange: ClosedRange<Int> = 0...25
 
+    /// Explicit, not synthesized: the fix-17 decode helpers take `CodingKeys` as a parameter type
+    /// outside `init(from:)`, where a synthesized `CodingKeys` isn't visible. Cases match stored
+    /// properties 1:1 with no explicit `rawValue`, so the wire format (and `encode(to:)`) is unchanged.
+    private enum CodingKeys: String, CodingKey {
+        case maxItems, maxImageBytes, maxInlineTextBytes, autoPasteEnabled, requireTouchIDOnOpen,
+             requireTouchIDForCredentials, maskWhileRecording, idleLockSeconds, categoryTTLs,
+             deniedBundleIDs, syncEnabled, syncedCategories, pollingIdleHz, pollingBoostHz,
+             pollingBoostSeconds, screenshotAutoCaptureEnabled, watchedFolders, captureClipboardImages,
+             launchAtLogin, previewPaneEnabled, rowDensity, typeIndicator, inlineActions,
+             quickStripMode, pasteOnSelect, captureAnimationEnabled, captureAnimationCategories,
+             ocrImageText, suppressedNotices, showUpdateNotesOnLaunch, menuRecentItemCount,
+             secretMaskStyle
+    }
+
+    /// fix-17: per-field-tolerant decode. Every field decodes independently through
+    /// `decodeOrDefault` (or a bespoke variant for `categoryTTLs`/`suppressedNotices`), so one bad
+    /// field -- an unknown enum raw value, a wrong JSON type -- degrades only that field instead of
+    /// throwing the whole blob away and silently resetting every other security setting (CLAUDE.md
+    /// §6). `init(from:)` itself therefore never throws on a malformed FIELD; it can still throw if
+    /// the top-level shape isn't a keyed container at all (`decoder.container(keyedBy:)` below),
+    /// which `SettingsStore.loadReporting()` treats as the tier-(a) whole-blob fallback.
+    ///
+    /// `decoder.userInfo[SettingsCodingUserInfo.fallbackReportKey]` optionally carries a
+    /// `SettingsFallbackBox`: when present (installed by `loadReporting()`), every per-field
+    /// fallback records the FIELD NAME ONLY into it. A plain `JSONDecoder().decode(AppSettings.self,
+    /// from:)` call (no box installed) decodes exactly as before, just unobserved.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let fallback = AppSettings.default
-        self.maxItems = try c.decodeIfPresent(Int.self, forKey: .maxItems) ?? fallback.maxItems
-        self.maxImageBytes = try c.decodeIfPresent(Int.self, forKey: .maxImageBytes) ?? fallback.maxImageBytes
-        self.maxInlineTextBytes = try c.decodeIfPresent(Int.self, forKey: .maxInlineTextBytes) ?? fallback.maxInlineTextBytes
-        self.autoPasteEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoPasteEnabled) ?? fallback.autoPasteEnabled
-        self.requireTouchIDOnOpen = try c.decodeIfPresent(Bool.self, forKey: .requireTouchIDOnOpen) ?? fallback.requireTouchIDOnOpen
-        self.requireTouchIDForCredentials = try c.decodeIfPresent(Bool.self, forKey: .requireTouchIDForCredentials) ?? fallback.requireTouchIDForCredentials
-        self.maskWhileRecording = try c.decodeIfPresent(Bool.self, forKey: .maskWhileRecording) ?? fallback.maskWhileRecording
-        self.idleLockSeconds = try c.decodeIfPresent(Int.self, forKey: .idleLockSeconds) ?? fallback.idleLockSeconds
-        self.categoryTTLs = try c.decodeIfPresent([PrimaryType: TTLOption].self, forKey: .categoryTTLs) ?? fallback.categoryTTLs
-        self.deniedBundleIDs = try c.decodeIfPresent(Set<String>.self, forKey: .deniedBundleIDs) ?? fallback.deniedBundleIDs
-        self.syncEnabled = try c.decodeIfPresent(Bool.self, forKey: .syncEnabled) ?? fallback.syncEnabled
-        self.syncedCategories = try c.decodeIfPresent(Set<PrimaryType>.self, forKey: .syncedCategories) ?? fallback.syncedCategories
-        self.pollingIdleHz = try c.decodeIfPresent(Double.self, forKey: .pollingIdleHz) ?? fallback.pollingIdleHz
-        self.pollingBoostHz = try c.decodeIfPresent(Double.self, forKey: .pollingBoostHz) ?? fallback.pollingBoostHz
-        self.pollingBoostSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .pollingBoostSeconds) ?? fallback.pollingBoostSeconds
+        let box = decoder.userInfo[SettingsCodingUserInfo.fallbackReportKey] as? SettingsFallbackBox
+
+        self.maxItems = Self.decodeOrDefault(Int.self, key: .maxItems, default: fallback.maxItems, from: c, into: box)
+        self.maxImageBytes = Self.decodeOrDefault(Int.self, key: .maxImageBytes, default: fallback.maxImageBytes, from: c, into: box)
+        self.maxInlineTextBytes = Self.decodeOrDefault(Int.self, key: .maxInlineTextBytes, default: fallback.maxInlineTextBytes, from: c, into: box)
+        self.autoPasteEnabled = Self.decodeOrDefault(Bool.self, key: .autoPasteEnabled, default: fallback.autoPasteEnabled, from: c, into: box)
+        self.requireTouchIDOnOpen = Self.decodeOrDefault(Bool.self, key: .requireTouchIDOnOpen, default: fallback.requireTouchIDOnOpen, from: c, into: box)
+        self.requireTouchIDForCredentials = Self.decodeOrDefault(Bool.self, key: .requireTouchIDForCredentials, default: fallback.requireTouchIDForCredentials, from: c, into: box)
+        self.maskWhileRecording = Self.decodeOrDefault(Bool.self, key: .maskWhileRecording, default: fallback.maskWhileRecording, from: c, into: box)
+        self.idleLockSeconds = Self.decodeOrDefault(Int.self, key: .idleLockSeconds, default: fallback.idleLockSeconds, from: c, into: box)
+        // Per-CATEGORY tolerant, not just per-field: a missing category key backfills silently (a
+        // normal upgrade, e.g. a pre-.personalInfo blob), but a present, corrupt entry backfills
+        // AND reports -- see `decodeCategoryTTLs`.
+        self.categoryTTLs = Self.decodeCategoryTTLs(from: c, default: fallback.categoryTTLs, into: box)
+        self.deniedBundleIDs = Self.decodeOrDefault(Set<String>.self, key: .deniedBundleIDs, default: fallback.deniedBundleIDs, from: c, into: box)
+        self.syncEnabled = Self.decodeOrDefault(Bool.self, key: .syncEnabled, default: fallback.syncEnabled, from: c, into: box)
+        self.syncedCategories = Self.decodeOrDefault(Set<PrimaryType>.self, key: .syncedCategories, default: fallback.syncedCategories, from: c, into: box)
+        self.pollingIdleHz = Self.decodeOrDefault(Double.self, key: .pollingIdleHz, default: fallback.pollingIdleHz, from: c, into: box)
+        self.pollingBoostHz = Self.decodeOrDefault(Double.self, key: .pollingBoostHz, default: fallback.pollingBoostHz, from: c, into: box)
+        self.pollingBoostSeconds = Self.decodeOrDefault(TimeInterval.self, key: .pollingBoostSeconds, default: fallback.pollingBoostSeconds, from: c, into: box)
         // Folder-watch is opt-in and off on absence, matching `.default`: an upgrading user whose
         // blob predates these fields must not have screenshot folder-watch silently switched on,
         // and a fresh install watches nothing either (consent-first; the user enables it explicitly).
-        self.screenshotAutoCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .screenshotAutoCaptureEnabled) ?? false
-        self.watchedFolders = try c.decodeIfPresent([WatchedFolder].self, forKey: .watchedFolders) ?? []
-        self.captureClipboardImages = try c.decodeIfPresent(Bool.self, forKey: .captureClipboardImages) ?? fallback.captureClipboardImages
-        self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? fallback.launchAtLogin
-        self.previewPaneEnabled = try c.decodeIfPresent(Bool.self, forKey: .previewPaneEnabled) ?? fallback.previewPaneEnabled
-        self.rowDensity = try c.decodeIfPresent(RowDensity.self, forKey: .rowDensity) ?? fallback.rowDensity
-        self.typeIndicator = try c.decodeIfPresent(TypeIndicator.self, forKey: .typeIndicator) ?? fallback.typeIndicator
-        self.inlineActions = try c.decodeIfPresent(Bool.self, forKey: .inlineActions) ?? fallback.inlineActions
-        self.quickStripMode = try c.decodeIfPresent(Bool.self, forKey: .quickStripMode) ?? fallback.quickStripMode
-        self.pasteOnSelect = try c.decodeIfPresent(Bool.self, forKey: .pasteOnSelect) ?? fallback.pasteOnSelect
-        self.captureAnimationEnabled = try c.decodeIfPresent(Bool.self, forKey: .captureAnimationEnabled) ?? fallback.captureAnimationEnabled
+        self.screenshotAutoCaptureEnabled = Self.decodeOrDefault(Bool.self, key: .screenshotAutoCaptureEnabled, default: false, from: c, into: box)
+        self.watchedFolders = Self.decodeOrDefault([WatchedFolder].self, key: .watchedFolders, default: [], from: c, into: box)
+        self.captureClipboardImages = Self.decodeOrDefault(Bool.self, key: .captureClipboardImages, default: fallback.captureClipboardImages, from: c, into: box)
+        self.launchAtLogin = Self.decodeOrDefault(Bool.self, key: .launchAtLogin, default: fallback.launchAtLogin, from: c, into: box)
+        self.previewPaneEnabled = Self.decodeOrDefault(Bool.self, key: .previewPaneEnabled, default: fallback.previewPaneEnabled, from: c, into: box)
+        self.rowDensity = Self.decodeOrDefault(RowDensity.self, key: .rowDensity, default: fallback.rowDensity, from: c, into: box)
+        self.typeIndicator = Self.decodeOrDefault(TypeIndicator.self, key: .typeIndicator, default: fallback.typeIndicator, from: c, into: box)
+        self.inlineActions = Self.decodeOrDefault(Bool.self, key: .inlineActions, default: fallback.inlineActions, from: c, into: box)
+        self.quickStripMode = Self.decodeOrDefault(Bool.self, key: .quickStripMode, default: fallback.quickStripMode, from: c, into: box)
+        self.pasteOnSelect = Self.decodeOrDefault(Bool.self, key: .pasteOnSelect, default: fallback.pasteOnSelect, from: c, into: box)
+        self.captureAnimationEnabled = Self.decodeOrDefault(Bool.self, key: .captureAnimationEnabled, default: fallback.captureAnimationEnabled, from: c, into: box)
         // A pre-feature blob (no key) loads all nine, so the master-on default keeps pulsing for
         // everything: byte-for-byte the old behavior (the syncedCategories/categoryTTLs precedent).
-        self.captureAnimationCategories = try c.decodeIfPresent(Set<PrimaryType>.self, forKey: .captureAnimationCategories) ?? fallback.captureAnimationCategories
-        self.ocrImageText = try c.decodeIfPresent(Bool.self, forKey: .ocrImageText) ?? fallback.ocrImageText
-        self.suppressedNotices = try c.decodeIfPresent(Set<String>.self, forKey: .suppressedNotices) ?? fallback.suppressedNotices
-        self.showUpdateNotesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .showUpdateNotesOnLaunch) ?? fallback.showUpdateNotesOnLaunch
+        self.captureAnimationCategories = Self.decodeOrDefault(Set<PrimaryType>.self, key: .captureAnimationCategories, default: fallback.captureAnimationCategories, from: c, into: box)
+        self.ocrImageText = Self.decodeOrDefault(Bool.self, key: .ocrImageText, default: fallback.ocrImageText, from: c, into: box)
+        // Sanitize on top of the per-field fallback: a never-suppressible kind must never survive
+        // in this set even if it decoded cleanly -- the write-side close of NoticeDecision's
+        // read-side defense. See `decodeSuppressedNotices`.
+        self.suppressedNotices = Self.decodeSuppressedNotices(from: c, default: fallback.suppressedNotices, into: box)
+        self.showUpdateNotesOnLaunch = Self.decodeOrDefault(Bool.self, key: .showUpdateNotesOnLaunch, default: fallback.showUpdateNotesOnLaunch, from: c, into: box)
         // Clamp to `menuRecentItemRange` on load: 0 hides the menu's recent list, 25 is the smallest
         // history cap. A hand-edited or out-of-range blob is pulled back into range rather than trusted.
-        let decodedRecent = try c.decodeIfPresent(Int.self, forKey: .menuRecentItemCount) ?? fallback.menuRecentItemCount
+        let decodedRecent = Self.decodeOrDefault(Int.self, key: .menuRecentItemCount, default: fallback.menuRecentItemCount, from: c, into: box)
         self.menuRecentItemCount = min(Self.menuRecentItemRange.upperBound,
                                        max(Self.menuRecentItemRange.lowerBound, decodedRecent))
-        // Deliberate deviation from decodeIfPresent (Decision 4): `try?` swallows BOTH a missing
-        // key (older blob) and an unknown raw value (a future style this build doesn't know),
-        // degrading only THIS key to the conservative default instead of throwing the whole
-        // decode away and resetting every other security setting.
-        self.secretMaskStyle = (try? c.decode(SecretMaskStyle.self, forKey: .secretMaskStyle)) ?? .hideAll
+        // Decision 4 (feature-17): an unknown raw value from a future style (a downgrade scenario)
+        // degrades to the conservative default for just this key, same as every other field now
+        // that `decodeOrDefault` carries the same try?-based tolerance everywhere.
+        self.secretMaskStyle = Self.decodeOrDefault(SecretMaskStyle.self, key: .secretMaskStyle, default: .hideAll, from: c, into: box)
+    }
+
+    /// The per-field decode-or-default primitive every scalar/collection field above shares: a
+    /// genuinely MISSING key silently takes `defaultValue` (a normal upgrade path, never reported);
+    /// a PRESENT key that fails to decode (unknown enum case, wrong JSON type) also takes
+    /// `defaultValue` but records `key`'s name into `box` -- the tier-(b) single-field fallback.
+    private static func decodeOrDefault<T: Decodable>(
+        _ type: T.Type,
+        key: CodingKeys,
+        default defaultValue: T,
+        from container: KeyedDecodingContainer<CodingKeys>,
+        into box: SettingsFallbackBox?
+    ) -> T {
+        guard container.contains(key) else { return defaultValue }
+        if let decoded = try? container.decode(T.self, forKey: key) {
+            return decoded
+        }
+        box?.record(key.stringValue)
+        return defaultValue
+    }
+
+    /// `categoryTTLs` needs finer granularity than `decodeOrDefault`: a MISSING category key (an
+    /// old blob predating a category) must backfill silently, but a PRESENT, corrupt entry (an
+    /// unknown `TTLOption` case) must backfill AND report -- and a corrupt entry must never discard
+    /// its well-formed siblings. `superDecoder()` walks the encoded alternating key/value array one
+    /// element at a time; each element decodes into a scoped `Decoder`, so a failed value-level
+    /// conversion never disturbs the walk's position, unlike decoding `[PrimaryType: TTLOption]` in
+    /// one shot (which throws away the whole map on a single bad entry).
+    private static func decodeCategoryTTLs(
+        from container: KeyedDecodingContainer<CodingKeys>,
+        default defaultMap: [PrimaryType: TTLOption],
+        into box: SettingsFallbackBox?
+    ) -> [PrimaryType: TTLOption] {
+        guard container.contains(.categoryTTLs) else { return defaultMap }
+        guard var unkeyed = try? container.nestedUnkeyedContainer(forKey: .categoryTTLs) else {
+            box?.record(CodingKeys.categoryTTLs.stringValue)
+            return defaultMap
+        }
+
+        // Seed from default: a category this blob never mentions -- an old build, or one dropped
+        // by the per-entry corruption handling below -- keeps its real default TTL, never a nil
+        // (keep-forever) entry (CLAUDE.md §6: absence is never an implicit keep-forever).
+        var result = defaultMap
+        var corrupted = false
+
+        while !unkeyed.isAtEnd {
+            guard let keyDecoder = try? unkeyed.superDecoder(),
+                  let rawKey = try? String(from: keyDecoder),
+                  !unkeyed.isAtEnd,
+                  let valueDecoder = try? unkeyed.superDecoder()
+            else {
+                // Malformed pair shape (a dangling key, or a key that isn't even a string): stop,
+                // don't misread -- but report it exactly like a corrupt VALUE, so a structural
+                // truncation is never as silent as a same-position wrong-TYPE value.
+                corrupted = true
+                break
+            }
+
+            guard let category = PrimaryType(rawValue: rawKey) else { continue }   // forward-compat category name
+
+            if let value = try? TTLOption(from: valueDecoder) {
+                result[category] = value
+            } else {
+                corrupted = true   // this one entry stays at its seeded default
+            }
+        }
+
+        if corrupted {
+            box?.record(CodingKeys.categoryTTLs.stringValue)
+        }
+        return result
+    }
+
+    /// The write-side close of `NoticeDecision.shouldPresent`'s read-side defense: a persisted
+    /// `suppressedNotices` set must never carry a never-suppressible (permission) kind, even if it
+    /// decoded cleanly as a `Set<String>`. An unrecognized raw value (a future `NoticeKind` this
+    /// build doesn't know) is left alone -- it isn't ours to judge, and it isn't a suppressible kind
+    /// either.
+    private static func decodeSuppressedNotices(
+        from container: KeyedDecodingContainer<CodingKeys>,
+        default defaultValue: Set<String>,
+        into box: SettingsFallbackBox?
+    ) -> Set<String> {
+        let decoded = Self.decodeOrDefault(Set<String>.self, key: .suppressedNotices, default: defaultValue, from: container, into: box)
+        let sanitized = decoded.filter { raw in
+            guard let kind = NoticeKind(rawValue: raw) else { return true }
+            return kind.isSuppressible
+        }
+        if sanitized != decoded {
+            box?.record("suppressedNotices.sanitized")
+        }
+        return sanitized
     }
 
     public init(

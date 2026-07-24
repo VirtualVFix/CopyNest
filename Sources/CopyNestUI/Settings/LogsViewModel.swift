@@ -296,6 +296,7 @@ public final class LogsViewModel: ObservableObject {
             return .watchedFolderAccessLost(folderID: UUID(), folderDisplayName: "this folder")
         case .clipboardAccessNeeded:  return .clipboardAccessNeeded()
         case .screenRecordingNeeded:  return .screenRecordingNeeded()
+        case .settingsReset:          return .settingsReset()
         }
     }
 

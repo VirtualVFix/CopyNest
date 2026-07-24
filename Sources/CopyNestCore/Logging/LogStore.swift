@@ -184,6 +184,7 @@ public final class LogStore: Sendable {
             case .watchedFolderAccessLost: return .warning
             case .clipboardAccessNeeded, .screenRecordingNeeded: return .warning
             case .oversizedImageSkipped: return .info
+            case .settingsReset: return .warning
             }
         default:
             return .info
@@ -226,6 +227,8 @@ public final class LogStore: Sendable {
             case .clipboard:       return "Clipboard access needed"
             case .screenRecording: return "Screen recording access needed"
             }
+        case .settingsReset:
+            return "Settings reset: some fields reverted to defaults"
         }
     }
 

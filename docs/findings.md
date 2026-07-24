@@ -470,3 +470,71 @@ Security: informational, forward-looking. Not a live leak today (the fix-18
 entropy detector doesn't exist yet), but the reason fix-18 must decide the
 escalate-on-bump question explicitly rather than silently inheriting fix-16's
 accept-and-document choice.
+
+### fix-17's audit premise about Move to Secure was stale; the live defect was capture's hardcoded 60s (2026-07-24)
+
+The 2026-07-04 audit line behind fix-17 step 3 read: "capture hardcodes `ttl = 60` for
+`.shortTTL` while Move-to-Secure honors `categoryTTLs[.credential]`
+(`AppDelegate.swift:961`)". That was already inaccurate by the time fix-17 landed:
+`ClipStore.reclassifyAsCredential` (feature-14) does NOT read `categoryTTLs[.credential]`
+at all, and hasn't since fix-09 (2026-07-04, the same day as the audit) deliberately
+removed that recompute so escalating an already-stored clip keeps its original expiry,
+pinned or not, instead of being cut down to the credential TTL the instant it's
+protected. `docs/plan/fix-09-secrets-reveal-ux.md` and `move-to-secure-arch.md` both
+already record this as intentional, not a defect.
+
+So the two-numbers-for-one-category problem the audit described was really
+one-numbers-vs-none: capture had a real, live hardcoded 60s (now fixed by fix-17 reading
+`categoryTTLs[.credential]` at capture time), and Move to Secure had no TTL logic to
+disagree with it. The fix as shipped is still correct and closes the real defect (capture
+ignoring the user's setting); only the plan's stated premise needed this correction.
+
+**Open question, not decided here:** whether Move to Secure should ALSO adopt
+`categoryTTLs[.credential]` when it escalates a clip (recreating the pre-fix-09 behavior,
+just reading the current setting instead of a stale one) is a product decision for
+whoever owns that feature next, not something fix-17 changes. The current, deliberate
+behavior is: capture assigns the credential TTL at capture time; Move to Secure never
+touches `expires_at`.
+
+Files: `docs/plan/fix-17-ttl-settings-resilience.md`, `docs/plan/fix-09-secrets-reveal-ux.md`,
+`Sources/CopyNestCore/Storage/ClipStore.swift` (`reclassifyAsCredential`),
+`Sources/CopyNestCore/Capture/CaptureCoordinator.swift`.
+
+Security: none. A planning-accuracy note; the shipped code (both fix-09's and fix-17's
+halves) already reflects the intended, documented behavior.
+
+### The odd-length `categoryTTLs` dangling-key arm was silently unreported; the fix-17 review caught it before this landed (2026-07-24)
+
+`Settings.decodeCategoryTTLs` walks the wire-format alternating key/value array one
+element at a time. An odd-length array -- a trailing category key with no paired value,
+e.g. a write cut short mid-object -- hits the malformed-pair guard and `break`s: every
+complete pair before the dangling key still decodes, and the dangling category itself
+keeps whatever value it was seeded with from `AppSettings.default.categoryTTLs`. That
+seeded value is always an explicit entry, never a `nil`/keep-forever one -- but it is not
+always finite (`.color`'s seeded default is `.forever` by design), so the safety property
+fix-17 guarantees is "never absent," not "always finite." That property holds for this
+arm exactly like every other one.
+
+What didn't hold, when this finding was first written, was observability: unlike a
+present-but-CORRUPT value at the same array position (which calls
+`box?.record(CodingKeys.categoryTTLs.stringValue)` and so shows up in the fallback report
+and, if security-relevant, the `settingsReset` notice), the dangling-key `break` recorded
+nothing. A structurally truncated `categoryTTLs` blob self-healed with no visible trace
+while a same-position wrong-TYPE value was reported -- an inconsistency this document
+first proposed leaving alone as an accepted, observability-only gap. The fix-17 review
+disagreed and treated it as a real defect: silence on a security-relevant corruption path
+is not something to accept just because the safety property still holds.
+
+The fix: `decodeCategoryTTLs` now sets the same `corrupted` flag on the malformed-pair
+`break` that the corrupt-VALUE branch already sets, so a dangling key and a mid-array
+non-string key both report identically to a corrupt value. Pinned by the updated
+`testOddLengthCategoryTTLArrayStopsAtDanglingKeyKeepsSafeDefault` (now asserts the report
+names `categoryTTLs` instead of asserting it stays empty) and the new
+`testMidArrayCorruptCategoryTTLKeyIsReportedAndLaterPairsCovered`.
+
+Files: `Sources/CopyNestCore/Models/Settings.swift` (`decodeCategoryTTLs`),
+`Tests/CopyNestCoreTests/SettingsResilienceTests.swift`.
+
+Security: closed. Every `categoryTTLs` corruption shape -- corrupt value, non-array
+container, and now the malformed-pair/dangling-key break -- reports identically, so none
+of them can silently reset a retention setting without the `settingsReset` notice firing.
