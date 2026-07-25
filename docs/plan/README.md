@@ -84,7 +84,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 48 | [Alphabet-aware entropy detection (hex secrets)](fix-18-classifier-alphabet-entropy.md) | Done (2026-07-24; single-case hex >= 32 → .hexSecret credential-shaped, hex-over-IBAN precedence, accepted FPs pinned; review SHIP) | none |
 | 49 | [Oversized non-image sibling policy](fix-19-capture-payload-policy.md) | Done (2026-07-24; per-sibling drop for oversized non-image reps, oversizedTextSkipped advisory, Settings text-cap picker; review SHIP) | fix-13 |
 | 50 | [Master key store hardening](fix-20-master-key-store-hardening.md) | Done (2026-07-25; committed-state-first factory, race-safe add-only creation, DP keychain + tombstone, corruptItem; review MAJOR folded empirically, re-review SHIP) | F11 |
-| 51 | [Decrypt-failure surfacing](fix-21-decrypt-failure-surfacing.md) | Planned | fix-20, F15 |
+| 51 | [Decrypt-failure surfacing](fix-21-decrypt-failure-surfacing.md) | Done (2026-07-25; metadata-only decrypt-failure signals, unreadable row state, truthful key provenance, unmutable SE-fallback notice; review CRITICAL folded, re-review SHIP) | fix-20, F15 |
 | 52 | [Low-priority hardening grab-bag](fix-22-low-priority-hardening.md) | Planned | none |
 | 53 | [Docs status sync (post-audit)](fix-23-docs-status-sync.md) | Planned | after fix-09..fix-22 |
 

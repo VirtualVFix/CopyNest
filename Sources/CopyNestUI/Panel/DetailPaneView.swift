@@ -72,6 +72,11 @@ struct DetailPaneView: View {
             textBody(text)
         case .image:
             imageBody(for: detail)
+        case .unreadable:
+            // detailDisplay never actually produces this arm today (fix-21 E3: the detail pane
+            // stays degraded, an empty `.text` body via ItemDetail.Body -- a dedicated treatment
+            // is UI polish deferred to a later plan). Kept for RowDisplayText's exhaustive switch.
+            textBody("Can't read this item")
         }
     }
 

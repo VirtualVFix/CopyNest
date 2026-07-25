@@ -22,6 +22,11 @@ public enum KeyItemCorruption: String, Sendable, Equatable {
 enum KeychainEngineError: Error {
     case status(OSStatus)
     case corrupt(KeyItemCorruption)
+    /// fix-21 C5: committed state the tombstone proves exists, which this process cannot read.
+    /// Thrown by `failIfTombstoned()` and `create()`'s legacy-arm guard instead of a synthesized
+    /// `.status(errSecMissingEntitlement)` -- a tombstone block is not an OS status, and the read
+    /// never even ran.
+    case tombstoned
 }
 
 /// The shared dual-domain Keychain item engine (fix-20 sections A/B/C/D), bound to one item's
@@ -44,6 +49,15 @@ enum KeychainEngineError: Error {
 struct KeychainItemEngine {
     let client: KeychainItemClient
     let coordinates: ItemCoordinates
+    /// fix-21 C3: which coordinate this engine drives ("raw"/"wrapped"), carried on the
+    /// `dpMigrationDeferred` event so a report can name which key material's migration stalled.
+    /// Defaults to "raw" (`KeychainMasterKeyStore`'s only engine); `SecureEnclaveMasterKeyStore`
+    /// sets "wrapped" on its `wrappedEngine`.
+    var role: String = "raw"
+    /// fix-21 C3: optional metadata-only event sink, mirroring `CaptureCoordinator.onSkip` --
+    /// default nil so the engine still imports no logger. Set on a per-call COPY (a value type) by
+    /// `loadOrCreateReporting()`, never on the plain `loadOrCreate()` path's engine.
+    var onEvent: ((KeyStoreEvent) -> Void)?
 
     private var tombstone: ItemCoordinates { tombstoneCoordinates(for: coordinates) }
 
@@ -106,7 +120,7 @@ struct KeychainItemEngine {
     /// committed state exists that this process cannot read: finding 1 reborn at the DP door,
     /// wherever DP fails to answer `.present` (decision A1).
     private func failIfTombstoned() throws -> (record: KeyItemRecord, keyID: UUID)? {
-        if try tombstoneBlocksFallthrough() { throw KeychainEngineError.status(errSecMissingEntitlement) }
+        if try tombstoneBlocksFallthrough() { throw KeychainEngineError.tombstoned }
         return nil
     }
 
@@ -137,7 +151,13 @@ struct KeychainItemEngine {
         do {
             try client.add(legacy, coordinates, domain: .dataProtection)
         } catch {
-            return legacy   // DP unreachable or any other add fault: stay on legacy, retry next launch
+            // DP unreachable or any other add fault: stay on legacy, retry next launch. fix-21 C3:
+            // when the fault carries a real OSStatus, report it (metadata only: role + status,
+            // never key material) so a report-consuming caller can log the deferred migration.
+            if case KeychainClientError.status(let status) = error {
+                onEvent?(.dpMigrationDeferred(role: role, status: status))
+            }
+            return legacy
         }
         guard let readBack = try? client.fetch(coordinates, domain: .dataProtection), readBack == legacy else {
             try? client.delete(coordinates, domain: .dataProtection)   // no divergent twins
@@ -161,7 +181,7 @@ struct KeychainItemEngine {
             // tombstoned-but-unreadable item before create() is ever reached; this guards the race
             // window between that check and this add. Never mint a duplicate legacy key over state the
             // tombstone proves is already committed in DP.
-            if try tombstoneBlocksFallthrough() { throw KeychainEngineError.status(errSecMissingEntitlement) }
+            if try tombstoneBlocksFallthrough() { throw KeychainEngineError.tombstoned }
         }
         do {
             try client.add(record, coordinates, domain: domain)

@@ -186,6 +186,8 @@ public final class LogStore: Sendable {
             case .oversizedImageSkipped: return .info
             case .settingsReset: return .warning
             case .oversizedTextSkipped: return .info
+            case .decryptFailure: return .warning
+            case .secureEnclaveFallback: return .warning
             }
         default:
             return .info
@@ -233,6 +235,10 @@ public final class LogStore: Sendable {
         case .oversizedText(let limitBytes, let sourceApp):
             let from = sourceApp.map { " from \($0)" } ?? ""
             return "Copy skipped: over \(LogMessage.formatBytes(limitBytes)) cap\(from)"
+        case .decryptFailure:
+            return "\(notice.count) item(s) could not be decrypted"
+        case .secureEnclaveFallback:
+            return "Master key encryption downgraded to software"
         }
     }
 

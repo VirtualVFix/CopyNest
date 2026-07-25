@@ -200,6 +200,12 @@ struct MenuBarPopoverContent: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+        case .unreadable:
+            Text("Can't read this item")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
         }
     }
 

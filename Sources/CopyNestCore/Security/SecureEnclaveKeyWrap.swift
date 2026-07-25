@@ -35,6 +35,22 @@ public enum SecureEnclaveWrapError: Error {
     /// `errSecSuccess` riding inside `.keychain`: a corrupt read is its own case, and fails loud the
     /// same as an unwrap failure: never treated as absent, never minted over.
     case corruptItem(KeyItemCorruption)
+    /// fix-21 C5: committed state exists (the tombstone proves it) that this process cannot read.
+    /// Replaces a synthesized `.keychain(errSecMissingEntitlement)`; the read never even ran, so a
+    /// synthesized OSStatus was a lying error. Fail-loud + no-mint, unchanged; deliberately NOT
+    /// matched by `isSoftwareFallbackError` -- a tombstone block must stay fail-loud, never a
+    /// fallback mint.
+    case migratedElsewhere
+}
+
+/// Fable-review FIX D: same remedy as `KeychainMasterKeyStore.KeyError.migratedElsewhere` (both map
+/// from the same `KeychainEngineError.tombstoned`), so `NSApp.presentError` shows the truthful
+/// signing/entitlement fact instead of a raw enum name. Metadata only: fixed string, no dynamic values.
+extension SecureEnclaveWrapError: LocalizedError {
+    public var errorDescription: String? {
+        guard case .migratedElsewhere = self else { return nil }
+        return "History was moved to protected storage by a signed install. Run the signed CopyNest app."
+    }
 }
 
 /// Production SE wrapper. Permanent P-256 key in the enclave (`.privateKeyUsage` ONLY, no

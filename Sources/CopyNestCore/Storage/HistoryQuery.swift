@@ -36,6 +36,11 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
     /// `SecretMaskPolicy.renderFragments`, not here.
     public let maskHead: String?
     public let maskTail: String?
+    /// fix-21 E2: true when this row's preview-path plain-text decrypt failed this pass (any
+    /// `DecryptFailureClass`). Listed, never masked, never silently absent: the panel renders the
+    /// neutral "Can't read this item" caption via `RowDisplayText.unreadable`. A secret row never
+    /// reaches a preview decrypt (the mask gate precedes it), so it can never be flagged from here.
+    public let unreadable: Bool
 
     // Explicit init so the feature-17 fields can default; otherwise the synthesized memberwise
     // init would force every existing call site (and test) to pass them.
@@ -51,6 +56,7 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
         byteSize: Int,
         preview: String,
         labels: Set<ClassifierLabel>,
+        unreadable: Bool = false,
         fileName: String? = nil,
         charCount: Int? = nil,
         maskHead: String? = nil,
@@ -68,6 +74,7 @@ public struct HistoryRow: Identifiable, Hashable, Sendable {
         self.byteSize = byteSize
         self.preview = preview
         self.labels = labels
+        self.unreadable = unreadable
         self.fileName = fileName
         self.charCount = charCount
         self.maskHead = maskHead
@@ -145,6 +152,12 @@ public protocol RevealBypassing: Sendable {
 public actor HistoryQuery: RevealBypassing {
     private let dbQueue: DatabaseQueue
     private let crypto: CryptoBox
+    /// fix-21 B1: per-session, in-memory debounce over every decrypt-failure event this instance
+    /// observes. Not persisted -- a fresh actor instance (a restart) gets a fresh ledger.
+    private var failureLedger = DecryptFailureLedger()
+    /// fix-21 B3: the data-out sink, set once by the app layer (mirrors `CaptureCoordinator.onSkip`).
+    /// `HistoryQuery` imports neither the log store nor the notice center.
+    private var failureSink: (@Sendable (DecryptFailureSummary) -> Void)?
 
     // Preview is built from the plain-text payload only; never from rtf/html/image/file UTIs.
     private static let previewUTI = PasteboardUTI.utf8PlainText
@@ -163,6 +176,32 @@ public actor HistoryQuery: RevealBypassing {
     public init(dbQueue: DatabaseQueue, crypto: CryptoBox) {
         self.dbQueue = dbQueue
         self.crypto = crypto
+    }
+
+    /// fix-21 B3: register the decrypt-failure sink. Set once by the app layer; while the sink is
+    /// nil (the default) nothing is delivered AND nothing enters the ledger, so failures observed
+    /// before wiring re-collect and surface on the first post-sink pass (review fold B).
+    public func setFailureSink(_ sink: @escaping @Sendable (DecryptFailureSummary) -> Void) {
+        failureSink = sink
+    }
+
+    /// fix-21 B2: filters `events`/`staleKeyIDs` through the per-session ledger and, when anything
+    /// new survives, delivers exactly ONE summary for this pass. Called at the end of every public
+    /// content-reading method, after its `dbQueue.read` block returns.
+    ///
+    /// Fable-review FIX B: a pass with no sink wired yet (e.g. the bootstrap search-index rebuild Task
+    /// can win the race over `AppDelegate.setFailureSink`) must NOT record into the ledger. Recording
+    /// unconditionally would mark this pass's pairs "seen" while there is nowhere to deliver the
+    /// summary, silencing them forever this session -- the ledger would filter them out as
+    /// already-reported on every later pass, even after a sink is finally attached.
+    private func reportFailures(_ events: [DecryptFailureEvent], staleKeyIDs: Set<UUID>) {
+        guard let failureSink else { return }
+        let newEvents = failureLedger.record(events)
+        let newStale = failureLedger.recordStaleKeyIDs(staleKeyIDs)
+        guard let summary = DecryptFailureSummary.build(
+            newEvents: newEvents, newStaleKeyIDs: newStale, activeKeyID: crypto.keyID
+        ) else { return }
+        failureSink(summary)
     }
 
     /// Expiry visibility gate, shared by every content query and by
@@ -186,11 +225,13 @@ public actor HistoryQuery: RevealBypassing {
         search: String? = nil,
         now: Date = Date()
     ) async throws -> [HistoryRow] {
-        try await dbQueue.read { db in
+        let result = try await dbQueue.read { db -> (rows: [HistoryRow], events: [DecryptFailureEvent], staleKeyIDs: Set<UUID>) in
+            var passEvents: [DecryptFailureEvent] = []
+            var passStaleKeyIDs: Set<UUID> = []
             var sql = """
                 SELECT items.id, primary_type, source_bundle_id, source_app_name,
                        captured_at, last_seen_at, expires_at, pinned, redacted, byte_size, labels_json, file_name,
-                       char_count, mask_head, mask_tail
+                       char_count, mask_head, mask_tail, key_id
                   FROM items
             """
             var args: [DatabaseValueConvertible] = []
@@ -216,21 +257,25 @@ public actor HistoryQuery: RevealBypassing {
             args.append(limit)
 
             let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
-            return rows.compactMap { row -> HistoryRow? in
+            let historyRows = rows.compactMap { row -> HistoryRow? in
                 // A row whose primary key won't parse is corrupt; skip it rather than
                 // minting a fresh UUID, which would surface as a phantom item every fetch.
                 guard let id = UUID(uuidString: row["id"]) else { return nil }
                 let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
                 let redacted: Bool = row["redacted"]
                 let labels = Self.decodeLabels(row["labels_json"] ?? "[]")
+                let rowKeyID = UUID(uuidString: row["key_id"]) ?? crypto.keyID
 
-                let preview = Self.previewText(
+                let (preview, unreadable) = Self.previewText(
                     db: db,
                     itemID: id,
                     primaryType: primaryType,
                     redacted: redacted,
                     labels: labels,
-                    crypto: crypto
+                    rowKeyID: rowKeyID,
+                    crypto: crypto,
+                    events: &passEvents,
+                    staleKeyIDs: &passStaleKeyIDs
                 )
 
                 return HistoryRow(
@@ -245,6 +290,7 @@ public actor HistoryQuery: RevealBypassing {
                     byteSize: row["byte_size"],
                     preview: preview,
                     labels: labels,
+                    unreadable: unreadable,
                     fileName: row["file_name"],
                     charCount: row["char_count"],
                     maskHead: row["mask_head"],
@@ -252,7 +298,10 @@ public actor HistoryQuery: RevealBypassing {
                     lastSeenAt: Date(timeIntervalSince1970: row["last_seen_at"])
                 )
             }
+            return (historyRows, passEvents, passStaleKeyIDs)
         }
+        reportFailures(result.events, staleKeyIDs: result.staleKeyIDs)
+        return result.rows
     }
 
     /// Decrypts a row's full content for pasting. Unlike the preview, this returns the
@@ -261,21 +310,24 @@ public actor HistoryQuery: RevealBypassing {
     /// re-placed credential is marked ConcealedType downstream. Returns nil if the row
     /// is gone or has no decryptable inline payload.
     public func pasteRequest(for id: UUID, now: Date = Date()) async throws -> PasteRequest? {
-        try await dbQueue.read { db in
+        let result = try await dbQueue.read { db -> (request: PasteRequest?, events: [DecryptFailureEvent], staleKeyIDs: Set<UUID>) in
+            var passEvents: [DecryptFailureEvent] = []
+            var passStaleKeyIDs: Set<UUID> = []
             // Same expiry gate as recent(): a row that expired while the panel sat open
             // must not be decryptable for paste.
             guard let itemRow = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT primary_type, source_bundle_id, redacted, labels_json FROM items
+                    SELECT primary_type, source_bundle_id, redacted, labels_json, key_id FROM items
                      WHERE id = ? AND \(Self.notExpiredCondition)
                     """,
                 arguments: [id.uuidString, now.timeIntervalSince1970]
-            ) else { return nil }
+            ) else { return (nil, [], []) }
 
             let primaryType = PrimaryType(rawValue: itemRow["primary_type"]) ?? .other
             let redacted: Bool = itemRow["redacted"]
             let labels = Self.decodeLabels(itemRow["labels_json"] ?? "[]")
+            let rowKeyID = UUID(uuidString: itemRow["key_id"]) ?? crypto.keyID
             let concealed = Self.shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels)
 
             // Pasting reproduces the original clip; the OCR derivative (feature-09) never
@@ -296,19 +348,27 @@ public actor HistoryQuery: RevealBypassing {
                     let tag = prow["tag"] as Data?
                 else { continue } // external blob refs carry no inline ciphertext
                 let aad = idBytes + Data(uti.utf8)
-                let sealed = SealedPayload(ciphertext: ciphertext, nonce: nonce, tag: tag, keyID: crypto.keyID)
-                guard let data = try? crypto.open(sealed, aad: aad) else { continue }
-                formats.append(PasteRequest.Format(uti: uti, data: data))
-                if uti == Self.previewUTI { plainText = String(data: data, encoding: .utf8) }
+                let sealed = SealedPayload(ciphertext: ciphertext, nonce: nonce, tag: tag, keyID: rowKeyID)
+                switch Self.attemptOpen(sealed, aad: aad, itemID: id, uti: uti, rowKeyID: rowKeyID, crypto: crypto) {
+                case .success(let data):
+                    if rowKeyID != crypto.keyID { passStaleKeyIDs.insert(id) }
+                    formats.append(PasteRequest.Format(uti: uti, data: data))
+                    if uti == Self.previewUTI { plainText = String(data: data, encoding: .utf8) }
+                case .failure(let event):
+                    passEvents.append(event)
+                }
             }
-            guard !formats.isEmpty else { return nil }
-            return PasteRequest(
+            guard !formats.isEmpty else { return (nil, passEvents, passStaleKeyIDs) }
+            let request = PasteRequest(
                 formats: formats,
                 plainText: plainText,
                 concealed: concealed,
                 sourceBundleID: itemRow["source_bundle_id"]
             )
+            return (request, passEvents, passStaleKeyIDs)
         }
+        reportFailures(result.events, staleKeyIDs: result.staleKeyIDs)
+        return result.request
     }
 
     /// The pane/peek read model: full decrypted text for a non-secret row, or a masked
@@ -320,16 +380,18 @@ public actor HistoryQuery: RevealBypassing {
     /// so a masked row returns `body == .masked` and `fullText` is never called. Full text
     /// is in memory only, never persisted, never logged.
     public func fullPreview(for id: UUID, now: Date = Date()) async throws -> ItemDetail? {
-        try await dbQueue.read { db in
+        let result = try await dbQueue.read { db -> (detail: ItemDetail?, events: [DecryptFailureEvent], staleKeyIDs: Set<UUID>) in
+            var passEvents: [DecryptFailureEvent] = []
+            var passStaleKeyIDs: Set<UUID> = []
             guard let itemRow = try Row.fetchOne(
                 db,
                 sql: """
                     SELECT primary_type, source_bundle_id, source_app_name, captured_at,
-                           expires_at, redacted, byte_size, labels_json, file_name FROM items
+                           expires_at, redacted, byte_size, labels_json, file_name, key_id FROM items
                      WHERE id = ? AND \(Self.notExpiredCondition)
                     """,
                 arguments: [id.uuidString, now.timeIntervalSince1970]
-            ) else { return nil }
+            ) else { return (nil, [], []) }
 
             // The detail's format list shows pasteboard formats the user copied; the OCR
             // derivative (feature-09) is an internal payload, not one of them.
@@ -342,6 +404,7 @@ public actor HistoryQuery: RevealBypassing {
             let primaryType = PrimaryType(rawValue: itemRow["primary_type"]) ?? .other
             let redacted: Bool = itemRow["redacted"]
             let labels = Self.decodeLabels(itemRow["labels_json"] ?? "[]")
+            let rowKeyID = UUID(uuidString: itemRow["key_id"]) ?? crypto.keyID
 
             // Mask gate BEFORE any ciphertext SELECT / decrypt: a secret never reaches
             // fullText/decryptBestImagePayload, so body == .masked carries no content. An
@@ -349,13 +412,17 @@ public actor HistoryQuery: RevealBypassing {
             let body: ItemDetail.Body
             if Self.shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels) {
                 body = .masked
-            } else if primaryType == .image, let imageData = Self.decryptBestImagePayload(db: db, itemID: id, crypto: crypto) {
+            } else if primaryType == .image, let imageData = Self.decryptBestImagePayload(
+                db: db, itemID: id, rowKeyID: rowKeyID, crypto: crypto, events: &passEvents, staleKeyIDs: &passStaleKeyIDs
+            ) {
                 body = .image(imageData)
             } else {
-                body = .text(Self.fullText(db: db, itemID: id, crypto: crypto))
+                body = .text(Self.fullText(
+                    db: db, itemID: id, rowKeyID: rowKeyID, crypto: crypto, events: &passEvents, staleKeyIDs: &passStaleKeyIDs
+                ))
             }
 
-            return ItemDetail(
+            let detail = ItemDetail(
                 id: id,
                 body: body,
                 formats: formats,
@@ -366,7 +433,10 @@ public actor HistoryQuery: RevealBypassing {
                 byteSize: itemRow["byte_size"],
                 fileName: itemRow["file_name"]
             )
+            return (detail, passEvents, passStaleKeyIDs)
         }
+        reportFailures(result.events, staleKeyIDs: result.staleKeyIDs)
+        return result.detail
     }
 
     /// THE ONE SANCTIONED MASK BYPASS (feature-05 inline reveal). Decrypts a row's
@@ -384,14 +454,22 @@ public actor HistoryQuery: RevealBypassing {
     ///      expired unpinned secret stays unrevealable; reveal must not resurrect it.
     /// Returns nil for a missing/expired row or one with no decryptable plain text.
     public func revealContentBypassingMask(for id: UUID, now: Date = Date()) async throws -> String? {
-        try await dbQueue.read { db in
-            guard try Row.fetchOne(
+        let result = try await dbQueue.read { db -> (text: String?, events: [DecryptFailureEvent], staleKeyIDs: Set<UUID>) in
+            var passEvents: [DecryptFailureEvent] = []
+            var passStaleKeyIDs: Set<UUID> = []
+            guard let itemRow = try Row.fetchOne(
                 db,
-                sql: "SELECT 1 FROM items WHERE id = ? AND \(Self.notExpiredCondition)",
+                sql: "SELECT key_id FROM items WHERE id = ? AND \(Self.notExpiredCondition)",
                 arguments: [id.uuidString, now.timeIntervalSince1970]
-            ) != nil else { return nil }
-            return Self.decryptPreviewText(db: db, itemID: id, crypto: crypto)
+            ) else { return (nil, [], []) }
+            let rowKeyID = UUID(uuidString: itemRow["key_id"]) ?? crypto.keyID
+            let text = Self.decryptPreviewTextTracked(
+                db: db, itemID: id, rowKeyID: rowKeyID, crypto: crypto, events: &passEvents, staleKeyIDs: &passStaleKeyIDs
+            )
+            return (text, passEvents, passStaleKeyIDs)
         }
+        reportFailures(result.events, staleKeyIDs: result.staleKeyIDs)
+        return result.text
     }
 
     /// Decrypts a row's best image payload for the preview (detail pane + row thumbnail),
@@ -402,25 +480,33 @@ public actor HistoryQuery: RevealBypassing {
     /// missing/expired/masked row or one with no decodable image payload. The bytes are in
     /// memory only, never persisted, never logged.
     public func imagePayload(for id: UUID, now: Date = Date()) async throws -> Data? {
-        try await dbQueue.read { db in
+        let result = try await dbQueue.read { db -> (data: Data?, events: [DecryptFailureEvent], staleKeyIDs: Set<UUID>) in
+            var passEvents: [DecryptFailureEvent] = []
+            var passStaleKeyIDs: Set<UUID> = []
             guard let itemRow = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT primary_type, redacted, labels_json FROM items
+                    SELECT primary_type, redacted, labels_json, key_id FROM items
                      WHERE id = ? AND \(Self.notExpiredCondition)
                     """,
                 arguments: [id.uuidString, now.timeIntervalSince1970]
-            ) else { return nil }
+            ) else { return (nil, [], []) }
 
             let primaryType = PrimaryType(rawValue: itemRow["primary_type"]) ?? .other
             let redacted: Bool = itemRow["redacted"]
             let labels = Self.decodeLabels(itemRow["labels_json"] ?? "[]")
+            let rowKeyID = UUID(uuidString: itemRow["key_id"]) ?? crypto.keyID
             // Mask gate before any ciphertext SELECT: a secret-shaped image is never decrypted.
             if Self.shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels) {
-                return nil
+                return (nil, [], [])
             }
-            return Self.decryptBestImagePayload(db: db, itemID: id, crypto: crypto)
+            let data = Self.decryptBestImagePayload(
+                db: db, itemID: id, rowKeyID: rowKeyID, crypto: crypto, events: &passEvents, staleKeyIDs: &passStaleKeyIDs
+            )
+            return (data, passEvents, passStaleKeyIDs)
         }
+        reportFailures(result.events, staleKeyIDs: result.staleKeyIDs)
+        return result.data
     }
 
     /// Everything the in-memory search index may hold: one normalized text entry
@@ -432,31 +518,41 @@ public actor HistoryQuery: RevealBypassing {
     /// plain-text payload is opened (decryptPreviewText, same AAD as the preview).
     /// Rows with no decryptable text (images, empty, tampered) are skipped.
     public func indexableEntries(now: Date = Date()) async throws -> [SearchIndexEntry] {
-        try await dbQueue.read { db in
+        let result = try await dbQueue.read { db -> (entries: [SearchIndexEntry], events: [DecryptFailureEvent], staleKeyIDs: Set<UUID>) in
+            var passEvents: [DecryptFailureEvent] = []
+            var passStaleKeyIDs: Set<UUID> = []
             let rows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT id, primary_type, redacted, labels_json FROM items
+                    SELECT id, primary_type, redacted, labels_json, key_id FROM items
                      WHERE \(Self.notExpiredCondition)
                     """,
                 arguments: [now.timeIntervalSince1970]
             )
-            return rows.compactMap { row -> SearchIndexEntry? in
+            let entries = rows.compactMap { row -> SearchIndexEntry? in
                 guard let id = UUID(uuidString: row["id"]) else { return nil }
                 let primaryType = PrimaryType(rawValue: row["primary_type"]) ?? .other
                 let redacted: Bool = row["redacted"]
                 let labels = Self.decodeLabels(row["labels_json"] ?? "[]")
                 guard !Self.shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels)
                 else { return nil }
+                let rowKeyID = UUID(uuidString: row["key_id"]) ?? crypto.keyID
                 // Plain text speaks for the row when present; an image row falls back to its
                 // recognized-text payload (feature-09). Never both: the capture-side eligibility
                 // only OCRs clips with no plain text, and this preference mirrors it.
-                guard let text = Self.decryptPreviewText(db: db, itemID: id, crypto: crypto)
-                    ?? Self.decryptPayloadText(db: db, itemID: id, uti: PasteboardUTI.ocrText, crypto: crypto)
+                guard let text = Self.decryptPreviewTextTracked(
+                    db: db, itemID: id, rowKeyID: rowKeyID, crypto: crypto, events: &passEvents, staleKeyIDs: &passStaleKeyIDs
+                ) ?? Self.decryptPayloadTextTracked(
+                    db: db, itemID: id, uti: PasteboardUTI.ocrText, rowKeyID: rowKeyID, crypto: crypto,
+                    events: &passEvents, staleKeyIDs: &passStaleKeyIDs
+                )
                 else { return nil }
                 return SearchIndex.normalizedEntryText(text).map { SearchIndexEntry(id: id, text: $0) }
             }
+            return (entries, passEvents, passStaleKeyIDs)
         }
+        reportFailures(result.events, staleKeyIDs: result.staleKeyIDs)
+        return result.entries
     }
 
     /// The pinned flag for one row, for the pin-toggle path. Metadata only (one
@@ -497,28 +593,38 @@ public actor HistoryQuery: RevealBypassing {
         return false
     }
 
-    /// Decrypts a short, single-line text snippet for the row, in memory only. Returns ""
-    /// (no SELECT, no decrypt) for secret rows, and degrades any fetch/decrypt failure to ""
-    /// so it can never crash or throw out of `recent`.
+    /// Decrypts a short, single-line text snippet for the row, in memory only. Returns
+    /// `("", false)` (no SELECT, no decrypt) for secret rows; degrades a decrypt failure to
+    /// `("", true)` (unreadable, never a crash/throw out of `recent`); a genuinely empty
+    /// plaintext stays `("", false)` (not unreadable -- E2's "an empty copy is not broken").
     private static func previewText(
         db: Database,
         itemID: UUID,
         primaryType: PrimaryType,
         redacted: Bool,
         labels: Set<ClassifierLabel>,
-        crypto: CryptoBox
-    ) -> String {
+        rowKeyID: UUID,
+        crypto: CryptoBox,
+        events: inout [DecryptFailureEvent],
+        staleKeyIDs: inout Set<UUID>
+    ) -> (preview: String, unreadable: Bool) {
         if shouldMaskPreview(primaryType: primaryType, redacted: redacted, labels: labels) {
-            return ""
+            return ("", false)
         }
 
-        guard let text = decryptPreviewText(db: db, itemID: itemID, crypto: crypto) else { return "" }
+        let eventsBefore = events.count
+        guard let text = decryptPreviewTextTracked(
+            db: db, itemID: itemID, rowKeyID: rowKeyID, crypto: crypto, events: &events, staleKeyIDs: &staleKeyIDs
+        ) else {
+            return ("", events.count > eventsBefore)
+        }
 
         let collapsed = collapseToSingleLine(text)
-        guard !collapsed.isEmpty else { return "" }
-        return collapsed.count > previewCharBudget
+        guard !collapsed.isEmpty else { return ("", false) }
+        let capped = collapsed.count > previewCharBudget
             ? String(collapsed.prefix(previewCharBudget))
             : collapsed
+        return (capped, false)
     }
 
     /// Single-line whitespace collapse shared by the row preview and the search
@@ -534,15 +640,45 @@ public actor HistoryQuery: RevealBypassing {
     /// plain-text payload, but with NO mask gate (the caller ran `shouldMaskPreview`
     /// first), NO whitespace collapse, and NO length cap. In memory only. Any
     /// fetch/decrypt/decode failure degrades to "" so it never throws out of `fullPreview`.
-    private static func fullText(db: Database, itemID: UUID, crypto: CryptoBox) -> String {
-        decryptPreviewText(db: db, itemID: itemID, crypto: crypto) ?? ""
+    private static func fullText(
+        db: Database, itemID: UUID, rowKeyID: UUID, crypto: CryptoBox,
+        events: inout [DecryptFailureEvent], staleKeyIDs: inout Set<UUID>
+    ) -> String {
+        decryptPreviewTextTracked(
+            db: db, itemID: itemID, rowKeyID: rowKeyID, crypto: crypto, events: &events, staleKeyIDs: &staleKeyIDs
+        ) ?? ""
     }
 
-    /// Fetch and decrypt one payload row's raw bytes, in memory only. nil on a missing
-    /// payload or any decrypt failure. Caller MUST run `shouldMaskPreview` first: this does
-    /// NO mask gate of its own. The byte-level primitive under both the text preview
-    /// (`decryptPayloadText`) and the image preview (`decryptBestImagePayload`).
-    private static func decryptPayloadData(db: Database, itemID: UUID, uti: String, crypto: CryptoBox) -> Data? {
+    /// One `CryptoBox.open` attempt, classified on failure. The single choke point every decrypt
+    /// call site funnels through, so a mismatch/tamper/corruption can never be classified two
+    /// different ways at two call sites.
+    private static func attemptOpen(
+        _ sealed: SealedPayload, aad: Data, itemID: UUID, uti: String, rowKeyID: UUID, crypto: CryptoBox
+    ) -> Result<Data, DecryptFailureEvent> {
+        do {
+            return .success(try crypto.open(sealed, aad: aad))
+        } catch {
+            let failureClass = DecryptFailureClass.classify(error: error, rowKeyID: rowKeyID, activeKeyID: crypto.keyID)
+            return .failure(DecryptFailureEvent(itemID: itemID, failureClass: failureClass, uti: uti, rowKeyID: rowKeyID))
+        }
+    }
+
+    private enum PayloadReadOutcome {
+        case success(Data)
+        /// No payload row at this (itemID, uti): legitimately absent (e.g. an image-only row has
+        /// no plain-text payload), never a decrypt failure.
+        case notFound
+        case failed(DecryptFailureEvent)
+    }
+
+    /// Fetch and decrypt one payload row's raw bytes, in memory only. `rowKeyID` (the row's
+    /// stored `key_id`, truthful per fix-21 A4) is what `SealedPayload.keyID` carries; `open()`
+    /// itself still ignores the field. Caller MUST run `shouldMaskPreview` first: this does NO
+    /// mask gate of its own. The byte-level primitive under both the text preview
+    /// (`decryptPayloadTextTracked`) and the image preview (`decryptBestImagePayload`).
+    private static func decryptPayloadData(
+        db: Database, itemID: UUID, uti: String, rowKeyID: UUID, crypto: CryptoBox
+    ) -> PayloadReadOutcome {
         // O(rows) point lookup on the (item_id, uti) primary-key index, run per row at the
         // panel's 500 limit: cheap (indexed hit + one GCM open). Fold into a LEFT JOIN
         // payloads ... AND uti = ? if profiling ever shows this hot.
@@ -556,30 +692,63 @@ public actor HistoryQuery: RevealBypassing {
             let ciphertext = payloadRow["ciphertext"] as Data?,
             let nonce = payloadRow["nonce"] as Data?,
             let tag = payloadRow["tag"] as Data?
-        else { return nil } // external blob refs carry no inline ciphertext
+        else { return .notFound } // external blob refs carry no inline ciphertext, same as "no row"
 
         // AAD must byte-match what was sealed (id + UTI), or AES.GCM.open throws.
         let aad = Data(itemID.uuidString.utf8) + Data(uti.utf8)
-        let sealed = SealedPayload(ciphertext: ciphertext, nonce: nonce, tag: tag, keyID: crypto.keyID)
-        return try? crypto.open(sealed, aad: aad)
+        let sealed = SealedPayload(ciphertext: ciphertext, nonce: nonce, tag: tag, keyID: rowKeyID)
+        switch attemptOpen(sealed, aad: aad, itemID: itemID, uti: uti, rowKeyID: rowKeyID, crypto: crypto) {
+        case .success(let data): return .success(data)
+        case .failure(let event): return .failed(event)
+        }
     }
 
-    /// Fetch and decrypt one payload row's bytes to a String, in memory only.
-    /// nil on a missing payload or any decrypt/decode failure; callers degrade.
-    /// Caller MUST run `shouldMaskPreview` first: this does NO mask gate of its own.
-    private static func decryptPayloadText(db: Database, itemID: UUID, uti: String, crypto: CryptoBox) -> String? {
-        guard let data = decryptPayloadData(db: db, itemID: itemID, uti: uti, crypto: crypto) else { return nil }
-        return String(data: data, encoding: .utf8)
+    /// Fetch and decrypt one payload row's bytes to a String, in memory only, collecting any
+    /// decrypt-failure event (and the staleKeyIDMetadata anomaly on a lying-but-decryptable row)
+    /// into the caller's per-pass collectors. nil on a missing payload OR a decrypt/decode
+    /// failure; callers degrade either way. Caller MUST run `shouldMaskPreview` first.
+    private static func decryptPayloadTextTracked(
+        db: Database, itemID: UUID, uti: String, rowKeyID: UUID, crypto: CryptoBox,
+        events: inout [DecryptFailureEvent], staleKeyIDs: inout Set<UUID>
+    ) -> String? {
+        switch decryptPayloadData(db: db, itemID: itemID, uti: uti, rowKeyID: rowKeyID, crypto: crypto) {
+        case .success(let data):
+            if rowKeyID != crypto.keyID { staleKeyIDs.insert(itemID) }
+            return String(data: data, encoding: .utf8)
+        case .notFound:
+            return nil
+        case .failed(let event):
+            events.append(event)
+            return nil
+        }
     }
 
-    /// The plain-text (`previewUTI`) specialization of `decryptPayloadText`, shared by
+    /// The plain-text (`previewUTI`) specialization of `decryptPayloadTextTracked`, shared by
     /// `previewText` (collapses + caps) and `fullText` (verbatim). Same mask-gate contract.
-    /// Internal (not private) so `ClipStore.reclassifyAsCredential` can run the SAME decrypt
-    /// to backfill `char_count`, mirroring the `decodeLabels` precedent: one canonical decrypt,
-    /// not a second one that could drift (the row's 140-char preview is NOT a valid substitute,
-    /// since it truncates and whitespace-collapses long/multiline text).
+    private static func decryptPreviewTextTracked(
+        db: Database, itemID: UUID, rowKeyID: UUID, crypto: CryptoBox,
+        events: inout [DecryptFailureEvent], staleKeyIDs: inout Set<UUID>
+    ) -> String? {
+        decryptPayloadTextTracked(
+            db: db, itemID: itemID, uti: previewUTI, rowKeyID: rowKeyID, crypto: crypto,
+            events: &events, staleKeyIDs: &staleKeyIDs
+        )
+    }
+
+    /// Compat wrapper over `decryptPreviewTextTracked`, discarding the failure signal: the ONE
+    /// canonical decrypt (never a second implementation that could drift), used by
+    /// `ClipStore.reclassifyAsCredential`/`attachOCRText` (accepted residual, fix-21 F -- a
+    /// write-side backfill failure degrades to a nil, benign and out of the read-path story, so
+    /// it stays un-instrumented). `rowKeyID` defaults to `crypto.keyID`: these write-side callers
+    /// only ever touch a row this SAME install just wrote, so the row's key_id is always the
+    /// active key in practice.
     static func decryptPreviewText(db: Database, itemID: UUID, crypto: CryptoBox) -> String? {
-        decryptPayloadText(db: db, itemID: itemID, uti: previewUTI, crypto: crypto)
+        var discardedEvents: [DecryptFailureEvent] = []
+        var discardedStaleKeyIDs: Set<UUID> = []
+        return decryptPreviewTextTracked(
+            db: db, itemID: itemID, rowKeyID: crypto.keyID, crypto: crypto,
+            events: &discardedEvents, staleKeyIDs: &discardedStaleKeyIDs
+        )
     }
 
     /// Image pasteboard UTIs in decode-preference order: PNG first (small, lossless, fast),
@@ -592,8 +761,13 @@ public actor HistoryQuery: RevealBypassing {
     /// Decrypt the best available image payload for a row (preview only), in memory only.
     /// Reads the row's payload UTIs (metadata, excluding the internal OCR derivative), picks
     /// the most decode-friendly image type, and decrypts it. Caller MUST run the expiry +
-    /// mask gates first. nil when the row has no decodable image payload.
-    private static func decryptBestImagePayload(db: Database, itemID: UUID, crypto: CryptoBox) -> Data? {
+    /// mask gates first. nil when the row has no decodable image payload. Every attempted UTI's
+    /// failure is collected (a broken PNG tried before a working TIFF still counts once, deduped
+    /// by the ledger's per-(item, class) key).
+    private static func decryptBestImagePayload(
+        db: Database, itemID: UUID, rowKeyID: UUID, crypto: CryptoBox,
+        events: inout [DecryptFailureEvent], staleKeyIDs: inout Set<UUID>
+    ) -> Data? {
         let utis = ((try? Row.fetchAll(
             db,
             sql: "SELECT uti FROM payloads WHERE item_id = ? AND \(publicPayloadCondition)",
@@ -602,7 +776,16 @@ public actor HistoryQuery: RevealBypassing {
 
         let ordered = utis.filter(PasteboardUTI.isImage).sorted { imageRank($0) < imageRank($1) }
         for uti in ordered {
-            if let data = decryptPayloadData(db: db, itemID: itemID, uti: uti, crypto: crypto) { return data }
+            switch decryptPayloadData(db: db, itemID: itemID, uti: uti, rowKeyID: rowKeyID, crypto: crypto) {
+            case .success(let data):
+                if rowKeyID != crypto.keyID { staleKeyIDs.insert(itemID) }
+                return data
+            case .notFound:
+                continue
+            case .failed(let event):
+                events.append(event)
+                continue
+            }
         }
         return nil
     }

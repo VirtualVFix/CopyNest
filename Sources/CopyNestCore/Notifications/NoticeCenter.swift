@@ -75,7 +75,7 @@ public final class NoticeCenter: ObservableObject {
             // Advisory coalesces its count across the repeat (and across a re-arm); a permission
             // notice replaces in place (keeping the latest metadata).
             let merged: UserNotice
-            if notice.kind == .oversizedImageSkipped {
+            if notice.kind.coalescesCount {
                 merged = UserNotice(kind: notice.kind, detail: notice.detail,
                                     count: entries[idx].notice.count + notice.count)
             } else {

@@ -207,8 +207,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         let keyStore = MasterKeyStoreFactory.make()
         Self.log.info("key store: \(String(describing: type(of: keyStore)), privacy: .public)")
-        let (key, keyID) = try keyStore.loadOrCreate()
-        let crypto = CryptoBox(key: key, keyID: keyID)
+        // fix-21 C3/F6: loadOrCreateReporting(), not the plain loadOrCreate(), so the launch log
+        // line below can be truthful about what actually unwrapped the key (the type-check it
+        // replaces lied on a software-fallback launch: it named the FACTORY's selection, not the
+        // provenance). The report also carries the DP-migration-deferred events.
+        let keyReport = try keyStore.loadOrCreateReporting()
+        let crypto = CryptoBox(key: keyReport.key, keyID: keyReport.keyID)
         self.crypto = crypto
 
         let dbDir = try Self.databaseDirectory()
@@ -231,9 +235,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         self.appLog = appLog
         // One "Database migrated (vN)" per migration that ran this launch (empty on a no-op launch).
         store.appliedMigrationsThisLaunch.forEach { appLog.info("maintenance", "Database migrated (\($0))") }
-        // Which key store actually unwrapped the master key (metadata only, never the key).
-        appLog.info("security", keyStore is SecureEnclaveMasterKeyStore
-                    ? "Master key unwrapped (Secure Enclave)" : "Master key unwrapped (software)")
+        // Which key store actually unwrapped the master key (metadata only, never the key), from
+        // TRUE provenance now (fix-21 C4), not the factory-type inference that lied on a fallback
+        // launch (a signed-but-degraded SE store still reported "(Secure Enclave)" before this).
+        let provenanceText: String
+        switch keyReport.provenance {
+        case .secureEnclave: provenanceText = "(Secure Enclave)"
+        case .software: provenanceText = "(software)"
+        case .softwareFallback(let status): provenanceText = "(software fallback from Secure Enclave, status \(status))"
+        }
+        appLog.info("security", "Master key unwrapped \(provenanceText)")
+        // fix-21 C3: the DP-migration-deferred log line -- .info, metadata only (role + OSStatus),
+        // self-heals by retry next launch. Expected steady state of every unsigned dev run.
+        for event in keyReport.events {
+            switch event {
+            case .dpMigrationDeferred(let role, let status):
+                appLog.info("security", "Data-protection migration deferred (\(role) key, status \(status)); will retry next launch")
+            }
+        }
 
         // fix-26: self-heals a partial->hideAll fragment purge (applyStyleChange, in update(settings:))
         // that threw or never ran because the app quit before its fire-and-forget Task landed. Unlike
@@ -282,6 +301,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             let entry = LogStore.makeEntry(for: event, now: Date())
             Task { await logStore.append(entry) }
         }
+        // fix-21 D: the non-suppressible standing-downgrade advisory, posted at most once per
+        // launch. `#if DEBUG` at this single site: release posts strictly MORE than DEBUG (the
+        // no-debug-weakening rule is satisfied, not bent), and the DEBUG arm silences only a
+        // notice about the unconditional dev-loop steady state (the permanent SE key always
+        // returns -34018 under swift test/make run) -- the provenance LOG line above still fires
+        // in both configurations.
+        #if DEBUG
+        let isDebugBuild = true
+        #else
+        let isDebugBuild = false
+        #endif
+        if secureEnclaveFallbackNoticeShouldPost(provenance: keyReport.provenance, isDebugBuild: isDebugBuild) {
+            noticeCenter.post(.secureEnclaveFallback())
+        }
+
+        // fix-21 B5: the decrypt-failure sink, feature-16's standard shape -- one appLog.error line
+        // (the unmuteable audit trail: it fires every pass, mute or not) and one coalescing
+        // noticeCenter.post (dropped by shouldPresent if the user suppressed the advisory kind).
+        // HistoryQuery is an actor; setFailureSink hops there once. historyQuery/noticeCenter/appLog
+        // are already set on self by this point, so the closure's lazy self? lookups are safe.
+        //
+        // Fable-review FIX C: plan B4 decided the up-to-5 itemIDs and the distinct mismatch keyIDs stay
+        // in the LOG channel (row metadata, not content -- the log is the audit trail); the NOTICE stays
+        // count-only (unchanged, no pin weakened). This line renders both so the code matches the plan.
+        if let historyQuery {
+            Task { [weak self] in
+                await historyQuery.setFailureSink { summary in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.appLog?.error(
+                            "security",
+                            "decrypt failures observed: \(summary.newRowCount) new "
+                                + "(keyMismatch=\(summary.perClass[.keyMismatch] ?? 0), "
+                                + "authFailure=\(summary.perClass[.authFailure] ?? 0), "
+                                + "corruptPayload=\(summary.perClass[.corruptPayload] ?? 0)), "
+                                + "staleKeyIDMetadata=\(summary.staleKeyIDCount), "
+                                + "itemIDs=[\(summary.itemIDs.map(\.uuidString).joined(separator: ", "))], "
+                                + "mismatchKeyIDs=[\(summary.mismatchKeyIDs.map(\.uuidString).joined(separator: ", "))]"
+                        )
+                        if summary.newRowCount > 0 {
+                            self.noticeCenter?.post(.decryptFailure(count: summary.newRowCount))
+                        }
+                    }
+                }
+            }
+        }
+
         // Re-badge the menu bar (from the Active slice) and refresh the panel banner (from the
         // Listed slice) whenever the entries change. $entries replays its current value on subscribe.
         noticeObserver = noticeCenter.$entries

@@ -9,6 +9,8 @@
 > [[ui-18-notice-rendering-detailed]]: the cross-surface rendering plan this layer lands
 > [[settings-arch]]: the `SettingsFallbackReport` -> `SettingsResetNotice.mapping` -> this engine's `post` seam that posts the fix-17 `settingsReset` advisory
 > [[capture-arch]]: the fix-19 oversized-sibling policy that posts the `oversizedTextSkipped` kind below
+> [[storage-arch]]: `HistoryQuery.setFailureSink` feeds the fix-21 `decryptFailure` kind below
+> [[security-arch]]: `MasterKeyLoadReport.provenance` + `secureEnclaveFallbackNoticeShouldPost` drive the fix-21 `secureEnclaveFallback` kind below
 > [[README]]: components index
 
 The notice engine is the Core subsystem that decides what to tell the user when CopyNest
@@ -42,12 +44,18 @@ then the ui-18 rendering layer.
 - Sources/CopyNestUI/Panel/HistoryPanelView.swift
 - Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift
 - Sources/CopyNestApp/AppDelegate.swift
+- Sources/CopyNestCore/Security/MasterKeyStore.swift (`secureEnclaveFallbackNoticeShouldPost`)
+- Sources/CopyNestCore/Logging/LogStore.swift (the two new kinds' log rendering)
 - Tests/CopyNestCoreTests/NoticeActionsTests.swift
 - Tests/CopyNestCoreTests/NoticeCenterTests.swift
 - Tests/CopyNestCoreTests/NoticeDecisionTests.swift
+- Tests/CopyNestCoreTests/DecryptFailureNoticeTests.swift
+- Tests/CopyNestCoreTests/MasterKeyReportingTests.swift (the release-vs-DEBUG post decision)
 - Tests/CopyNestUITests/NoticeActionStyleTests.swift
 - Tests/CopyNestUITests/MenuBarPopoverModelTests.swift
 - Tests/CopyNestUITests/HistoryPanelViewModelTests.swift
+- Tests/CopyNestUITests/UnreadableRowDisplayTests.swift (`testNewKindsHaveIcons`, `testHistoricalThreadReconstructsForNewKinds`)
+- docs/plan/fix-21-decrypt-failure-surfacing-detailed.md (section C, the two new kinds and the `isSuppressible` override)
 
 ## Architecture
 The capture pipeline and the screenshot watcher post notices into the center. The center
@@ -90,7 +98,7 @@ feature-15 so `UserNotice.actions` can be computed in Core; the UI now reference
 | Type | File | Role |
 |------|------|------|
 | `NoticeSeverity` | `UserNotice.swift` | `.advisory` (mutable) or `.permission` (never mutable). |
-| `NoticeKind` | `UserNotice.swift` | The closed kind set, string-raw for back-compat: `oversizedImageSkipped`, `clipboardCaptureFailed`, `watchedFolderAccessLost`, plus the two ui-15 permission kinds, fix-17's `settingsReset` (advisory), and fix-19's `oversizedTextSkipped` (advisory) -- see [[settings-arch]], [[capture-arch]]. `severity` and `isSuppressible` derive from it. |
+| `NoticeKind` | `UserNotice.swift` | The closed kind set, string-raw for back-compat: `oversizedImageSkipped`, `clipboardCaptureFailed`, `watchedFolderAccessLost`, plus the two ui-15 permission kinds, fix-17's `settingsReset` (advisory), fix-19's `oversizedTextSkipped` (advisory), and fix-21's `decryptFailure` (advisory) + `secureEnclaveFallback` (advisory severity, non-suppressible) -- see [[settings-arch]], [[capture-arch]], [[storage-arch]], [[security-arch]]. `severity` derives from `kind`; `isSuppressible` is now a per-kind table (`severity == .advisory && self != .secureEnclaveFallback`), not a pure severity derivation, so a standing security downgrade can be advisory-SEVERITY (it must not outrank a real permission notice on the badge) while staying impossible to mute. `coalescesCount` (fix-21) marks the kinds whose repeated posts merge `count` rather than replace in place: `{oversizedImageSkipped, decryptFailure}`. New kinds append LAST (raw-value stability). |
 | `CaptureFailureReason` | `UserNotice.swift` | Content-free cause token (`storeWrite` / `unreadable`); keeps system error strings (which can embed SQL + args) out of a notice. |
 | `UserNotice` | `UserNotice.swift` | The metadata-only value: `kind`, `Detail`, coalescing `count`, computed `id` / `title` / `message` / `actions`. No content field. |
 | `NoticeAction` | `NoticeAction.swift` | The stable dispatch contract a surface emits; `Sendable, Hashable`. feature-15 added `.later`. |
@@ -119,10 +127,20 @@ surfaces below), so the old per-kind switch is gone.
 | `watchedFolderAccessLost` (permission) | Grant Access… · Stop watching FOLDER · Turn off folder watching · Later | primary · standard · destructive · cancel | yes |
 | `settingsReset` (advisory, fix-17) | Don't show again · Later | destructive · cancel | yes |
 | `oversizedTextSkipped` (advisory, fix-19) | Raise limit · Don't show again · Later | primary · destructive · cancel | yes |
+| `decryptFailure` (advisory, fix-21) | Don't show again · Later | destructive · cancel | yes |
+| `secureEnclaveFallback` (advisory severity, non-suppressible, fix-21) | Later | cancel | yes |
 
 This table covers the kinds shipped alongside feature-15/ui-18; the two ui-15 permission
 kinds (`clipboardAccessNeeded`, `screenRecordingNeeded`) are documented in
 [[permission-deferral-arch]] rather than duplicated here.
+
+`decryptFailure` and `secureEnclaveFallback` (fix-21) both offer no affirmative remedy:
+repair/re-key flows for a broken row are out of scope (see [[storage-arch]]), and a signing
+defect has no in-app fix, so each kind's `actions` list is deliberately short (the `storeWrite`
+precedent for "nothing to offer but Later"). `secureEnclaveFallback` is the one that matters
+structurally: its `actions` list has no `.suppressAdvisory` entry at all, which is HOW the
+no-mute guarantee shows up on every surface with no view edit -- the data-driven `ForEach
+(notice.actions)` loop (see Rendering across surfaces) simply has nothing to render.
 
 The `storeWrite` failure intentionally has no affirmative action: a disk-full or crypto
 write error has no image-only remedy, so Later plus the ✕ are the only moves. The
@@ -244,6 +262,34 @@ doesn't hide a denied capability the way muting a permission kind would. Decode-
 detail (the two corruption tiers, the `categoryTTLs` backfill, the metadata-only report):
 [[settings-arch]].
 
+### `decryptFailure` and `secureEnclaveFallback` (fix-21)
+
+Both post from outside the usual capture-time trigger, and both illustrate a different edge
+of the engine than anything before them.
+
+`decryptFailure` posts from `HistoryQuery.setFailureSink`, wired once in
+`AppDelegate.bootstrap()`: `HistoryQuery` (an actor, in `CopyNestCore/Storage`) never imports
+the notice center or the log store, so the sink is a `@Sendable (DecryptFailureSummary) ->
+Void` closure that hops to the main actor and does exactly two things, feature-16's standard
+shape -- one `appLog.error` line (fires every pass, muted or not: the audit trail is not
+muteable) and, only `if summary.newRowCount > 0`, one `noticeCenter.post(.decryptFailure(count:
+summary.newRowCount))`. `coalescesCount` means a second post before the first is dismissed
+merges into the running count rather than replacing it, so a store with a slow trickle of newly
+discovered broken rows shows one growing number, not a stack of cards. See [[storage-arch]] for
+the per-session ledger that decides what counts as "new" for a pass.
+
+`secureEnclaveFallback` posts at most once per launch, also from `bootstrap()`, gated by the
+pure `secureEnclaveFallbackNoticeShouldPost(provenance:isDebugBuild:)` (`Security/
+MasterKeyStore.swift`): true only for `(.softwareFallback, isDebugBuild: false)`. The `#if
+DEBUG` lives at this ONE wiring site, nowhere inside the notice engine itself -- release posts
+strictly MORE than DEBUG (the provenance log line fires in both configurations; only the
+notice is DEBUG-quiet), which is why this satisfies rather than bends the CLAUDE.md §6
+no-debug-weakening rule. See [[security-arch]] for the provenance-reporting seam
+(`loadOrCreateReporting()`) this decision consumes.
+
+Both kinds' raw values are appended LAST in `NoticeKind` (the existing D1 discipline that keeps
+persisted `suppressedNotices` raw strings stable across a build).
+
 ## Rendering across surfaces (ui-18)
 feature-15 landed the data and the slices; ui-18 is the rendering consumer that ships them
 to the live surfaces. The whole layer lives in `CopyNestUI` (the views) plus the slice
@@ -357,8 +403,10 @@ forwards.
 ## Security invariants
 - **Only `suppress` writes `suppressedNotices`, only for `isSuppressible` kinds.** `snooze`,
   `dismiss`, and `resolve` are per-occurrence dismissal, never a mute. A permission kind can
-  never be silenced into a broken feature. Release blocker; pinned by the suppress-guard and
-  snooze/dismiss/resolve tests.
+  never be silenced into a broken feature, and (fix-21) a non-permission kind can be made
+  equally unmuteable by the same `isSuppressible` gate -- `secureEnclaveFallback` is advisory
+  SEVERITY but `isSuppressible == false`, so a standing at-rest-key downgrade can't be buried
+  either. Release blocker; pinned by the suppress-guard and snooze/dismiss/resolve tests.
 - **`UserNotice` carries metadata only, and `NoticeLogEvent` inherits it.** Neither has a
   content field; titles, messages, and action titles are built from kind + detail metadata
   (folder name, cap bytes, source-app name). The capture-failure reason is a fixed token, so
@@ -368,10 +416,11 @@ forwards.
   descriptors hold a dispatch id, a string, and a role, never a closure or an AppKit type.
   `NoticeCenter` is Combine-only and never imports the log store or the settings store.
 - **The badge cannot be lit by a dismissed notice.** It reads the Active slice alone.
-- **A permission kind shows no mute affordance on any surface (ui-18).** The data-driven loop
-  renders `notice.actions`, and a permission kind's `actions` never contains
-  `.suppressAdvisory`, so no surface ever draws "Don't show again" for it. No UI `if` enforces
-  this; it falls out of the data, with the Core `suppress` guard as the second layer.
+- **A permission kind, or any other non-`isSuppressible` kind, shows no mute affordance on any
+  surface (ui-18, extended fix-21).** The data-driven loop renders `notice.actions`, and
+  neither a permission kind's nor `secureEnclaveFallback`'s `actions` list contains
+  `.suppressAdvisory`, so no surface ever draws "Don't show again" for either. No UI `if`
+  enforces this; it falls out of the data, with the Core `suppress` guard as the second layer.
 - **Opening a notice never changes its state (ui-18).** `noteOpened` emits `.opened` and
   touches no entry, so a click that opens the popover can never dismiss, snooze, or mute a
   notice; the badge and the listed/inbox slices are unchanged by viewing.
@@ -399,6 +448,19 @@ forwards.
   `focusedNoticeID` from a click→popover.
 - `Tests/CopyNestUITests/HistoryPanelViewModelTests.swift` (ui-18): `listedNotices` reflects
   the fed slice, and per-notice dispatch carries the clicked notice (snoozing B leaves A).
+- `Tests/CopyNestCoreTests/DecryptFailureNoticeTests.swift` (fix-21): `secureEnclaveFallback` is
+  advisory severity but `isSuppressible == false` (suppress writes/removes nothing, `shouldPresent`
+  stays true even with the raw value seeded into the muted set, `actions` has no
+  `.suppressAdvisory`); `decryptFailure` coalesces count across repeat posts and stays
+  suppressible; a suppressed `decryptFailure` still logs; the notice's title/message/actions
+  carry the count only, never an id or keyID; both new kinds are the exactly-two members of
+  `coalescesCount`.
+- `Tests/CopyNestCoreTests/MasterKeyReportingTests.swift` (fix-21, `testFallbackNoticeDecisionIsReleaseArmedOnly`):
+  `secureEnclaveFallbackNoticeShouldPost` posts only for `(.softwareFallback, isDebugBuild:
+  false)`.
+- `Tests/CopyNestUITests/UnreadableRowDisplayTests.swift` (fix-21, `testNewKindsHaveIcons`,
+  `testHistoricalThreadReconstructsForNewKinds`): both new kinds render an icon and reconstruct
+  correctly in the Settings ▸ Logs Timeline.
 
 ---
 *Generated: 2026-06-27*
@@ -420,3 +482,7 @@ forwards.
 *Updated: 2026-07-24*
 *Based: Sources/CopyNestCore/Notifications/UserNotice.swift (oversizedTextSkipped), Sources/CopyNestApp/AppDelegate.swift (postOversizedTextNotice), Sources/CopyNestCore/Logging/LogStore.swift, Sources/CopyNestUI/{Notifications/UserNoticeView,Settings/LogsViewModel}.swift, docs/components/capture-arch.md (fix-19 oversized-sibling policy)*
 *Prompt: fix-19 added a seventh NoticeKind, oversizedTextSkipped (advisory, suppressible): the non-image twin of oversizedImageSkipped, keyed off maxInlineTextBytes, no "Disable capture" action. Added the kind to the NoticeKind row, a new actions-table row, a paragraph on how it differs from oversizedImageSkipped and the one-advisory-per-capture precedence, and a capture-arch cross-link both ways.*
+
+*Updated: 2026-07-25*
+*Based: Sources/CopyNestCore/Notifications/{UserNotice,NoticeCenter}.swift, Sources/CopyNestCore/Security/MasterKeyStore.swift (secureEnclaveFallbackNoticeShouldPost), Sources/CopyNestApp/AppDelegate.swift, Sources/CopyNestCore/Logging/LogStore.swift, docs/plan/fix-21-decrypt-failure-surfacing-detailed.md (section C), Tests/CopyNestCoreTests/DecryptFailureNoticeTests.swift*
+*Prompt: fix-21 added two NoticeKinds: decryptFailure (advisory, suppressible, count-coalescing via the new coalescesCount property) and secureEnclaveFallback (advisory SEVERITY but the first non-suppressible advisory, via a per-kind isSuppressible override rather than a pure severity derivation). Updated the NoticeKind row, the actions table, added a "decryptFailure and secureEnclaveFallback" wiring subsection (the setFailureSink sink and the release-vs-DEBUG post gate), generalized the ui-12 no-mute invariant from "permission kind" to "non-isSuppressible kind", and added the new test files.*

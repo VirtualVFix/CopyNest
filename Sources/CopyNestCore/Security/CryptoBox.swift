@@ -44,8 +44,3 @@ public struct CryptoBox: CryptoBoxing {
         return try AES.GCM.open(box, using: key, authenticating: aad)
     }
 }
-
-public enum CryptoBoxError: Error {
-    case keyNotInitialized
-    case decryptionFailed
-}

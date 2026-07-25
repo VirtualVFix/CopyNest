@@ -5,7 +5,8 @@
 > [[classifier-arch]]: `ClassificationOutcome.labels` is what persists as this table's `labels_json`; `isCredentialShape`/`isPII` drive `primary_type`
 > [[move-to-secure-arch]]: `reclassifyAsCredential`, the other write path on `ClipStore` outside the capture seam
 > [[logging-arch]]: the metadata-only `app_log` table, migrated (v3) in the same `ClipStore` migrator
-> [[security-arch]]: `CryptoBox`'s master key comes from here (`MasterKeyStoring`); the fix-20 `KeychainItemEngine`/data-protection-keychain hardening never touches the AAD or a sealed row
+> [[security-arch]]: `CryptoBox`'s master key comes from here (`MasterKeyStoring`); the fix-20 `KeychainItemEngine`/data-protection-keychain hardening never touches the AAD or a sealed row; `DecryptFailureClass` (fix-21) is a pure type in `Security/DecryptFailure.swift` that `HistoryQuery` composes, documented in full here
+> [[notifications-arch]]: the `decryptFailure`/`secureEnclaveFallback` notice kinds fix-21's `HistoryQuery.setFailureSink` and `AppDelegate.bootstrap()` post into
 
 **Big docs**:
 
@@ -27,16 +28,25 @@ covered inline where it matters and referenced by file until it gets its own doc
 - Sources/CopyNestCore/Storage/ClipStore.swift
 - Sources/CopyNestCore/Storage/HistoryQuery.swift
 - Sources/CopyNestCore/Storage/SearchIndex.swift
+- Sources/CopyNestCore/Security/DecryptFailure.swift (fix-21: `DecryptFailureClass`/`Event`/`Ledger`/`Summary`, composed by `HistoryQuery` below)
 - Sources/CopyNestCore/Capture/CaptureCoordinator.swift (`ClipStoring`, `InsertOutcome`, `fingerprintInput`)
 - Sources/CopyNestCore/Security/CryptoBox.swift (`mac`, `seal`/`open`)
+- Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift (`RowDisplayText.unreadable`, `maskedDisplay`)
+- Sources/CopyNestUI/Panel/{HistoryRowView,QuickStripView,DetailPaneView}.swift, Sources/CopyNestUI/MenuBar/MenuBarPopoverContent.swift (the unreadable-caption render arms)
+- Sources/CopyNestApp/AppDelegate.swift (`setFailureSink` wiring, the `decryptFailure` log + notice post)
 - Tests/CopyNestCoreTests/ClipStoreInsertOrBumpTests.swift
 - Tests/CopyNestCoreTests/ClipStoreDedupeRedTests.swift
 - Tests/CopyNestCoreTests/FingerprintV2Tests.swift
 - Tests/CopyNestCoreTests/ClipStoreMaskFragmentsTests.swift
 - Tests/CopyNestCoreTests/ClipStoreReclassifyTests.swift
+- Tests/CopyNestCoreTests/DecryptFailureClassifierTests.swift
+- Tests/CopyNestCoreTests/HistoryQueryDecryptFailureTests.swift
+- Tests/CopyNestCoreTests/DecryptFailureSweepTests.swift
+- Tests/CopyNestUITests/UnreadableRowDisplayTests.swift
 - docs/plan/fix-16-dedupe-bump-correctness.md (scope + done-criteria)
 - docs/plan/fix-16-dedupe-bump-correctness-detailed.md (implementation plan, the source for the byte layout and the transaction body below)
-- docs/findings.md (the fix-16 dedupe findings, 2026-07-24 entries)
+- docs/plan/fix-21-decrypt-failure-surfacing-detailed.md (F5, the taxonomy/debounce/signal decisions, the `key_id` mismatch semantics)
+- docs/findings.md (the fix-16 dedupe findings, 2026-07-24 entries; the fix-21 findings, 2026-07-25)
 
 ## Schema and migrations
 
@@ -202,19 +212,132 @@ redacted / credential-shaped label) before any ciphertext SELECT for a secret ro
 
 | Method | Returns | Notes |
 |---|---|---|
-| `recent(limit:filter:search:now:)` | `[HistoryRow]` | fix-16: ordered by `pinned DESC, last_seen_at DESC`; metadata search only (`source_app_name`/`source_bundle_id` LIKE), content search is the view model's substring match over the decrypted preview |
-| `pasteRequest(for:now:)` | `PasteRequest?` | full decrypted payloads for paste; excludes the OCR-derivative UTI |
-| `fullPreview(for:now:)` | `ItemDetail?` | pane/peek read model; masked body for a secret row, image bytes or full text otherwise |
-| `revealContentBypassingMask(for:now:)` | `String?` | the one sanctioned mask bypass (feature-05 reveal); single sanctioned caller, see the doc comment in the source |
-| `imagePayload(for:now:)` | `Data?` | decrypted best-image payload for the row/detail thumbnail |
-| `indexableEntries(now:)` | `[SearchIndexEntry]` | everything the in-memory search index may hold: expiry- and mask-gated, one entry per visible non-secret row |
+| `recent(limit:filter:search:now:)` | `[HistoryRow]` | fix-16: ordered by `pinned DESC, last_seen_at DESC`; metadata search only (`source_app_name`/`source_bundle_id` LIKE), content search is the view model's substring match over the decrypted preview. fix-21: a preview-path decrypt failure sets `HistoryRow.unreadable`, never throws. |
+| `pasteRequest(for:now:)` | `PasteRequest?` | full decrypted payloads for paste; excludes the OCR-derivative UTI. fix-21: a broken row returns nil (paste stays a no-op), same as before, plus a decrypt-failure signal. |
+| `fullPreview(for:now:)` | `ItemDetail?` | pane/peek read model; masked body for a secret row, image bytes or full text otherwise. fix-21: a broken non-secret row's body degrades to `.text("")` (the detail pane's accepted residual, see below). |
+| `revealContentBypassingMask(for:now:)` | `String?` | the one sanctioned mask bypass (feature-05 reveal); single sanctioned caller, see the doc comment in the source. fix-21: same fail-soft-plus-signal contract as every other read. |
+| `imagePayload(for:now:)` | `Data?` | decrypted best-image payload for the row/detail thumbnail. fix-21: every attempted image UTI's failure is collected (deduped by the ledger, so a broken PNG tried before a working TIFF counts once). |
+| `indexableEntries(now:)` | `[SearchIndexEntry]` | everything the in-memory search index may hold: expiry- and mask-gated, one entry per visible non-secret row. fix-21: a row with no decryptable text is skipped (no ghost entry) and its failure is still counted. |
 | `isPinned(_:)` | `Bool?` | metadata only |
 | `count(now:)` | `Int` | visible-row count for the menu-bar header, same gate as `recent()` |
 
 `ClipStore.attachOCRText` and `reclassifyAsCredential` reuse `HistoryQuery`'s static
 helpers (`notExpiredCondition`, `decodeLabels`, `decryptPreviewText`,
 `shouldMaskPreview`) rather than forking the predicates, so the visibility and mask
-gates cannot drift between the write and read sides.
+gates cannot drift between the write and read sides. `decryptPreviewText` is the
+compat wrapper that discards the fix-21 failure signal (accepted residual, see below);
+`decryptPreviewTextTracked` is the instrumented primitive every read path actually uses.
+
+## Decrypt-failure surfacing (fix-21)
+
+Every decrypt call site used to swallow its failure with `try?`/`??` -- fail-soft, but
+also silent: a broken row rendered as `preview == ""`, indistinguishable from a genuinely
+empty copy, invisible to search, and a no-op on paste with no explanation anywhere. fix-21
+keeps every read fail-soft (no throw ever escapes a public `HistoryQuery` method, no row is
+deleted or repaired) and makes the failure visible: named, classified, and signaled exactly
+once per occurrence.
+
+### Taxonomy and the one choke point
+
+`DecryptFailureClass.classify(error:rowKeyID:activeKeyID:)` (`Security/DecryptFailure.swift`,
+pure, Foundation-only, the same posture as `PIITagging`/`ScreenRecordingDetector`) turns a
+thrown `CryptoBox.open` error into one of three classes, driven by what CryptoKit's AES-GCM
+can actually distinguish:
+
+| Class | When | What it means |
+|---|---|---|
+| `.keyMismatch` | `authenticationFailure`, row's `key_id` != active `crypto.keyID` | sealed under a different key: a foreign/restored database, or pre-fix-20 orphaning |
+| `.authFailure` | `authenticationFailure`, `key_id` matches | tamper or bit-rot -- GCM cannot tell the two apart, this is exactly what the AAD bought detection of |
+| `.corruptPayload` | any other thrown error (nonce/tag length, anything unexpected) | a structurally invalid blob |
+
+Every decrypt attempt funnels through one private choke point, `HistoryQuery.attemptOpen`,
+so a mismatch/tamper/corruption is never classified two different ways at two call sites:
+
+```mermaid
+flowchart TD
+    Call["decryptPayloadData(itemID, uti, rowKeyID)"] --> Open["attemptOpen:\ncrypto.open(sealed, aad)"]
+    Open -->|"success"| CheckStale{"rowKeyID != crypto.keyID?"}
+    CheckStale -->|"yes"| Stale["staleKeyIDs.insert(itemID)\n(log-only anomaly, A1)"]
+    CheckStale -->|"no"| Ok(["return data"])
+    Stale --> Ok
+
+    Open -->|"throw"| Classify["DecryptFailureClass.classify"]
+    Classify --> Event["DecryptFailureEvent\n(itemID, class, uti, rowKeyID)"]
+    Event --> Collect["passEvents.append\n(per dbQueue.read pass)"]
+```
+
+**The `key_id` comparison never gates the decrypt** (fix-21 A2): `attemptOpen` always tries
+`crypto.open` first; the row's stored `key_id` only REFINES the class after a failure already
+happened. Skipping the open on a mismatched `key_id` would turn a corrupt-but-recoverable
+metadata column into data loss -- the opposite of what this fix exists to prevent. The
+anomaly case (`open` SUCCEEDS while `key_id` disagrees with the active key) is not a failure
+at all: it is a log-only `staleKeyIDMetadata` event, never a notice, never a row flag; nothing
+about the decrypt or the row's `key_id` column is touched.
+
+### Per-pass collection, per-session debounce, one summary
+
+Every public content-reading method runs its `dbQueue.read` block with local `passEvents`/
+`passStaleKeyIDs` collectors, then calls the actor's `reportFailures(_:staleKeyIDs:)` once the
+block returns. `reportFailures` filters through `DecryptFailureLedger` (a `Set` of
+`(itemID, failureClass)` pairs, owned per `HistoryQuery` instance -- not persisted, so a fresh
+launch's fresh actor re-notifies for a still-broken row, deliberately: a persisted "already
+complained" mute is the wrong direction for a security signal) and, only if anything survives
+the filter, builds exactly ONE `DecryptFailureSummary` and hands it to `failureSink`. A repeat
+`recent()` call on an already-reported row costs nothing: the capture-driven reload loop
+(`HistoryPanelViewModel.reload` on every `changeCount` tick) surfaces a broken row once, not
+every tick. `setFailureSink(_:)` is the data-out seam (mirrors `CaptureCoordinator.onSkip`):
+`HistoryQuery` imports neither the log store nor the notice center, `AppDelegate.bootstrap()`
+wires the sink to one `appLog.error` line (unmuteable audit trail) plus one coalescing
+`noticeCenter.post(.decryptFailure(count:))` (dropped by `shouldPresent` if the user suppressed
+the kind, see [[notifications-arch]]). A summary carries counts, up to 5 item ids, the distinct
+mismatch `key_id`s, and the stale-key-id anomaly count -- never plaintext, ciphertext, or a
+content length.
+
+### `key_id` joins every content SELECT
+
+`recent`, `pasteRequest`, `fullPreview`, `imagePayload`, `indexableEntries`, and
+`revealContentBypassingMask` all add `key_id` to their existing `items` fetch (a metadata
+column, no extra query) and pass the row's real `key_id` down into the decrypt helpers, so
+`SealedPayload.keyID` is now the ROW's stored keyID instead of the `crypto.keyID` placeholder
+it used to default to. `CryptoBox.open` still ignores the field entirely -- decryption is,
+and stays, keyed only by the one active `crypto` instance; `key_id` is read-back metadata for
+classification, never a second key source.
+
+### Row rendering: listed, never masked, never absent
+
+`HistoryRow.unreadable: Bool` is set by `recent()` when a row's preview-path decrypt fails
+(any class). A secret row never reaches a preview decrypt (`shouldMaskPreview` runs first), so
+it can never be flagged unreadable from this path -- mask and unreadable are mutually
+exclusive by construction. The shared `maskedDisplay`/`RowDisplayText` shim (in
+`HistoryPanelViewModel.swift`) gains a `.unreadable` case, checked after the credential/redacted
+mask branch and before the empty-text and image branches (a genuinely empty copy is not
+"broken", and a broken row is never mistaken for a photo), rendered as the neutral caption
+"Can't read this item" everywhere the shim is consumed: `HistoryRowView`, `QuickStripView`,
+`MenuBarPopoverContent`. `DetailPaneView`'s `.unreadable` arm is unit-reachable (the exhaustive
+switch needs it) but not reachable through `fullPreview` today: the detail pane's `ItemDetail
+.Body` has no unreadable case, so a broken row's detail body degrades to `.text("")` -- an
+accepted residual (fix-21 E3), not a regression; a dedicated detail-pane treatment is UI polish
+for a later plan. Row affordances stay as they were: paste already no-ops (nil `PasteRequest`),
+delete and pin keep working (they're metadata operations that never touch ciphertext).
+
+### Accepted residuals
+
+- The `try?` around the payload-row FETCH in `decryptPayloadData` (a GRDB read fault, not a
+  decrypt failure) stays fail-soft and uncounted -- a database fault is a different taxonomy,
+  parked for a future pass.
+- `ClipStore`'s write-side uses of `decryptPreviewText` (`reclassifyAsCredential`'s char-count
+  backfill, `attachOCRText`'s mask re-check) stay un-instrumented: a failure there degrades to a
+  nil backfill, benign and outside the read-path story this fix closes.
+- The detail pane's blank body for an unreadable row (above).
+- Per-session debounce re-notifies every launch for a persistently broken row (deliberate, B1).
+- **The `key_id` column itself is forgeable.** It is plain, unauthenticated metadata (the AAD
+  covers only `itemID + uti`, never `key_id`), so an attacker with DB write access can flip a
+  row's `key_id` to a foreign UUID and downgrade a genuine `.authFailure` tamper signal to the
+  strictly more reassuring `.keyMismatch` story. The comparison never gates the decrypt (above),
+  so this changes only which class label a tamper gets, never whether the row opens; it is
+  already outside fix-20's threat model (DB write access), the same acceptance as the
+  tombstone-keyID residual (`docs/findings.md`, fix-20 accepted residuals, 2026-07-24). SQLCipher
+  (feature-10) is the systemic answer. Dated: `docs/findings.md`, 2026-07-25.
 
 ## Other `ClipStore` writes (outside the capture seam)
 
@@ -264,6 +387,22 @@ caller exists yet).
   ordered before any new add, so no decrypted text outlives its row.
 - **`content_hash` is still cleartext metadata at rest.** Closing that is feature-10
   (SQLCipher whole-DB encryption), not this fix.
+- **A decrypt failure is visible, never data loss (fix-21).** The `key_id` comparison only
+  classifies a failure after it happens; it never gates whether `crypto.open` is attempted, so
+  a lying metadata column can never turn a recoverable row into a silently skipped one.
+  SECURITY PIN: `testKeyIDComparisonNeverGatesTheDecrypt`.
+- **A masked row never decrypts, so it can never emit a decrypt-failure event from preview
+  (fix-21).** `shouldMaskPreview` still runs before any ciphertext SELECT on every preview
+  path; this fix adds no new decrypt path and no mask bypass. SECURITY PIN:
+  `testMaskedRowNeverDecryptsAndNeverFlagsUnreadable`.
+- **Fail-soft plus exactly one signal per `(row, class)` per session (fix-21).** A broken row
+  never throws out of a public `HistoryQuery` method and is signaled once, not once per reload
+  tick. SECURITY PIN: `testMismatchRowRendersFailSoftAndSignalsExactlyOnce`,
+  `testDebounceAcrossReloadsOnSameQueryInstance`, `testFreshQueryInstanceReNotifiesAfterRestart`.
+- **No content ever rides a decrypt-failure signal (fix-21).** Every log line, notice, summary,
+  and event in the new path carries metadata only (ids, classes, counts, keyIDs); the
+  `MasterKeySecretSweepTests` pattern applied to this surface. SECURITY PIN:
+  `DecryptFailureSweepTests.testNoContentLeaksAcrossTheEntireSignalPath`.
 
 ## Tests
 
@@ -274,6 +413,10 @@ caller exists yet).
 | `FingerprintV2Tests.swift` | the pure `fingerprintInput` framing: pair-boundary separation, UTI inclusion, the domain tag, v1-vs-v2 non-collision, empty-payload/empty-UTI edge injectivity, pair-order sensitivity, the 8-byte big-endian length encoding |
 | `CaptureCoordinatorTests.swift` (dedupe section) | end-to-end: v1-seed re-copy inserts fresh and leaves the old row untouched, expired-twin purge forwards its id to the index before the new add, a bump adds no index entry and leaves no ghost, a bump still pulses `onCapture` and logs `.duplicate`, a throwing store surfaces `.storeWriteFailed` with no `onCapture`, a bump runs no purge/capacity/OCR maintenance, mask-column refresh under partial/hide-all styles at `insertOrBump` call time |
 | `ClipStoreMaskFragmentsTests.swift` | v5 migration; insert -> `recent()` round-trips `maskHead`/`maskTail`; `clearMaskFragments` purges every row; `deleteAll` destroys rows carrying fragments (the panic-wipe pin) |
+| `DecryptFailureClassifierTests.swift` | fix-21 taxonomy + ledger, pure: the classification matrix across error shapes and `key_id` pairs, the ledger's per-`(itemID, class)` debounce (including a changed class re-reporting), an anomaly-only pass builds no summary |
+| `HistoryQueryDecryptFailureTests.swift` | fix-21 end to end through every read path: fail-soft + exactly-once signal, debounce across reloads and across a fresh instance (restart), `key_id` never gates the decrypt, the mask gate holds, `indexableEntries` skips the broken row with no ghost, `pasteRequest`/`imagePayload`/`fullPreview`/`revealContentBypassingMask` on a broken row, the stale-`key_id` anomaly's own per-item debounce |
+| `Tests/CopyNestUITests/UnreadableRowDisplayTests.swift` | `RowDisplayText.unreadable` renders the caption, not bullets, not blank |
+| `DecryptFailureSweepTests.swift` | fix-21 §6 sentinel sweep: seeds sentinel plaintext, forces every failure class plus the anomaly, asserts the sentinel/ciphertext/base64 never appear anywhere in the new signal path |
 
 ---
 *Generated: 2026-07-24*
@@ -287,3 +430,7 @@ caller exists yet).
 *Updated: 2026-07-24*
 *Based: docs/components/security-arch.md (fix-20 master key store hardening)*
 *Prompt: Cross-link the new security-arch component doc from the TOC: the master key it hardens is what CryptoBox seals payloads under, unchanged by fix-20 (no AAD/HMAC/ClipStore change).*
+
+*Updated: 2026-07-25*
+*Based: Sources/CopyNestCore/Security/DecryptFailure.swift, Sources/CopyNestCore/Storage/HistoryQuery.swift, Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift (RowDisplayText/maskedDisplay), Sources/CopyNestUI/Panel/{HistoryRowView,QuickStripView,DetailPaneView}.swift, Sources/CopyNestUI/MenuBar/MenuBarPopoverContent.swift, Sources/CopyNestApp/AppDelegate.swift, docs/plan/fix-21-decrypt-failure-surfacing-detailed.md (sections A, B, E)*
+*Prompt: Add the "Decrypt-failure surfacing (fix-21)" section: the DecryptFailureClass taxonomy and the attemptOpen choke point, the key_id-never-gates rule and the log-only staleKeyIDMetadata anomaly, per-pass collection + per-session ledger debounce + the setFailureSink data-out seam, key_id joining every content SELECT, the HistoryRow.unreadable / RowDisplayText.unreadable row rendering (listed, never masked, never absent) and the accepted detail-pane residual, plus new security invariants and the fix-21 test-file rows.*

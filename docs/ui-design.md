@@ -362,6 +362,19 @@ The TTL countdown renders from the stored expiry.
 - The selected row is marked by a faint accent background tint, not a left-edge bar.
 - The credential row shows **only metadata** by default. To reveal: focus the row and press `⌘R` → Touch ID sheet → contents shown until panel closes. Any hide of the panel (Esc, the global hotkey, or a click-away) or a lock wipes the revealed value; the one exception is a click-away while the Touch ID/password prompt itself is in flight (fix-09), which is suppressed so the sheet taking key doesn't read as a click-away and cancel the reveal. Revealing another row re-masks this one, only one secret is ever shown at a time. Pressing the eye (show or hide) also moves the selection to that row, immediately on press, so the row the auth sheet is about is the highlighted one. **Hide's wipe is broader than just the reveal (fix-11):** the shared `wipeTransientContent()` also drops the open detail body, the peek, the search needle, and the thumbnail cache, and cancels any in-flight detail/search/reveal load so a late decrypt can't land into a hidden panel. It deliberately keeps the row list itself, which holds only mask-gated preview strings, so a hide doesn't blank the list on every reopen; a lock is the structural wipe for the rows, and the idle-lock timer is the backstop that turns a hidden-and-forgotten panel into a locked one.
 - **Secret display (feature-17, 2026-07-05 revision: fragments as stored metadata; fix-25, 2026-07-22, removed the real-size disclosure).** The masked bullets default to 16 (not the old effective 8), for every masked-shape row (credential, redacted, or PII-adjacent secret) across the list, strip, detail, and popover; the old fixed 28-glyph cap is gone. One opt-in disclosure lives in Settings ▸ Security ▸ "Secret display" (§8.2): a mask-style picker (hide all, default; show tail `•••••••••••••456`; show head `1234••••••••••••`; show both ends `1234••••••••3456`). The partial-style head/tail fragments come from plaintext metadata columns (`mask_head`, `mask_tail`) written at CAPTURE time, from the plaintext already in hand, not from a display-time decrypt. A short-secret guard (at least 4 characters stay masked, at most half ever visible) is enforced when those columns are written and re-checked defensively when they render. The rendered run is ALWAYS the constant 16 minus the visible fragment width, on every surface, for every style, locked or recording or not; a secret's real character count is metadata the app stores and reads internally (`char_count` still feeds the render guard) but fix-25 removed every path that displayed it, including the old detail-pane "N characters" caption. Every surface (list, strip, detail, and the popover) renders identically through the one shared shim, fragments included: there is no fragment-free carve-out left anywhere (§5.2). While screen recording, every masked row renders the constant 16 bullets regardless of style. This is identification, not reveal: the auth-gated `⌘R` full reveal above is unchanged.
+- **Unreadable row (fix-21).** A row whose stored ciphertext fails to decrypt (sealed under a
+  foreign key, tampered, or structurally corrupt) renders inline as a neutral caption, "Can't
+  read this item," in place of the preview -- across the list, the quick strip, and the
+  menu-bar popover's last-clip line. This is a fourth row state distinct from normal, masked,
+  and recording-masked: **listed**, because dropping it from the panel entirely would hide the
+  failure, exactly what this state exists to surface; **never masked**, because bullets assert
+  "this is a secret," which a plain broken row is not, and the masked UI affords a reveal that
+  cannot work; **never blank**, because that reads identically to a genuinely empty copy. Paste
+  on an unreadable row is already a no-op (nothing new); pin and delete keep working, since
+  both are metadata operations that never touch ciphertext. The row's other metadata (type,
+  source app, age, formats) stays visible and honest -- only the content is unreadable. The
+  detail pane, for now, still shows an empty body rather than its own caption (an accepted
+  residual; a dedicated treatment is later UI polish). Detail: [[storage-arch]].
 - Image rows show an inline decoded thumbnail (aspect-fit, ≤96 pt) in place of the
   preview text, loaded lazily off the encrypted payload and cached (NSCache) so scrolling
   doesn't re-decrypt; the detail pane shows the full image (with the image's name above it).
@@ -1306,11 +1319,59 @@ Unlike the image advisory, there is no "Disable capture" action: there is no
 text-capture toggle to turn off, so Raise limit and Don't show again are the only
 affirmative moves. Detail: [[notifications-arch]], [[capture-arch]].
 
+**Advisory: some history items can't be decrypted (fix-21).** A read that fails to open (sealed
+under a foreign key, tampered, or structurally corrupt) is signaled once per broken item per
+app session, coalesced into a single running count -- one growing number, not a card per row.
+No affirmative remedy is offered: repair/re-key flows for a broken row don't exist yet. The
+row itself lists inline as "Can't read this item" (§6.1) rather than disappearing.
+
+```
+┌──────────────────────────────────────────────┐
+│  🔒  3 items can't be read                    │
+│                                                │
+│  Some history items could not be decrypted.   │
+│  They may have been saved under a different   │
+│  encryption key.                              │
+│                                                │
+│  ☐ Don't show this again          [ Later ]   │
+└──────────────────────────────────────────────┘
+Panel banner:  🔒 3 items can't be read   Details  ✕
+```
+
+**Advisory, never suppressible: history encryption downgraded (fix-21).** Posted at most once
+per launch when the master key had to fall back from the Secure Enclave to software wrapping
+(a signing/entitlement gap, not a user action). Advisory SEVERITY -- it must not outrank a real
+permission notice on the menu-bar badge -- but the ONE exception to "advisory means mutable":
+there is no "Don't show this again" checkbox here at all, because a standing downgrade of the
+at-rest key protection is exactly what that control should not be able to bury. `swift test`
+and `make run` never show this card (the permanent Secure Enclave key always reports the
+fallback shape there); it is provable only from a release-configured build.
+
+```
+┌──────────────────────────────────────────────┐
+│  🔓  History encryption downgraded            │
+│                                                │
+│  CopyNest could not use this Mac's Secure     │
+│  Enclave to protect your clipboard history    │
+│  and fell back to software encryption. Verify │
+│  the app is signed and installed normally to  │
+│  restore hardware protection.                 │
+│                                                │
+│                                    [ Later ]   │
+└──────────────────────────────────────────────┘
+Panel banner:  🔓 History encryption downgraded   Details  ✕
+```
+
+Detail: [[notifications-arch]], [[security-arch]].
+
 **Suppression and the invariant.** Advisory "Don't show this again" writes the notice's
 kind into `AppSettings.suppressedNotices: Set<NoticeKind>`; a General-tab "Show all
-notifications again" reset clears it. **Only advisory kinds may enter the set**: a
+notifications again" reset clears it. **Only `isSuppressible` kinds may enter the set**: a
 permission kind is guard-rejected, so a missing-access prompt can never be silenced into
-a broken feature. A pure `NoticeDecision` answers "present this kind?" and sets the badge
+a broken feature, and (fix-21) `secureEnclaveFallback` is guard-rejected the same way despite
+being advisory SEVERITY -- `isSuppressible` is a per-kind override, not a pure function of
+severity, so a standing security downgrade can share the badge precedence of an ordinary
+advisory while staying just as impossible to mute as a permission notice. A pure `NoticeDecision` answers "present this kind?" and sets the badge
 precedence (permission outranks advisory), mirroring `UpdateNotesDecision`. A live
 `@MainActor NoticeCenter` holds the state the menu bar, popover, and banner observe.
 Notices carry metadata only, so they need no screen-capture exclusion. Re-granting folder

@@ -41,8 +41,8 @@ public final class SecureEnclaveMasterKeyStore: MasterKeyStoring, @unchecked Sen
         KeychainGuard.assertNotForbidden(client: client, coordinates: rawCoordinates)
         #endif
         self.wrap = wrap
-        self.wrappedEngine = KeychainItemEngine(client: client, coordinates: wrappedCoordinates)
-        self.rawEngine = KeychainItemEngine(client: client, coordinates: rawCoordinates)
+        self.wrappedEngine = KeychainItemEngine(client: client, coordinates: wrappedCoordinates, role: "wrapped")
+        self.rawEngine = KeychainItemEngine(client: client, coordinates: rawCoordinates, role: "raw")
         self.legacy = KeychainMasterKeyStore(client: client, coordinates: rawCoordinates)
     }
 
@@ -57,39 +57,65 @@ public final class SecureEnclaveMasterKeyStore: MasterKeyStoring, @unchecked Sen
     public static func isAvailable() -> Bool { SecureEnclaveProbe.isAvailable() }
 
     public func loadOrCreate() throws -> (key: SymmetricKey, keyID: UUID) {
+        let report = try loadOrCreateReporting()
+        return (report.key, report.keyID)
+    }
+
+    /// fix-21 C4/F6: the truthful counterpart of `loadOrCreate()`, which now defers to this and
+    /// discards the report -- reports which arm actually ran instead of letting the caller infer it
+    /// from the concrete type (the old, provably wrong, inference). `onEvent` is wired on a
+    /// per-call COPY of each engine (a value type), so it changes nothing about which branch runs
+    /// or what it returns; `MasterKeyReportingParityTests` pins the two entry points identical.
+    public func loadOrCreateReporting() throws -> MasterKeyLoadReport {
+        var events: [KeyStoreEvent] = []
+        var wrapped = wrappedEngine
+        wrapped.onEvent = { events.append($0) }
+        var raw = rawEngine
+        raw.onEvent = { events.append($0) }
+
         // Steady state: a committed wrapped item. FAIL LOUD on any unwrap failure, never fall back to
         // the software store here, because that would find no raw item and mint a NEW key+keyID,
         // silently orphaning all SE-wrapped history. No software fallback on this branch, deliberately.
-        if let (record, keyID) = try mapped({ try wrappedEngine.resolve() }) {
-            let raw = try wrap.unwrap(record.value)
-            rawEngine.cleanupAcrossBothDomains()
-            return (SymmetricKey(data: raw), keyID)
+        if let (record, keyID) = try mapped({ try wrapped.resolve() }) {
+            let rawKey = try wrap.unwrap(record.value)
+            raw.cleanupAcrossBothDomains()
+            return MasterKeyLoadReport(key: SymmetricKey(data: rawKey), keyID: keyID, provenance: .secureEnclave, events: events)
         }
         // Only the wrap+commit half of create/migration may degrade to the software store (decision 4).
-        // Once `wrappedEngine.create` returns, the wrapped item is DURABLE in the Keychain (LOW 5, fix-20
+        // Once `wrapped.create` returns, the wrapped item is DURABLE in the Keychain (LOW 5, fix-20
         // audit): an unwrap failure past that point must fail loud too, never fall back, or the
         // fallback mints a SECOND key while the just-committed wrapped item silently orphans whatever
         // this session seals once a later launch unwraps it successfully and deletes the raw fallback key.
         let stored: KeyItemRecord
         var isMigration = false
         do {
-            if let (rawRecord, _) = try mapped({ try rawEngine.peekAcrossDomains() }) {
+            if let (rawRecord, _) = try mapped({ try raw.peekAcrossDomains() }) {
                 let blob = try wrap.wrap(rawRecord.value)
-                stored = try mapped({ try wrappedEngine.create(KeyItemRecord(value: blob, generic: rawRecord.generic)) })
+                stored = try mapped({ try wrapped.create(KeyItemRecord(value: blob, generic: rawRecord.generic)) })
                 isMigration = true
             } else {
                 let key = SymmetricKey(size: .bits256)
                 let keyID = UUID()
                 let blob = try wrap.wrap(key.withUnsafeBytes { Data($0) })
-                stored = try mapped({ try wrappedEngine.create(KeyItemRecord(value: blob, generic: Data(keyID.uuidString.utf8))) })
+                stored = try mapped({ try wrapped.create(KeyItemRecord(value: blob, generic: Data(keyID.uuidString.utf8))) })
             }
         } catch let error where Self.isSoftwareFallbackError(error) {
-            return try legacy.loadOrCreate()
+            // Fable-review FIX F(1): `isSoftwareFallbackError(error)` already proved `osStatus(from:)`
+            // returns non-nil for this error (it's the same lookup, matched just above), so this guard
+            // is unreachable in practice. A loud rethrow of the ORIGINAL error instead of `?? errSecMissingEntitlement`,
+            // which would re-synthesize the exact kind of lying OSStatus fix-21 abolished elsewhere
+            // (KeyError.migratedElsewhere, section F) if the two functions' invariant ever drifted.
+            guard let status = Self.osStatus(from: error) else { throw error }
+            let legacyReport = try legacy.loadOrCreateReporting()
+            return MasterKeyLoadReport(
+                key: legacyReport.key, keyID: legacyReport.keyID,
+                provenance: .softwareFallback(status), events: events + legacyReport.events
+            )
         }
         let unwrapped = try wrap.unwrap(stored.value)
-        let keyID = try mapped({ try wrappedEngine.validate(stored) })
-        if isMigration { rawEngine.cleanupAcrossBothDomains() }
-        return (SymmetricKey(data: unwrapped), keyID)
+        let keyID = try mapped({ try wrapped.validate(stored) })
+        if isMigration { raw.cleanupAcrossBothDomains() }
+        return MasterKeyLoadReport(key: SymmetricKey(data: unwrapped), keyID: keyID, provenance: .secureEnclave, events: events)
     }
 
     private func mapped<T>(_ body: () throws -> T) throws -> T {
@@ -104,6 +130,7 @@ public final class SecureEnclaveMasterKeyStore: MasterKeyStoring, @unchecked Sen
         switch error {
         case .status(let status): return .keychain(status)
         case .corrupt(let corruption): return .corruptItem(corruption)
+        case .tombstoned: return .migratedElsewhere
         }
     }
 

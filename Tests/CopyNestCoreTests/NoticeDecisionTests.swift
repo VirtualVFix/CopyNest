@@ -92,11 +92,15 @@ final class NoticeDecisionTests: XCTestCase {
     // D1: these rawValues persist in suppressedNotices, so renaming a case would orphan an old
     // mute. Each new kind is appended LAST (the CaseIterable-stability discipline) -- fix-17's
     // settingsReset is the newest.
+    //
+    // fix-21 (test 13, raw-value stability): the two new kinds append LAST, after oversizedTextSkipped.
+    // RUNTIME-red today (allCases has 7, this expects 9); green appends `decryptFailure` and
+    // `secureEnclaveFallback` to NoticeKind (order is green's call, it updates this pin if it differs).
     func testNoticeKindRawValuesAreStable() {
         XCTAssertEqual(NoticeKind.allCases.map(\.rawValue),
                        ["oversizedImageSkipped", "clipboardCaptureFailed", "watchedFolderAccessLost",
                         "clipboardAccessNeeded", "screenRecordingNeeded", "settingsReset",
-                        "oversizedTextSkipped"])
+                        "oversizedTextSkipped", "decryptFailure", "secureEnclaveFallback"])
     }
 
     // fix-19 (SECURITY, CLAUDE.md §6: notices are metadata-only): a text-only clip whose every

@@ -35,17 +35,39 @@ public enum NoticeKind: String, Codable, CaseIterable, Sendable {
     /// (fix-19): the non-image twin of `oversizedImageSkipped`, kept separate so the wording
     /// never claims a text-only copy was a "Screenshot". Advisory, suppressible.
     case oversizedTextSkipped
+    /// fix-21 C1: one or more history rows failed to decrypt this pass (key mismatch, tamper, or
+    /// corruption). Advisory, suppressible, count-coalescing. New kinds append LAST (D1 raw-value
+    /// stability discipline) -- do not reorder.
+    case decryptFailure
+    /// fix-21 C2: the master key degraded from Secure Enclave to software wrapping (a signing
+    /// defect, not a user action). Advisory SEVERITY (it must not outrank a real permission notice
+    /// on the badge) but NON-suppressible via the `isSuppressible` override below: a standing
+    /// at-rest-key downgrade must not be muteable.
+    case secureEnclaveFallback
 
     public var severity: NoticeSeverity {
         switch self {
-        case .oversizedImageSkipped, .settingsReset, .oversizedTextSkipped: return .advisory
+        case .oversizedImageSkipped, .settingsReset, .oversizedTextSkipped,
+             .decryptFailure, .secureEnclaveFallback: return .advisory
         case .clipboardCaptureFailed, .watchedFolderAccessLost,
              .clipboardAccessNeeded, .screenRecordingNeeded: return .permission
         }
     }
 
-    /// Only advisory kinds can be muted. The one hard invariant of this subsystem.
-    public var isSuppressible: Bool { severity == .advisory }
+    /// Only advisory kinds can be muted -- EXCEPT `secureEnclaveFallback` (fix-21 C2): a per-kind
+    /// override, not a pure severity derivation, so a standing key-protection downgrade can never
+    /// enter `suppressedNotices`. `NoticeCenter.suppress` guards on this; `NoticeDecision
+    /// .shouldPresent` presents it even if its raw value somehow leaked into the muted set; and no
+    /// surface draws "Don't show again" because its `actions` list simply omits `.suppressAdvisory`.
+    public var isSuppressible: Bool { severity == .advisory && self != .secureEnclaveFallback }
+
+    /// Kinds whose repeated posts merge their `count` rather than replacing in place (fix-21 C1
+    /// generalizes the `.oversizedImageSkipped`-only literal `NoticeCenter.post` used to special-case).
+    /// `oversizedTextSkipped` is deliberately NOT here: its non-coalescing behavior predates this
+    /// property and changing it is not this plan's call.
+    public var coalescesCount: Bool {
+        self == .oversizedImageSkipped || self == .decryptFailure
+    }
 }
 
 /// Why a capture failed, as a fixed content-free token. A `.captureFailed` notice never carries a
@@ -89,6 +111,12 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
         /// fix-19: the text-only nothing-fits case. Same metadata-only shape as `.oversizedImage`:
         /// `limitBytes` is the cap, never the real size; `sourceApp` is a display name when known.
         case oversizedText(limitBytes: Int, sourceApp: String?)
+        /// fix-21 C1: no associated data -- the coalescing count rides `UserNotice.count`, same
+        /// shape as `.settingsReset`.
+        case decryptFailure
+        /// fix-21 C2: no associated data. There is no per-occurrence detail to carry: the condition
+        /// is a standing one, not a per-item event.
+        case secureEnclaveFallback
     }
 
     public init(kind: NoticeKind, detail: Detail, count: Int = 1) {
@@ -156,6 +184,14 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
                 .init(id: .raiseLimit, title: "Raise limit", role: .primary),
                 .init(id: .suppressAdvisory, title: "Don't show again", role: .destructive),
             ]
+        case .decryptFailure:
+            // No affirmative remedy: repair/re-key flows are fenced out of this plan (fix-21 F).
+            list = [.init(id: .suppressAdvisory, title: "Don't show again", role: .destructive)]
+        case .secureEnclaveFallback:
+            // No affirmative remedy AND no suppress action (the `storeWrite` precedent): the kind's
+            // `isSuppressible == false` makes this the only place the no-mute guarantee needs to hold,
+            // and it holds by construction -- there is nothing here to draw as "Don't show again".
+            list = []
         }
         list.append(.init(id: .later, title: "Later", role: .cancel))
         return list
@@ -200,6 +236,10 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
             return "Some settings were reset"
         case .oversizedText:
             return count > 1 ? "\(count) items not captured" : "Copy not saved"
+        case .decryptFailure:
+            return count == 1 ? "1 item can't be read" : "\(count) items can't be read"
+        case .secureEnclaveFallback:
+            return "History encryption downgraded"
         }
     }
 
@@ -229,6 +269,10 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
             let limit = Self.formatBytes(limitBytes)
             let from = sourceApp.map { " from \($0)" } ?? ""
             return "A copy\(from) was over the \(limit) capture limit and wasn't saved."
+        case .decryptFailure:
+            return "Some history items could not be decrypted. They may have been saved under a different encryption key."
+        case .secureEnclaveFallback:
+            return "CopyNest could not use this Mac's Secure Enclave to protect your clipboard history and fell back to software encryption. Verify the app is signed and installed normally to restore hardware protection."
         }
     }
 
@@ -269,6 +313,18 @@ public struct UserNotice: Identifiable, Sendable, Equatable {
 
     public static func settingsReset() -> UserNotice {
         UserNotice(kind: .settingsReset, detail: .settingsReset)
+    }
+
+    /// fix-21 C1: the count-only advisory. `count` rides the coalescing `UserNotice.count` field,
+    /// never an id or keyID (CLAUDE.md §6 metadata-only invariant).
+    public static func decryptFailure(count: Int) -> UserNotice {
+        UserNotice(kind: .decryptFailure, detail: .decryptFailure, count: count)
+    }
+
+    /// fix-21 C2/D: the non-suppressible standing-downgrade advisory. Posted at most once per
+    /// launch from `AppDelegate.bootstrap()`, gated by `secureEnclaveFallbackNoticeShouldPost`.
+    public static func secureEnclaveFallback() -> UserNotice {
+        UserNotice(kind: .secureEnclaveFallback, detail: .secureEnclaveFallback)
     }
 
     private static func formatBytes(_ bytes: Int) -> String {

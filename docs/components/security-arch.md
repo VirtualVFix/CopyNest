@@ -28,7 +28,8 @@ lives in [[storage-arch]]; this doc stops at "how the key gets into a `Symmetric
 - Sources/CopyNestCore/Security/SecureEnclaveMasterKeyStore.swift
 - Sources/CopyNestCore/Security/SecureEnclaveKeyWrap.swift
 - Sources/CopyNestCore/Security/CryptoBox.swift
-- Sources/CopyNestApp/AppDelegate.swift (`bootstrap()`, the one production `loadOrCreate()` call site)
+- Sources/CopyNestCore/Security/DecryptFailure.swift (fix-21: the pure classification taxonomy; `HistoryQuery` composes it, see [[storage-arch]])
+- Sources/CopyNestApp/AppDelegate.swift (`bootstrap()`, now the one production `loadOrCreateReporting()` call site)
 - Tests/CopyNestCoreTests/FakeKeychainItemClient.swift
 - Tests/CopyNestCoreTests/KeychainItemEngineUnitTests.swift
 - Tests/CopyNestCoreTests/KeychainClientIntegrationTests.swift
@@ -38,9 +39,12 @@ lives in [[storage-arch]]; this doc stops at "how the key gets into a `Symmetric
 - Tests/CopyNestCoreTests/MasterKeyCorruptItemTests.swift
 - Tests/CopyNestCoreTests/MasterKeyDataProtectionMigrationTests.swift
 - Tests/CopyNestCoreTests/MasterKeySecretSweepTests.swift
+- Tests/CopyNestCoreTests/MasterKeyReportingTests.swift
+- Tests/CopyNestCoreTests/MasterKeyReportingParityTests.swift
 - docs/plan/fix-20-master-key-store-hardening.md (audit findings F1-F4, F9; done-criteria)
 - docs/plan/fix-20-master-key-store-hardening-detailed.md (the decisions this doc describes)
-- docs/findings.md (the fix-20 entries, 2026-07-24)
+- docs/plan/fix-21-decrypt-failure-surfacing-detailed.md (F6, the provenance-reporting seam and the tombstone error case)
+- docs/findings.md (the fix-20 entries, 2026-07-24; the fix-21 entries, 2026-07-25)
 
 ## Layering
 
@@ -105,6 +109,9 @@ login-item autostart racing a manual launch) that section B below closes.
 | `SecureEnclaveMasterKeyStore` | `SecureEnclaveMasterKeyStore.swift` | SE-backed store: a `wrappedEngine` (migrating) plus a `rawEngine` (peek-only, so the composite raw→SE→DP migration never lets the raw coordinate migrate itself into DP first) and a `legacy` software store for the create-time fallback. |
 | `MasterKeyStoreFactory` | `MasterKeyStoreFactory.swift` | The single place production coordinates exist; `make()` implements the precedence table below. |
 | `KeyWrapping` / `SecureEnclaveKeyWrap` | `SecureEnclaveKeyWrap.swift` | ECIES wrap/unwrap seam over the permanent SE key; unchanged by fix-20. |
+| `KeyProvenance` | `MasterKeyStore.swift` | fix-21: where the master key actually came from THIS launch -- `.secureEnclave` / `.software` / `.softwareFallback(OSStatus)` -- derived from which arm of resolve/create actually ran, not inferred from the store's concrete type. |
+| `KeyStoreEvent` | `MasterKeyStore.swift` | fix-21: a metadata-only event `KeychainItemEngine.onEvent` can collect; today just `.dpMigrationDeferred(role:status:)`. |
+| `MasterKeyLoadReport` | `MasterKeyStore.swift` | fix-21: the key/keyID `loadOrCreate()` already returns, plus `provenance` and `events`. Returned by the new `loadOrCreateReporting()`, which has a protocol-extension default wrapping `loadOrCreate()`; both stores override it. |
 
 ## A. Factory precedence: committed state before the probe
 
@@ -292,6 +299,79 @@ constructs production stores freely, and a release build compiles the check out 
 `KeychainClientIntegrationTests.swift` is the one test allowed to touch a real keychain,
 under UUID-suffixed services with guarded teardown.
 
+## F. Truthful provenance and the reporting seam (fix-21)
+
+Before fix-21, `AppDelegate.bootstrap()` logged which store unwrapped the master key by
+type-checking the FACTORY's pick (`keyStore is SecureEnclaveMasterKeyStore`), not by asking
+what `loadOrCreate()` actually did. On a software-fallback launch (the SE store's create/migrate
+half degrades to `legacy.loadOrCreate()` inside its `catch`) the factory still handed back a
+`SecureEnclaveMasterKeyStore` instance, so the log line read "Master key unwrapped (Secure
+Enclave)" while the key was in fact sitting in the Keychain unwrapped, in software. Not a quiet
+gap, an affirmatively wrong signal on exactly the launch a signing regression most needs one.
+
+```mermaid
+flowchart TD
+    Boot["AppDelegate.bootstrap()"] --> Report["keyStore.loadOrCreateReporting()"]
+    Report --> Default["MasterKeyStoring extension default\n(wraps loadOrCreate(), infers provenance\nfrom concrete type, no events)"]
+    Report --> SWOverride["KeychainMasterKeyStore\n(reporting-enabled ENGINE COPY)"]
+    Report --> SEOverride["SecureEnclaveMasterKeyStore\n(reporting-enabled wrapped+raw ENGINE COPIES)"]
+
+    SWOverride --> SWProv[".software provenance\n+ dpMigrationDeferred events"]
+    SEOverride --> SESteady[".secureEnclave provenance\n(steady-state unwrap)"]
+    SEOverride --> SEFallback[".softwareFallback(status)\n(create/migrate degraded to legacy)"]
+
+    Report --> Log["appLog.info: truthful 3-arm line"]
+    Report --> Gate["secureEnclaveFallbackNoticeShouldPost(\nprovenance, isDebugBuild)"]
+    Gate -->|"release + softwareFallback"| Notice["noticeCenter.post(.secureEnclaveFallback())"]
+    Gate -->|"DEBUG, or any other provenance"| Quiet(["no post; log line still fired"])
+```
+
+- **`MasterKeyStoring.loadOrCreateReporting()`**, a protocol-extension default: calls the
+  unchanged `loadOrCreate()` and infers `.secureEnclave`/`.software` from `self`'s concrete
+  type, with no events. This is the fallback every OTHER `MasterKeyStoring` conformer gets
+  for free; production overrides it with something richer.
+- **`KeychainMasterKeyStore.loadOrCreateReporting()`** resolves/creates over a reporting-enabled
+  COPY of its `engine` (`KeychainItemEngine` is a value type, so setting `onEvent` on the copy
+  changes nothing about the plain `loadOrCreate()` path's engine); reports `.software` plus
+  whatever `KeyStoreEvent`s the engine collected.
+- **`SecureEnclaveMasterKeyStore.loadOrCreate()` now DELEGATES to `loadOrCreateReporting()`**
+  and discards the report -- one implementation, not two that could drift. The reporting call
+  wires `onEvent` on per-call copies of `wrappedEngine`/`rawEngine`, reports `.secureEnclave` on
+  both the steady-state unwrap arm and the create/migrate-then-wrap arm, and
+  `.softwareFallback(status)` when the wrap+commit half degrades to `legacy.loadOrCreateReporting()`
+  inside the existing `isSoftwareFallbackError` catch (the OSStatus rides the case; the
+  fallback-recognition predicate itself is untouched). `MasterKeyReportingParityTests` pins the
+  two entry points identical on every arm.
+- **`KeychainItemEngine.onEvent: ((KeyStoreEvent) -> Void)?`**, default nil (the engine still
+  imports no logger), plus a `role: String = "raw"` field `SecureEnclaveMasterKeyStore` sets to
+  `"wrapped"` on its wrapped engine so a report can name which coordinate stalled.
+  `migrateToDataProtection`'s existing DP-add catch fires `onEvent?(.dpMigrationDeferred(role:
+  status:))` when the fault carries a real `OSStatus` (the `-34018` steady state of every
+  unsigned `swift test`/`make run`, self-healing by lazy retry next launch); no notice, `.info`
+  log only, since a notice here would be alarm-fatigue spam in the dev loop and cry wolf in the
+  field.
+- **`AppDelegate.bootstrap()` is the only caller** that switches from `loadOrCreate()` to
+  `loadOrCreateReporting()`; it renders the truthful three-arm log line ("(Secure Enclave)" /
+  "(software)" / "(software fallback from Secure Enclave, status `<OSStatus>`)"), logs each
+  `dpMigrationDeferred` event, and gates a `NoticeKind.secureEnclaveFallback` post through the
+  pure `secureEnclaveFallbackNoticeShouldPost(provenance:isDebugBuild:)`: `#if DEBUG` at this one
+  wiring site means a release build posts strictly MORE than DEBUG (the provenance log line and
+  the notice both fire in release; DEBUG gets the log line only), satisfying rather than bending
+  the CLAUDE.md §6 no-debug-weakening rule -- the DEBUG arm silences a notice about the
+  unconditional dev-loop steady state, and no release path can turn it off. See [[notifications-arch]]
+  for the notice kind itself (advisory severity, but non-suppressible via a per-kind
+  `isSuppressible` override).
+- **Tombstone error case.** `failIfTombstoned()` and `create()`'s legacy-arm guard used to throw
+  a SYNTHESIZED `KeychainEngineError.status(errSecMissingEntitlement)` when the tombstone proved
+  committed state this process can't read -- a lying OSStatus, since the DP read never even ran.
+  Both now throw the dedicated `KeychainEngineError.tombstoned`, mapped per store
+  (`KeychainMasterKeyStore.KeyError.migratedElsewhere`, `SecureEnclaveWrapError.migratedElsewhere`)
+  so `bootstrap()`'s fail-loud catch can present a truthful message ("your history was moved to
+  protected storage by a signed install; run the signed app") instead of a fake entitlement
+  status. `isSoftwareFallbackError` deliberately does NOT match either mapped case: a tombstone
+  block must stay fail-loud, never mint a fallback key over state that is provably already
+  committed.
+
 ## Security invariants
 
 - **Committed state always outranks a live probe.** A's precedence table means a
@@ -320,6 +400,22 @@ under UUID-suffixed services with guarded teardown.
   corruption field NAME only; never key bytes, blob bytes, or lengths of key material.
 - **No entitlement changed.** `keychain-access-groups` already covers the data-protection
   keychain; nothing new was added to `CopyNest.entitlements`.
+- **Provenance is truthful, never inferred from a store's concrete type.** F's
+  `loadOrCreateReporting()` reports which arm actually ran; the old "the factory picked an SE
+  store, so it must have unwrapped via SE" inference is gone, closing a launch where a
+  software-fallback boot logged "(Secure Enclave)". SECURITY PIN: `MasterKeyReportingTests`
+  (`testSEFallbackArmReportsSoftwareFallbackProvenance`, `testSteadyStateSEArmReportsSecureEnclaveProvenance`,
+  `testSoftwareStoreReportsSoftwareProvenance`), `MasterKeyReportingParityTests` (the two entry
+  points agree on every arm), and `MasterKeyReportingTests.testProvenanceAndEventStringsCarryNoKeyMaterial`.
+- **A tombstone block is a dedicated error, never a synthesized OSStatus.** F's `.tombstoned` /
+  `.migratedElsewhere` replaces a lying `errSecMissingEntitlement` that claimed a read ran when
+  it never did; the fail-loud, never-mint behavior is unchanged, only the error shape is honest.
+  SECURITY PIN: `MasterKeyReportingTests.testTombstoneBlockThrowsDedicatedCaseNotSynthesizedStatus`.
+- **The `secureEnclaveFallback` advisory can never be muted.** A standing at-rest-key downgrade
+  is exactly what "Don't show again" must not be able to bury; `NoticeKind.isSuppressible`'s
+  per-kind override (see [[notifications-arch]]) is a one-line engine change, not a UI
+  carve-out, so every downstream consumer (`suppress`, `shouldPresent`, the actions list) honors
+  it automatically.
 
 ## Tests
 
@@ -338,8 +434,14 @@ under UUID-suffixed services with guarded teardown.
 | `MasterKeyRaceCornerTests.swift` | SE wrapped-duplicate and corrupt-winner race corners |
 | `MasterKeyLyingErrorTests.swift` | `errSecSuccess` never appears inside a thrown error, in either store |
 | `MasterKeySecretSweepTests.swift` | the CLAUDE.md §6 sentinel sweep: no key material leaks across any error path |
+| `MasterKeyReportingTests.swift` | fix-21 F: provenance per arm (SE steady-state, SE fallback, software), the DP-migration-deferred event carries role+status only, the release-vs-DEBUG post decision as a pure function, the tombstone dedicated-case throw, and the sentinel pin that provenance/event strings carry no key material |
+| `MasterKeyReportingParityTests.swift` | fix-21 F: `loadOrCreate()` and `loadOrCreateReporting()` agree on key/keyID on every arm (SE steady-state, SE migration, SE software-fallback, SE corrupt item, software steady-state, software corrupt item, software tombstone) |
 
 ---
 *Generated: 2026-07-24*
 *Based: Sources/CopyNestCore/Security/KeychainItemClient.swift, KeychainItemEngine.swift, MasterKeyStore.swift, MasterKeyStoreFactory.swift, SecureEnclaveMasterKeyStore.swift, SecureEnclaveKeyWrap.swift; docs/plan/fix-20-master-key-store-hardening-detailed.md; docs/plan/fix-20-master-key-store-hardening.md; Tests/CopyNestCoreTests/ (the fix-20 suites listed above)*
 *Prompt: Create the security-arch component doc (fix-20 master-key store hardening, docs step): the KeychainItemClient/KeychainItemEngine seam, the factory's committed-state precedence table, race-safe creation and the removal of rotate(), the data-protection-keychain migration matrix and rollback story, the corruptItem error, the test seam and production-service guard, the security invariants, and the test inventory.*
+
+*Updated: 2026-07-25*
+*Based: Sources/CopyNestCore/Security/{MasterKeyStore,KeychainItemEngine,SecureEnclaveMasterKeyStore,SecureEnclaveKeyWrap}.swift, Sources/CopyNestApp/AppDelegate.swift (bootstrap), docs/plan/fix-21-decrypt-failure-surfacing-detailed.md (sections C3-C5, D, F), Tests/CopyNestCoreTests/{MasterKeyReportingTests,MasterKeyReportingParityTests}.swift*
+*Prompt: Add fix-21 section F (truthful provenance and the reporting seam): KeyProvenance/KeyStoreEvent/MasterKeyLoadReport, loadOrCreateReporting() and its protocol-extension default, the KeychainItemEngine.onEvent/role seam and the dpMigrationDeferred event, the AppDelegate provenance-log + release-armed secureEnclaveFallback-notice wiring, and the tombstone error case replacing the synthesized errSecMissingEntitlement. New invariants and test-file rows.*

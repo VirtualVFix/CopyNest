@@ -246,6 +246,11 @@ struct HistoryRowView: View {
                 .truncationMode(.tail)
         case .image:
             imageThumbnail
+        case .unreadable:
+            Text("Can't read this item")
+                .font(.system(size: metrics.previewFontSize))
+                .foregroundStyle(.secondary)
+                .lineLimit(metrics.previewLineLimit)
         }
     }
 

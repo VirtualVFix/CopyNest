@@ -1,6 +1,6 @@
 # Fix 21 · Decrypt-failure surfacing (no more silent loss)
 
-**Track:** Fix  **Order:** 51  **Status:** Planned  **Depends on:** fix-20 (key store), feature-15 (notice engine)
+**Track:** Fix  **Order:** 51  **Status:** Done (2026-07-25; classify taxonomy + per-session ledger + unreadable row state + decryptFailure/secureEnclaveFallback notices + truthful key provenance; re-review SHIP)  **Depends on:** fix-20 (key store), feature-15 (notice engine)
 
 ## Why
 

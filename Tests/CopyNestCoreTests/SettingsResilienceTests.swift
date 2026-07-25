@@ -108,6 +108,28 @@ final class SettingsResilienceTests: XCTestCase {
                       "a legitimately-suppressible advisory kind must be kept")
     }
 
+    /// The case that proves the sanitize keys off `isSuppressible`, not off `severity == .permission`:
+    /// `secureEnclaveFallback` (fix-21 C2) has ADVISORY severity but is non-suppressible. A sanitize
+    /// keyed on severity would WRONGLY keep it; keying on `isSuppressible` drops it. A standing at-rest
+    /// key downgrade must never be muteable, so it must not survive in `suppressedNotices` even when the
+    /// blob decoded cleanly. The drop is also reported.
+    func testDecodeDropsSecureEnclaveFallbackAdvisoryButNonSuppressibleAndReports() {
+        // Guard the premise the whole test rests on: advisory severity, but non-suppressible.
+        XCTAssertEqual(NoticeKind.secureEnclaveFallback.severity, .advisory)
+        XCTAssertFalse(NoticeKind.secureEnclaveFallback.isSuppressible)
+
+        let (store, defaults, key) = makeStore()
+        defaults.set(Data(#"{"suppressedNotices":["secureEnclaveFallback","oversizedImageSkipped"]}"#.utf8), forKey: key)
+
+        let result = store.loadReporting()
+        XCTAssertFalse(result.settings.suppressedNotices.contains(NoticeKind.secureEnclaveFallback.rawValue),
+                       "an advisory-severity BUT non-suppressible kind must be sanitized out (keys off isSuppressible, not severity)")
+        XCTAssertTrue(result.settings.suppressedNotices.contains(NoticeKind.oversizedImageSkipped.rawValue),
+                      "a genuinely suppressible advisory is kept")
+        XCTAssertTrue(result.report.fields.contains("suppressedNotices.sanitized"),
+                      "dropping a non-suppressible kind is a reported sanitize event")
+    }
+
     // MARK: - Phase 2: the (settings, fallback report) seam (compile-reds until green lands the API)
     //
     // The new seam `SettingsStore.loadReporting() -> SettingsLoadResult` returns the decoded

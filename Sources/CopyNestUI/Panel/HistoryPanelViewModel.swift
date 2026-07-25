@@ -1121,6 +1121,10 @@ public enum RowDisplayText: Equatable {
     /// pane reads them from `ItemDetail.body`, the row loads a thumbnail asynchronously),
     /// so the marker stays cheap to compare and the mask decision stays the one gate.
     case image
+    /// fix-21 E2: this row's preview-path decrypt failed. Rendered as a neutral caption ("Can't
+    /// read this item"), never bullets (it is not a secret) and never blank (that would hide the
+    /// failure, the F5 defect this exists to close).
+    case unreadable
 }
 
 /// The single mask gate shared by the list row and the strip cell, so neither can
@@ -1149,6 +1153,11 @@ public func maskedDisplay(
     }
     if row.redacted || row.primaryType == .credential {
         return .masked(secretMaskSpec(charCount: row.charCount, fragments: fragments))
+    }
+    // fix-21 E2: a broken row's caption, before the empty-text branch (a genuine empty copy is
+    // NOT unreadable) and before the image branch (a broken row is never mistaken for a photo).
+    if row.unreadable {
+        return .unreadable
     }
     // An unmasked image row shows a thumbnail instead of "(empty)". Reached only after the
     // recording/reveal/credential branches above, so a secret image never lands here.

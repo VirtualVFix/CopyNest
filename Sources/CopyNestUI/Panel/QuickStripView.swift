@@ -144,6 +144,11 @@ private struct StripCell: View {
                 .truncationMode(.tail)
         case .image:
             imageThumbnail
+        case .unreadable:
+            Text("Can't read this item")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
         }
     }
 

@@ -102,6 +102,10 @@ final class NoticeActionStyleTests: XCTestCase {
             return .settingsReset()
         case .oversizedTextSkipped:
             return .oversizedText(limitBytes: 64)
+        case .decryptFailure:
+            return .decryptFailure(count: 1)
+        case .secureEnclaveFallback:
+            return .secureEnclaveFallback()
         }
     }
 }

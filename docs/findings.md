@@ -935,3 +935,215 @@ existed to protect. Every fix in this entry is a "never mint / never fork a seco
 tightening; none weakens an existing pin except the two explicitly flipped (the LOW-5 test
 above) or extended (the crash-convergence test now also asserting tombstone repair) as part
 of this same pass.
+
+### fix-21's light plan cited a log line that no longer existed; the shipped line it was standing in for was actively wrong, not just missing (2026-07-25)
+
+The light plan (`docs/plan/fix-21-decrypt-failure-surfacing.md`) framed F6 as "promote a quiet
+info log line to a notice," citing `SecureEnclaveMasterKeyStore.swift:64-68` for the line and
+`AppDelegate.swift:169` for where it should become a notice. Verifying against HEAD at
+detailing time found both citations stale, in a way that changed the shape of the fix, not
+just its line numbers. Post-fix-20 the SE store's software-fallback arm logs NOTHING at all
+(the citation's source line is gone); the `AppDelegate` line that WOULD have been the natural
+promotion target moved to `:234-236` and now reads `keyStore is SecureEnclaveMasterKeyStore ?
+"Master key unwrapped (Secure Enclave)" : "... (software)"` -- a check against the FACTORY's
+pick, not against what `loadOrCreate()` actually did. Because the factory still returns a
+`SecureEnclaveMasterKeyStore` instance on a launch whose create/migrate half degraded to the
+legacy software store inside its own `catch`, that launch logs "(Secure Enclave)" while the
+key sits in the Keychain unwrapped. Not a quiet gap the light plan could promote; an
+affirmatively wrong signal on exactly the launch a signing regression most needs a truthful
+one. The detailed plan's fix (C3/C4/F6) is therefore "build a provenance signal that doesn't
+exist today" (`MasterKeyStoring.loadOrCreateReporting()` returning a `KeyProvenance` derived
+from which arm actually ran), not "wire an existing line to the notice center."
+
+Lesson for future detailing passes: when a light plan cites a specific log line as a
+promotion target, re-verify the line exists AND says something true before designing around
+it -- a moved-and-now-wrong line needs a different fix than a moved-and-still-right one.
+
+Files: `Sources/CopyNestCore/Security/{MasterKeyStore,SecureEnclaveMasterKeyStore}.swift`,
+`Sources/CopyNestApp/AppDelegate.swift` (`bootstrap()`), `docs/plan/fix-21-decrypt-failure-surfacing.md`
+(the light plan's F6), `docs/plan/fix-21-decrypt-failure-surfacing-detailed.md` ("Current state"
+section, stale-premise item 3).
+
+Security: informational, but the underlying shipped behavior (before this fix) was actively
+misleading, not merely silent -- worth flagging distinctly from an ordinary missing-log gap.
+
+### CryptoKit AES-GCM error shapes, empirically probed: only the stored key_id separates a wrong-key open from tamper (2026-07-25)
+
+fix-21 needed to know exactly which `CryptoKitError` cases a corrupted `AES.GCM.SealedBox`
+open can throw, to build a taxonomy that never claims more than the primitive can prove. A
+probe compiled and run this session against real CryptoKit (macOS host) found:
+
+- Wrong key, tampered ciphertext byte, tampered tag byte, wrong AAD, and right-length random
+  garbage ALL throw the exact same `CryptoKitError.authenticationFailure`. GCM's authentication
+  tag cannot distinguish "opened with the wrong key" from "opened with the right key but the
+  bytes were altered" -- by design, an AEAD tag proves integrity-under-a-key, not which key was
+  used. The `key_id` column CopyNest already stores per row is the ONLY available signal that
+  can separate the two cases, and even that only when the row's `key_id` disagrees with the
+  active key; two rows sealed under DIFFERENT foreign keys, opened with the current key, both
+  throw the identical error.
+- A truncated or empty nonce throws `CryptoKitError.incorrectParameterSize` at
+  `AES.GCM.Nonce(data:)` construction time, before any AES work runs; a wrong-length tag throws
+  the same error at `AES.GCM.SealedBox(nonce:ciphertext:tag:)` construction. Both fire inside
+  `CryptoBox.open` ahead of the actual `AES.GCM.open` call.
+- `AES.GCM.SealedBox(combined:)` (the single-blob nonce+ciphertext+tag format) is not
+  CopyNest's storage shape at all -- the `payloads` table stores `ciphertext`/`nonce`/`tag` as
+  three separate columns -- so the "truncated combined blob" failure mode some other clipboard
+  managers guard against doesn't apply here; the equivalent corruption surfaces as a per-field
+  length mismatch, covered by the `incorrectParameterSize` case above.
+- Empty ciphertext with a structurally valid (16-byte) tag is LEGAL GCM: an empty plaintext
+  seals and opens without error. It is not a corruption signal and must not be classified as
+  one.
+
+This is why `DecryptFailureClass` has exactly three cases (`keyMismatch` needs the `key_id`
+comparison to exist; `authFailure` is everything else `authenticationFailure` covers;
+`corruptPayload` is the structural-shape family) rather than a finer breakdown a naive reading
+of "detect tamper vs wrong-key" might suggest is possible from the error alone.
+
+Files: `Sources/CopyNestCore/Security/{DecryptFailure,CryptoBox}.swift`,
+`Tests/CopyNestCoreTests/DecryptFailureClassifierTests.swift`
+(`testClassifyMatrixAcrossErrorShapesAndKeyIDs`), `docs/plan/fix-21-decrypt-failure-surfacing-detailed.md`
+("Current state," the empirical CryptoKit error shapes bullet).
+
+Security: informational, foundational to a correct taxonomy -- classifying finer than the
+primitive can prove would have been an over-claim (`docs/design.md` and `CLAUDE.md §6`'s
+"never invent an API or a guarantee" spirit applied to a crypto claim specifically).
+
+### A real Swift/GRDB segfault, bisected and reverted: don't wrap `dbQueue.read` in a generic tracking helper (2026-07-25)
+
+While simplifying fix-21's per-pass event-collection code (five near-identical `dbQueue.read {
+... } ; reportFailures(...)` blocks across `recent`/`pasteRequest`/`fullPreview`/`imagePayload`/
+`indexableEntries`/`revealContentBypassingMask`), an attempt to fold the repeated shape into one
+generic helper -- roughly `func tracked<T>(_ body: (Database, inout [DecryptFailureEvent], inout
+Set<UUID>) throws -> T) async throws -> T` wrapping the `dbQueue.read` call and the
+`reportFailures` call together -- produced a real SEGFAULT in the test process, reproducible
+across multiple runs, not a Swift-level compile error or a logic bug. Bisected by reverting the
+generic wrapper back to the five explicit call sites (each with its own local `passEvents`/
+`passStaleKeyIDs` and its own `dbQueue.read { ... }` block), which built and ran clean. Not
+pursued further this session: the crash is in the GRDB/Swift-concurrency interaction around a
+generic closure capturing `inout` collections across an `actor`-isolated `async` boundary, and
+diagnosing the exact trigger (a generic-specialization + inout-capture + actor-hop combination)
+was out of scope for a simplify pass.
+
+**If this is retried**, use a different construction than a generic function taking `inout`
+parameters across the `dbQueue.read` closure boundary -- e.g. a small non-generic struct
+collector passed by reference semantics (a class), or accepting the five-site duplication as
+the safer shape -- and add a minimal crash-repro regression check (a dedicated small test that
+exercises the exact generic-wrapper shape) before trusting a refactor in this area again. The
+duplication that shipped instead is intentional, not an oversight: five call sites with the
+same three-line pattern, not a shared generic that segfaults.
+
+Files: `Sources/CopyNestCore/Storage/HistoryQuery.swift` (the five `dbQueue.read` call sites,
+kept explicit), `docs/plan/fix-21-decrypt-failure-surfacing-detailed.md` (step G7, the simplify
+pass).
+
+Security: none directly (a build-time/test-time crash, not a shipped behavior change), but
+recorded so a future refactor attempt doesn't waste time rediscovering the same crash from
+scratch, and doesn't accidentally ship a segfault-prone construction in a security-critical
+read path.
+
+### fix-21's decided semantics, recorded so they aren't relitigated as bugs (2026-07-25)
+
+Four judgment calls from the detailed plan, worth a single dated entry since each is a
+deliberate decision rather than an oversight:
+
+- **A `NULL`/absent `key_id` classifies as `authFailure`, never `keyMismatch`.**
+  `DecryptFailureClass.classify` only returns `.keyMismatch` when `rowKeyID != nil &&
+  rowKeyID != activeKeyID`; a row with no readable `key_id` (shouldn't happen post-fix-20, since
+  the column is `NOT NULL`, but `HistoryQuery` falls back to `crypto.keyID` when the string
+  fails to parse) can never be positively claimed a mismatch on absent evidence -- the taxonomy
+  never over-claims what it can't prove.
+- **A fresh `HistoryQuery` instance (a restart) re-notifies for a still-broken row.** The
+  `DecryptFailureLedger` is per-instance, in-memory, not persisted. This is deliberate, not a
+  missed opportunity to add a `suppressedNotices`-style mute: a persisted "already complained
+  about this broken row" would let one launch's dismissal hide a growing corruption problem
+  silently across months, the wrong direction for a security signal. A user who wants quiet
+  already has the ordinary "Don't show again" on the coalescing `decryptFailure` advisory itself
+  (which persists); the per-session ledger only controls how OFTEN a still-broken row re-earns a
+  place in that count, not whether the advisory can be muted.
+- **An anomaly-only pass (only `staleKeyIDMetadata`, no failure events) never posts a notice.**
+  `DecryptFailureSummary.build` returns nil only when BOTH `newEvents` and `newStaleKeyIDs` are
+  empty -- so a stale-key-id-only pass DOES build a summary and DOES reach the sink, but
+  `AppDelegate`'s wiring only posts `.decryptFailure` `if summary.newRowCount > 0`, which is
+  zero for an anomaly-only pass. The `appLog.error` line still fires either way (it renders
+  `staleKeyIDMetadata` alongside the per-class counts), so the anomaly is never silent, just
+  never a user-facing card, since a decrypt that SUCCEEDED needs no user attention.
+- **`DetailPaneView`'s `.unreadable` switch arm is deliberately unreachable in production.**
+  `RowDisplayText` is an exhaustive enum shared by every row-rendering surface, so the detail
+  pane's switch needs an `.unreadable` case to compile, but `fullPreview`'s `ItemDetail.Body`
+  has no unreadable case (a broken non-secret row's body degrades to `.text("")` instead) --
+  E3's accepted residual. The arm exists as dead code with a comment explaining why, not a bug
+  to chase; a dedicated detail-pane treatment is deferred to a later UI plan.
+
+Files: `Sources/CopyNestCore/Security/DecryptFailure.swift` (`classify`, `DecryptFailureLedger`,
+`DecryptFailureSummary.build`), `Sources/CopyNestApp/AppDelegate.swift` (the `setFailureSink`
+wiring), `Sources/CopyNestUI/Panel/DetailPaneView.swift` (the `.unreadable` arm),
+`docs/plan/fix-21-decrypt-failure-surfacing-detailed.md` (sections A, B, E).
+
+Security: informational. Each is a deliberate scope decision weighed against "never over-claim,
+never persist a mute of a security signal, never let visibility silently become gating" --
+recorded so a future audit doesn't re-flag them as unaddressed findings.
+
+### The stored `key_id` column is forgeable: an attacker with DB write access can relabel a tamper as a mismatch (2026-07-25)
+
+`DecryptFailureClass.classify` (fix-21 section A) reads the row's `key_id` column to tell
+`.keyMismatch` (sealed under a different key: benign, e.g. a restored database) apart from
+`.authFailure` (the ciphertext or tag was altered under a key that still matches: the tamper
+signal the AAD exists to catch). But `key_id` is a PLAIN, unauthenticated column --
+`CryptoBox`'s AAD covers only `itemID + uti` (`HistoryQuery`'s `aad` construction at every
+seal/open call site), never `key_id` -- so anyone with write access to the SQLite file can flip
+a row's `key_id` to a foreign UUID and turn a genuine `.authFailure` (evidence of tampering)
+into the strictly more reassuring `.keyMismatch` story (evidence of nothing worse than an old
+key). The `key_id` comparison never gates the decrypt itself (section A2), so this downgrade
+changes only which class label and log line a tamper gets, never whether the row opens.
+
+Accepted within the existing threat model: an attacker with DB write access is already outside
+what fix-20 defends against (its guarantee is "never mint a duplicate key over committed
+state," not "the DB file is tamper-evident to a local attacker with disk access"), and `key_id`
+was already unauthenticated metadata before fix-21 -- unread by any prior code path. fix-21
+reads it back for the first time; it does not change its trust level. Same acceptance as
+fix-20's tombstone-keyID residual (above, 2026-07-24: "The tombstone discloses that a
+DP-migrated key exists, plus its keyID... not a secret"). The systemic fix is full-database
+encryption (SQLCipher, the tracked feature-10 follow-up already named in `CLAUDE.md` §6 and
+`docs/components/storage-arch.md`), which would make the entire `items` table -- `key_id`
+included -- unreadable and unwritable without the database key.
+
+Files: `Sources/CopyNestCore/Security/DecryptFailure.swift` (`DecryptFailureClass.classify`),
+`Sources/CopyNestCore/Storage/HistoryQuery.swift` (the `aad` construction),
+`docs/components/storage-arch.md` (accepted residuals),
+`docs/plan/fix-21-decrypt-failure-surfacing-detailed.md` (section A).
+
+Security: informational, accepted residual. Requires DB write access, already outside the
+threat model fix-20 defends (see the tombstone-keyID residual above); recorded so a future
+audit doesn't re-flag it as an unaddressed finding rather than a known, scoped one.
+
+### Three narrow spots from the Fable review of fix-21, noted rather than built (2026-07-25)
+
+Cheap enough to fix outright were folded into this pass; these three are shape-narrowing or
+stringly-typed nits with no attached security cost, so they're recorded here rather than
+churning code for them:
+
+- **`KeychainItemEngine.onEvent` fires only for a `KeychainClientError.status` fault**, narrower
+  than plan section C3's general "a log line on the DP-add failure path" promise.
+  `migrateToDataProtection`'s catch only calls `onEvent?(.dpMigrationDeferred(...))` when the
+  caught error pattern-matches `KeychainClientError.status(let status)`; `SystemKeychainItemClient
+  .add` always throws exactly that case (verified), so this is not reachable in production, but
+  the `KeychainItemClient` protocol's `add` is untyped `throws`, so a future conforming client
+  that throws a different error type would silently lose the deferred-migration event with no
+  compiler signal.
+- **`LogsViewModel.reconstruct`'s `.decryptFailure` case returns `count: 1`**, a placeholder that
+  follows the same precedent as the existing `.oversizedImage(limitBytes: 0)`/`.oversizedText
+  (limitBytes: 0)` cases: the historical-thread reconstruction only needs the notice's action list
+  and icon (the row's own message line already renders from the stored log-entry metadata
+  string), so the synthesized value is never actually displayed or dispatched.
+- **`KeychainItemEngine.role` stays a plain `String`** (`"raw"`/`"wrapped"`), not a typed enum.
+  Two call sites set it as a literal; a typo would compile and silently mislabel a
+  `dpMigrationDeferred` event's role field.
+
+Files: `Sources/CopyNestCore/Security/KeychainItemEngine.swift` (`onEvent`, `role`,
+`migrateToDataProtection`), `Sources/CopyNestCore/Security/KeychainItemClient.swift`
+(`SystemKeychainItemClient.add`), `Sources/CopyNestUI/Settings/LogsViewModel.swift`
+(`reconstruct`), `docs/plan/fix-21-decrypt-failure-surfacing-detailed.md` (section C3).
+
+Security: informational, no attached risk today (each is either unreachable with the current
+concrete client or cosmetic); recorded so a future pass doesn't rediscover them as unaddressed
+findings.

@@ -298,6 +298,8 @@ public final class LogsViewModel: ObservableObject {
         case .screenRecordingNeeded:  return .screenRecordingNeeded()
         case .settingsReset:          return .settingsReset()
         case .oversizedTextSkipped:   return .oversizedText(limitBytes: 0)
+        case .decryptFailure:         return .decryptFailure(count: 1)
+        case .secureEnclaveFallback:  return .secureEnclaveFallback()
         }
     }
 

@@ -84,8 +84,18 @@ final class MasterKeyMigrationFailureTests: XCTestCase {
         // arm never even calls fetch, no fetch status needs scripting -- presence alone drives this.
         client.overridePresence(.absent, wrappedCoords, domain: .dataProtection)
 
+        // fix-21 test 21 flip: the .absent tombstone path (`failIfTombstoned`) synthesizes
+        // errSecMissingEntitlement today; green routes it to the dedicated tombstone case. Fail-loud +
+        // no-mint stay TRUE; only the error shape changes.
         XCTAssertThrowsError(try seStore().loadOrCreate(),
-                             "an unsigned run over a fresh DP-created install must fail loud even when DP reports .absent")
+                             "an unsigned run over a fresh DP-created install must fail loud even when DP reports .absent") { error in
+            if case SecureEnclaveWrapError.keychain(errSecMissingEntitlement) = error {
+                XCTFail("tombstone block threw synthesized keychain(errSecMissingEntitlement); a tombstone is not an OS status")
+            }
+            guard case SecureEnclaveWrapError.migratedElsewhere = error else {
+                return XCTFail("expected SecureEnclaveWrapError.migratedElsewhere, got \(error)")
+            }
+        }
         XCTAssertNil(client.peekAny(rawCoords), "the unsigned run mints no software key over the DP item")
         XCTAssertEqual(client.ops(.add).count, addsBefore, "no new item is added on the failed unsigned run")
     }

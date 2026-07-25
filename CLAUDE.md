@@ -259,6 +259,20 @@ managers don't capture it.
   `corruptItem` naming the field shape and is never treated as absent, never minted over.
   Detail: `docs/components/security-arch.md`. Full-database encryption (SQLCipher), which
   would also cover the metadata columns, is a tracked follow-up.
+- **Decrypt failures surface, never leak (fix-21).** A read that fails to open stays
+  fail-soft (the row lists, paste no-ops) but is no longer silent: `DecryptFailureClass
+  .classify` names it `keyMismatch`/`authFailure`/`corruptPayload`. The two channels carry
+  different amounts of the same metadata, by design: the log line (`appLog.error`,
+  unmuteable, the audit trail) carries the class counts, up to 5 item ids, and the distinct
+  mismatch `key_id`s involved; the notice (`NoticeKind.decryptFailure`, suppressible)
+  carries the count alone, no ids and no `key_id`s. Neither channel ever carries plaintext,
+  ciphertext, or a length. A broken row renders inline as "Can't read this item," never
+  masked, never silently absent. The Secure Enclave software-fallback advisory
+  (`NoticeKind.secureEnclaveFallback`) is the first notice kind that can never be muted
+  (`isSuppressible == false`, a per-kind override on an otherwise-advisory kind), because a
+  standing at-rest-key downgrade must stay visible. A tombstoned (already-migrated-elsewhere)
+  Keychain item now throws a dedicated error instead of a synthesized OSStatus. Detail:
+  `docs/components/security-arch.md`, `docs/components/storage-arch.md`.
 - **Concealed-by-default mindset.** Provide a per-app/per-source ignore list and
   auto-expiry for stored items; default to conservative retention.
 - **PII tagging is tag-only, never redaction (feature-08, shipped).** The classifier's

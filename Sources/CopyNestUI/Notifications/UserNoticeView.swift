@@ -21,6 +21,8 @@ extension UserNotice {
         case .screenRecordingNeeded: return "record.circle.fill"
         case .settingsReset: return "arrow.counterclockwise.circle.fill"
         case .oversizedTextSkipped: return "exclamationmark.triangle.fill"
+        case .decryptFailure: return "lock.trianglebadge.exclamationmark.fill"
+        case .secureEnclaveFallback: return "lock.slash.fill"
         }
     }
 

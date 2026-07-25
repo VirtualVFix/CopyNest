@@ -151,8 +151,21 @@ final class MasterKeyDataProtectionMigrationTests: XCTestCase {
         client.seed(KeyItemRecord(value: MasterKeyFixture.keyIDGeneric, generic: MasterKeyFixture.keyIDGeneric),
                     tombstone(for: wrappedCoords), domain: .legacyFile)
 
+        // fix-21 test 21 flip: the .absent tombstone path (`failIfTombstoned`) synthesizes
+        // errSecMissingEntitlement today, a lying OSStatus (the read never even ran). Green routes it
+        // to the dedicated tombstone case, mapped to SecureEnclaveWrapError.migratedElsewhere. The
+        // fail-loud + no-mint pins below stay TRUE across the flip; only the error SHAPE changes.
         XCTAssertThrowsError(try seStore().loadOrCreate(),
-                             "committed state this process cannot read must fail loud even when DP reports .absent")
+                             "committed state this process cannot read must fail loud even when DP reports .absent") { error in
+            // Runnable-red-safe half: no synthesized -34018 may ride the thrown error.
+            if case SecureEnclaveWrapError.keychain(errSecMissingEntitlement) = error {
+                XCTFail("tombstone block threw synthesized keychain(errSecMissingEntitlement); a tombstone is not an OS status")
+            }
+            // Compile-fail half (green adds the case): the tombstone throws its own dedicated error.
+            guard case SecureEnclaveWrapError.migratedElsewhere = error else {
+                return XCTFail("expected SecureEnclaveWrapError.migratedElsewhere, got \(error)")
+            }
+        }
         XCTAssertTrue(client.addedServices.isEmpty, "no fresh key minted on a migrated machine")
     }
 
