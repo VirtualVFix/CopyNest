@@ -43,7 +43,7 @@ public final class PanelWindow: NSPanel {
         // .canJoinAllSpaces.
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         // §6.5: excluded from screen capture; the debug-only opt-in flips to .readOnly.
-        self.sharingType = ScreenCapturePolicy.allowsCaptureOfProtectedWindows ? .readOnly : .none
+        ScreenCaptureExclusion.apply(to: self)
 
         let hosting = NSHostingView(rootView: rootView)
         hosting.translatesAutoresizingMaskIntoConstraints = false

@@ -138,7 +138,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
     private func configurePopover() {
         popover.behavior = .transient           // click-outside dismisses, like a menu
-        popover.delegate = self                 // for the sharingType set on show (decision 1)
+        popover.delegate = self                 // popoverDidShow backstops the exclusion viewWillAppear already applied (decision 1)
         // contentViewController set/refreshed on each open from the current model.
     }
 
@@ -177,7 +177,10 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     private func makeContentController() -> NSViewController {
-        NSHostingController(
+        // fix-22: a plain NSHostingController only gets a window at `popoverDidShow`, one frame
+        // after the popover is already on screen. This subclass applies the SAME exclusion at
+        // `viewWillAppear`, ahead of that -- the earliest point the view's window is reachable.
+        ScreenCaptureExcludedHostingController(
             rootView: MenuBarPopoverContent(
                 model: popoverModel,
                 onAction: { [weak self] action in
@@ -202,14 +205,15 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         )
     }
 
-    /// NSPopoverDelegate: the content window exists once shown, so set its sharingType HERE.
-    /// The popover shows clipboard content, so it gets the SAME screen-capture exclusion as the
-    /// panel, through the SAME ScreenCapturePolicy (release = .none, debug opt-in = .readOnly).
-    /// Never hard-code .none here: the debug automation path must be able to screenshot it.
+    /// NSPopoverDelegate: the content window exists once shown, so set its sharingType HERE too
+    /// (belt-and-suspenders alongside `ScreenCaptureExcludedHostingController`'s earlier
+    /// `viewWillAppear` application below -- redundant application is harmless). The popover shows
+    /// clipboard content, so it gets the SAME exclusion as the panel, through the SAME choke point
+    /// (`ScreenCaptureExclusion`, release = .none, debug opt-in = .readOnly). Never hard-code .none
+    /// here: the debug automation path must be able to screenshot it.
     public func popoverDidShow(_ notification: Notification) {
         let window = popover.contentViewController?.view.window
-        window?.sharingType =
-            ScreenCapturePolicy.allowsCaptureOfProtectedWindows ? .readOnly : .none
+        if let window { ScreenCaptureExclusion.apply(to: window) }
         // Make the popover key now that its window exists: gives keyboard focus on open and lets
         // the transient behavior dismiss it on an outside click (see showPopover's activate call).
         window?.makeKey()
@@ -437,6 +441,19 @@ final class ClosureMenuItem: NSMenuItem {
 
     @MainActor @objc private func invoke() {
         handler()
+    }
+}
+
+/// fix-22: applies `ScreenCaptureExclusion` at `viewWillAppear`, ahead of `popoverDidShow`'s
+/// notification (which only fires once the popover is already on screen for a frame). Generic
+/// over `Content` purely to host `MenuBarPopoverContent` without a type-erased rootView.
+@MainActor
+private final class ScreenCaptureExcludedHostingController<Content: View>: NSHostingController<Content> {
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        if let window = view.window {
+            ScreenCaptureExclusion.apply(to: window)
+        }
     }
 }
 #endif

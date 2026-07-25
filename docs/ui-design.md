@@ -202,9 +202,13 @@ instead of being a dead second Lock. The panel itself still uses ⌥⌘V.
 
 **Security:** the popover lists the most recent clips (clipboard content on a new
 on-screen surface), so its backing window is screen-capture-excluded exactly like
-the panel: `popoverDidShow` sets `sharingType` from
-`ScreenCapturePolicy.allowsCaptureOfProtectedWindows` (release `.none`, the only
-flip is the `#if DEBUG` automation opt-in), never a hard-coded literal. Each row's
+the panel, through the one `ScreenCaptureExclusion` choke point (`CopyNestUI`,
+fix-22): a hosting-controller `viewWillAppear` override applies it as soon as the
+popover's window exists, ahead of the `popoverDidShow` notification that used to be
+the only application point (still fires too, as a harmless backstop). Both derive
+from `ScreenCapturePolicy.allowsCaptureOfProtectedWindows` (release `.none`, the
+only flip is the `#if DEBUG` automation opt-in), never a hard-coded literal. Detail:
+[[screen-capture-exclusion-arch]]. Each row's
 preview routes through the shared `maskedDisplay` gate (a credential or a live
 recording masks to `•` bullets, no new decrypt path); fix-10 made this mask
 trustworthy in a popover-only session too: `AppDelegate` calls the detector's

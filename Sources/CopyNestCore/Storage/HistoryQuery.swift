@@ -219,6 +219,16 @@ public actor HistoryQuery: RevealBypassing {
     /// it. Binds one argument: `PasteboardUTI.ocrText`.
     private static let publicPayloadCondition = "uti <> ?"
 
+    /// fix-22: escapes a search needle for a `LIKE ... ESCAPE '\'` clause so `%`/`_` match
+    /// literally instead of acting as SQL wildcards. Backslash MUST be escaped first -- escaping
+    /// it after `%`/`_` would double-escape the backslashes those two just introduced.
+    static func escapeLikeNeedle(_ needle: String) -> String {
+        needle
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+    }
+
     public func recent(
         limit: Int = 200,
         filter: PrimaryType? = nil,
@@ -245,8 +255,10 @@ public actor HistoryQuery: RevealBypassing {
             if let needle = search?.trimmingCharacters(in: .whitespacesAndNewlines), !needle.isEmpty {
                 // v0.1 SQL search scope: metadata only (app/bundle). Content search runs in the
                 // view-model as a substring match over the decrypted preview; FTS5 is feature-03.
-                conditions.append("(source_app_name LIKE ? OR source_bundle_id LIKE ?)")
-                let like = "%\(needle)%"
+                // fix-22: without ESCAPE, a literal `%`/`_` in the needle acts as a SQL wildcard
+                // against these columns instead of matching literally.
+                conditions.append("(source_app_name LIKE ? ESCAPE '\\' OR source_bundle_id LIKE ? ESCAPE '\\')")
+                let like = "%\(Self.escapeLikeNeedle(needle))%"
                 args.append(like)
                 args.append(like)
             }

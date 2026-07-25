@@ -7,7 +7,7 @@
 > [[paste-delivery-arch]]: the self-write skip (`PasteboardPoller.beginSelfWrite`/`endSelfWrite`) that keeps CopyNest's own paste from re-entering this pipeline
 > [[notifications-arch]]: the `.storeWriteFailed`/`clipboardCaptureFailed` notice a capture failure posts, and the `oversizedTextSkipped` kind the fix-19 policy below posts
 > [[settings-arch]]: the `categoryTTLs` backfill guarantee behind the credential-TTL read below, and the per-field decode resilience that makes the "absent key" fallback arm unreachable in practice
-> [[findings]]: the fix-19 empty-refs ordering decision and the ui-12 gate-divergence finding it surfaced
+> [[findings]]: the fix-19 empty-refs ordering decision and the ui-12 gate-divergence finding it surfaced; the fix-22 level-triggered disable-recheck writeup and the os_log allowlist decision
 
 **Big docs**:
 
@@ -36,9 +36,13 @@ detailed in the linked docs above.
 - Sources/CopyNestCore/Models/Settings.swift (`categoryTTLs`, `TTLOption.ttl()`)
 - Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift
 - Tests/CopyNestCoreTests/FingerprintV2Tests.swift
+- Tests/CopyNestCoreTests/CaptureCoordinatorLogRedactionTests.swift (fix-22)
+- Tests/CopyNestCoreTests/ScreenshotWatcherSizeGateTests.swift (fix-22)
+- Tests/CopyNestCoreTests/ScreenshotWatcherDisableTests.swift (fix-22)
 - docs/plan/fix-16-dedupe-bump-correctness.md, docs/plan/fix-16-dedupe-bump-correctness-detailed.md
 - docs/plan/fix-13-capture-single-read-toctou.md (the pinned-`changeCount` read discipline this pipeline builds on)
 - docs/plan/fix-14-deny-list-source-attribution.md (the declared-source deny check + attribution)
+- docs/plan/fix-22-low-priority-hardening.md (audit items 2-3, done-criteria)
 
 ## The pipeline (`handle()`)
 
@@ -107,6 +111,50 @@ succeeded.
 Both enums are metadata only (a case name + the UTI type list); no clipboard content is
 ever part of a skip or failure signal, matching CLAUDE.md §6's no-content-in-telemetry
 rule.
+
+## os_log UTI allowlist: count plus known-only (fix-22)
+
+The type list itself is metadata, but it is metadata a third party partly controls:
+any app can register a custom reverse-DNS UTI, and a crafted one can embed an
+identifying value (a token, a UUID, a path fragment). Before fix-22, `noteSkip`/
+`noteFailure`'s `os.Logger` lines interpolated the full `types.joined(separator: ",")`
+with `privacy: .public`, so a custom UTI rode straight into the unified log --
+readable by anyone with `log show` access to the device, not just CopyNest. The
+metadata-only app-log path (`LogMessage.skip`) already omitted types entirely; os_log
+had not been brought in line with it.
+
+```swift
+struct LoggableTypes: Equatable, Sendable {
+    let count: Int
+    let known: [String]
+}
+
+static func loggableTypes(_ types: [String]) -> LoggableTypes {
+    LoggableTypes(count: types.count, known: types.filter { knownLoggableUTIs.contains($0) })
+}
+```
+
+`knownLoggableUTIs` is a `Set<String>` seeded with the `PasteboardUTI` constants
+(`utf8PlainText`, `rtf`, `html`, `png`, `tiff`, `fileURL`, `url`, and the
+CopyNest-internal `ocrText`), every `PasteboardMarker` raw value (the
+nspasteboard.org convention strings), and four image-UTI literals CopyNest itself
+synthesizes in `ScreenshotWatcher.uti(forExtension:)` (`public.jpeg`,
+`public.heic`, `com.compuserve.gif`, `public.image`; literals because no
+`PasteboardUTI` constants exist for them, pinned by
+`testScreenshotSynthesizedImageUTIsPassAllowlist`). The match is **exact**: a superstring, a
+prefix, a case variant, or a whitespace-padded form of a known UTI is not a known
+UTI, so a crafted string that merely resembles a public type (`"PUBLIC.PNG"`,
+`"public.png "`, `"public.pn"`) still counts toward `count` but is never named.
+Pinned by `testNearMissStringsAreNeverNamed`. `known` is a plain `filter` over
+`types`, so it preserves advertised order and duplicates -- `count` is always
+`types.count`, by construction, never a deduped or reordered figure.
+
+Both `noteSkip` and `noteFailure` now render `count=\(loggable.count) known=
+\(loggable.known.joined(separator: ","))` instead of the raw joined list. A
+third-party/custom UTI is always counted, never named, in either line; a security
+audit reading the unified log learns "5 types, 2 of them public.png/public.tiff"
+never the literal third-party string. `LogMessage.skip` (the app-log path) is
+unchanged -- it already carried no types.
 
 ## Oversized-sibling policy: accumulate and continue, not abort (fix-19)
 
@@ -311,6 +359,67 @@ the window. `updateSettings` can still land DURING `insertOrBump`'s own `await`,
 that in-flight-write-vs-style-switch race is unchanged from before fix-16 and stays
 covered by fix-26's launch reconcile (`SecretMaskPolicy.reconcileStoredFragmentsAtLaunch`).
 
+## `ScreenshotWatcher`: folder-watch ingest gates
+
+`ScreenshotWatcher` is a separate actor from `CaptureCoordinator` (it feeds it: a
+qualifying file becomes an `InMemoryPasteboardSnapshot` handed to
+`coordinator.handle(...)`), but it shares the same "gate before you do the expensive
+or irreversible thing" discipline. `docs/design.md` §0.5 covers the pause/resume
+consent-boundary story end to end; this section covers the two fix-22 gates that sit
+inside its one FSEvents-triggered `ingest(fileURL:folder:)` call.
+
+```mermaid
+flowchart TD
+    A["handleEvent: new file(s) seen"] --> B["awaitStableSize (250ms poll,\nreads the file's ATTRIBUTE size twice)"]
+    B --> C{"isPaused OR capture\ndisabled since?"}
+    C -->|"yes"| S1["abort -- no read, no store\n(fix-15/fix-22 shared recheck)"]
+    C -->|"no"| D["shouldReadBytes(attributeSize, maxImageBytes)\n(fix-22, no I/O)"]
+    D -->|"over cap"| S2["skip .oversizedImage -- Data(contentsOf:) never called"]
+    D -->|"in bounds or attribute unreadable"| E["Data(contentsOf:) (the actual read)"]
+    E --> F{"data.count > maxImageBytes ?\n(post-read backstop)"}
+    F -->|"yes"| S2
+    F -->|"no"| G["coordinator.handle(snapshot: ...)"]
+```
+
+**Size-gate before read (fix-22 item 3a).** Before this fix, `ingest` called
+`Data(contentsOf: fileURL)` and only THEN compared `data.count` to
+`settings.maxImageBytes` -- a multi-gigabyte screenshot was loaded into memory in
+full just to be rejected. `shouldReadBytes(forAttributeSize:maxImageBytes:)` is a
+pure, static, no-I/O predicate (`size <= maxImageBytes`, a strict `>` is the
+oversize line downstream, so a file exactly at the cap is in bounds); `ingest` now
+calls it against the file's ATTRIBUTE size (read via the shared `attributeSize(atPath:)`
+helper, the same primitive `awaitStableSize` already used for its two size reads)
+BEFORE any byte read. An oversized file fires the existing `.oversizedImage`
+advisory and returns without ever calling `Data(contentsOf:)`. The post-read
+`data.count > maxImageBytes` check stays in place as a backstop for when the
+attribute read itself fails (`attributeSize` returns nil, e.g. a permission hiccup);
+`shouldReadBytes` only gates when a size is actually in hand.
+
+**Disable recheck at the same seam (fix-22 item 3b).** fix-15 already rechecked
+`isPaused` in `ingest`, right after the `awaitStableSize` wait -- the one point where
+the actor is free and a pause can land mid-flight. A user turning folder-watch off
+entirely (`screenshotAutoCaptureEnabled` false via Settings) mid-stabilization is the
+SAME race, so fix-22 extends the SAME recheck rather than adding a second one:
+`guard !isPaused, captureEnabledSinceLastUpdate else { return }`. `updateSettings`
+writes `captureEnabledSinceLastUpdate = settings.screenshotAutoCaptureEnabled` on
+every call, so the guard always reads the LATEST state at the recheck instant, not a
+snapshot taken when the ingest started (level-triggered, not edge-triggered): a
+disable landing mid-flight aborts the ingest, but a disable immediately followed by a
+re-enable before the recheck fires lets the ingest proceed, last-writer-wins.
+`isPaused` and `captureEnabledSinceLastUpdate` are independent guards in the same
+`guard`, so a restored enable flag does not override an active pause. Pinned by
+`ScreenshotWatcherDisableTests.swift`; see [[findings]] for the write-up of the
+level-triggered decision and a test-seam limitation it surfaced.
+
+`captureEnabledSinceLastUpdate` starts `true` and is written ONLY by
+`updateSettings`, deliberately not seeded from the constructor's initial
+`settings.screenshotAutoCaptureEnabled`: the `directURL` test seam (`internal
+init(coordinator:settings:directURL:folder:...)`) can hand `ingest` a settings
+snapshot with capture already off, bypassing the `start()`/`isStarted` gate that
+keeps production code out of `ingest` entirely, and `pumpForTesting` still expects a
+plain enabled-watcher test to ingest normally without ever calling `updateSettings`
+first.
+
 ## Security invariants
 
 - **Detect before read, always.** Every gate above the phase-1 text read is type-only
@@ -328,10 +437,17 @@ covered by fix-26's launch reconcile (`SecretMaskPolicy.reconcileStoredFragments
   [[storage-arch]] for the transaction detail this coordinator relies on.
 - **No content in logs, skips, or failures.** `noteSkip`/`noteFailure` carry only a
   reason enum and the UTI type list; the one `os.Logger` line on a store-write failure
-  logs `type(of: error)`, never `error.localizedDescription`.
+  logs `type(of: error)`, never `error.localizedDescription`. fix-22: the skip/failure
+  os_log lines themselves now carry only a type COUNT plus an exact-match allowlist of
+  well-known UTIs, never a raw third-party/custom UTI string. SECURITY PIN:
+  `testNoCustomUTISubstringSurvivesInKnown`, `testNearMissStringsAreNeverNamed`.
 - **The fingerprint stays a keyed HMAC** under an unchanged HKDF subkey; v2 framing
   adds no new plaintext at rest (the tag and lengths exist only inside the transient
   MAC input, never a stored column).
+- **A watched screenshot is never read into memory just to be rejected (fix-22).**
+  `shouldReadBytes` gates `ingest` on the file's attribute size before any
+  `Data(contentsOf:)` call; the mid-flight disable recheck shares fix-15's single
+  recheck point rather than trusting a stale enabled-at-start snapshot.
 
 ## Tests
 
@@ -339,6 +455,9 @@ covered by fix-26's launch reconcile (`SecretMaskPolicy.reconcileStoredFragments
 |---|---|
 | `CaptureCoordinatorTests.swift` | the full gate ordering (markers before deny, deny before ask, ask before declared-source, declared-source before image-gate, image-gate before text read, classifier-drop before phase 2, stale-read after phase 2); fix-16: `.bumped` still pulses `onCapture` and logs `.duplicate`, `.inserted(twinID)` forwards the twin id to the index before the new add, a throwing store surfaces `.storeWriteFailed` with no `onCapture`, a bump runs no purge/capacity/OCR maintenance, the v1-seed amnesty inserts fresh and leaves the old row untouched, mask-column refresh reflects the style live at `insertOrBump` call time (not a stale pre-suspension read), a duplicate advertised type contributes to the fingerprint once; fix-17: a captured credential honors a custom `categoryTTLs[.credential]` (seconds and days), falls back to 60s only when the entry is genuinely absent, a `.forever` credential TTL never expires, and a dedupe bump of a live credential refreshes `expires_at` from the same TTL the original capture used; fix-19: an oversized non-image sibling is dropped, not whole-capture-aborting (image present or not), the nothing-fits arm order (`.oversizedImage` > `.unreadableImage` > `.oversizedText` > `.empty`), one advisory covers every oversized non-image UTI, the changeCount recheck still outranks the new advisory, and the `captureClipboardImages`-off gate still drops a fitting text sibling in full |
 | `FingerprintV2Tests.swift` | the pure `fingerprintInput` framing in isolation (see [[storage-arch]] for the full list) |
+| `CaptureCoordinatorLogRedactionTests.swift` | fix-22: `loggableTypes` count-always-equals-`types.count`, every allowlisted UTI constant and marker raw value passes by name, near-miss strings (superstring/prefix/case/whitespace variants) are never named, order and duplicates are preserved, no third-party UTI substring survives a joined rendering of `known` |
+| `ScreenshotWatcherSizeGateTests.swift` | fix-22: `shouldReadBytes` boundaries (`>`cap rejects, `==`cap admits, under-cap admits), the zero/negative-size and zero-cap edges, `awaitStableSize` fails closed for a missing/unstatable file |
+| `ScreenshotWatcherDisableTests.swift` | fix-22: a mid-flight capture-disable during the stable-size wait aborts the ingest with no store write; the control proves an enabled watcher genuinely ingests; a disable immediately followed by a re-enable before the recheck still ingests (level-triggered); an active pause still aborts even after the enable flag is restored; the settings-driven consent boundary end to end (no new copy stored once folder-watch is off) |
 
 ---
 *Generated: 2026-07-24*
@@ -356,3 +475,7 @@ covered by fix-26's launch reconcile (`SecretMaskPolicy.reconcileStoredFragments
 *Updated: 2026-07-24*
 *Based: Sources/CopyNestCore/Capture/CaptureCoordinator.swift (phase-2 payload loop, empty-refs arms), Sources/CopyNestApp/AppDelegate.swift (postOversizedTextNotice), Tests/CopyNestCoreTests/CaptureCoordinatorTests.swift (fix-19 section)*
 *Prompt: fix-19. Document the uniform oversized-sibling policy: non-image representations now accumulate into `oversizedNonImageTypes` and the loop continues instead of aborting, mirroring the existing image handling; the pipeline diagram and SkipReason table now show the nothing-fits arm order (`.oversizedImage` > `.unreadableImage` > `.oversizedText` > `.empty`); a new "Oversized-sibling policy" section covers the policy, the deliberate arm order, the AppDelegate notice mapping, and the untouched `captureClipboardImages`-off gate; cross-linked to the new findings.md entries.*
+
+*Updated: 2026-07-25*
+*Based: Sources/CopyNestCore/Capture/CaptureCoordinator.swift (LoggableTypes, loggableTypes, knownLoggableUTIs), Sources/CopyNestCore/Capture/ScreenshotWatcher.swift (shouldReadBytes, attributeSize, captureEnabledSinceLastUpdate, ingest), docs/plan/fix-22-low-priority-hardening.md, Tests/CopyNestCoreTests/{CaptureCoordinatorLogRedactionTests,ScreenshotWatcherSizeGateTests,ScreenshotWatcherDisableTests}.swift*
+*Prompt: fix-22. Add the "os_log UTI allowlist" section (count + exact-match known-UTI allowlist replacing the raw joined type list on the two os_log lines) and the "ScreenshotWatcher: folder-watch ingest gates" section (the attribute-size read-before-read gate, and the disable recheck sharing fix-15's single recheck point, level-triggered semantics, and the directURL-seam rationale for the flag's permissive default). New security invariants and the three fix-22 test-file rows.*

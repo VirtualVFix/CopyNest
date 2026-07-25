@@ -333,7 +333,8 @@ managers don't capture it.
   windows to `.readOnly` so UI automation can screenshot them — but **only under
   `#if DEBUG`**; in release the protection is hard-wired on. Used by the
   `copynest-ui-automation` skill. New capture-protected windows must route through
-  `ScreenCapturePolicy`, never hard-code `.none`.
+  `ScreenCaptureExclusion` (`CopyNestUI`, which reads `ScreenCapturePolicy`), never
+  hard-code `.none`.
 - **No debug-only capability may reach a release build.** Any developer/diagnostic
   escape hatch that weakens a security guarantee (capture bypass, plaintext dumps,
   disabled markers, test-only stores) must be gated behind `#if DEBUG` *and*

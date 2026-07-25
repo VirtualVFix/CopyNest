@@ -39,6 +39,13 @@ public actor ScreenshotWatcher {
     /// boundary, so folder watch must go as silent as the poller. See `setPaused(_:)` for the
     /// resume re-baseline.
     private var isPaused: Bool = false
+    /// fix-22: tracks an EXPLICIT `updateSettings` disable, not the constructor's initial
+    /// `settings.screenshotAutoCaptureEnabled`. Starts permissive (true) -- the `directURL` test
+    /// seam below can hand `ingest` a `settings` snapshot with capture already off (bypassing the
+    /// `start()`/`isStarted` gate that would normally keep production code out of `ingest`
+    /// entirely) and still expects `pumpForTesting` to ingest normally. Only a real enabled ->
+    /// disabled transition through `updateSettings` should abort an in-flight ingest.
+    private var captureEnabledSinceLastUpdate: Bool = true
 
     public init(coordinator: CaptureCoordinator, settings: AppSettings, onNotice: NoticeHandler? = nil, onResolveNotice: ResolveHandler? = nil, appLog: AppLogging? = nil) {
         self.coordinator = coordinator
@@ -64,6 +71,7 @@ public actor ScreenshotWatcher {
     public func updateSettings(_ settings: AppSettings) async {
         let wasEnabled = self.settings.screenshotAutoCaptureEnabled
         self.settings = settings
+        captureEnabledSinceLastUpdate = settings.screenshotAutoCaptureEnabled
         if !wasEnabled, settings.screenshotAutoCaptureEnabled {
             await start()
         } else if wasEnabled, !settings.screenshotAutoCaptureEnabled {
@@ -263,18 +271,42 @@ public actor ScreenshotWatcher {
         await handleEvent(folderID: folderID, urls: [])
     }
 
+    /// fix-22: pure read-decision from a file's ATTRIBUTE size (no I/O), so `ingest` can reject
+    /// an oversized file before ever calling `Data(contentsOf:)`. The oversize check downstream is
+    /// a strict `>`, so a file exactly at the cap is in bounds and may be read.
+    static func shouldReadBytes(forAttributeSize size: Int, maxImageBytes: Int) -> Bool {
+        size <= maxImageBytes
+    }
+
+    /// The file's size attribute, read without touching its bytes. Shared by `awaitStableSize`
+    /// (compares two reads 250ms apart) and `ingest`'s pre-read size gate, so there's one place
+    /// that knows how to ask the filesystem for a size instead of two `attributesOfItem` calls.
+    private static func attributeSize(atPath path: String) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int
+    }
+
     static func awaitStableSize(at url: URL) async -> Bool {
-        guard let first = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else { return false }
+        guard let first = attributeSize(atPath: url.path) else { return false }
         try? await Task.sleep(nanoseconds: 250_000_000)
-        guard let second = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else { return false }
+        guard let second = attributeSize(atPath: url.path) else { return false }
         return first > 0 && first == second
     }
 
     private func ingest(fileURL: URL, folder: WatchedFolder) async {
-        // fix-15: re-check after the awaitStableSize wait (the actor was free during it, so a
-        // pause can have landed mid-flight -- overlaps the disable race fix-22 also re-checks
-        // here; kept as one recheck point). Abort before any store write, never after.
-        guard !isPaused else { return }
+        // fix-15/fix-22: re-check after the awaitStableSize wait (the actor was free during it, so
+        // a pause OR a mid-flight capture-disable can have landed here -- the same race, the same
+        // single recheck point). Abort before any store write, never after.
+        guard !isPaused, captureEnabledSinceLastUpdate else { return }
+
+        // fix-22: decide from the file's ATTRIBUTE size before touching the bytes, so an oversized
+        // screenshot (multi-GB) is never loaded into memory just to be rejected. The post-read
+        // check below stays as a backstop for when the attribute is unreadable.
+        if let size = Self.attributeSize(atPath: fileURL.path),
+           !Self.shouldReadBytes(forAttributeSize: size, maxImageBytes: settings.maxImageBytes) {
+            onNotice?(.oversizedImage(limitBytes: settings.maxImageBytes, sourceApp: folder.displayName))
+            return
+        }
+
         guard let data = try? Data(contentsOf: fileURL) else { return }
         if data.count > settings.maxImageBytes {
             // Same oversize advisory as the clipboard path (req-3): a watched screenshot too big

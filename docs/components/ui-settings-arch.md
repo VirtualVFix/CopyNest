@@ -9,6 +9,7 @@
 > [[ui-design]]: §8 the Settings window spec (the per-section inventory and the Permissions grouping)
 > [[permission-deferral-arch]]: the ui-15 defer gate `PasteboardAccess` feeds, and fix-12's `.default` to `systemDefault` remap
 > [[settings-arch]]: the fix-17 per-field decode resilience behind every field this window reads/writes, and the `settingsReset` advisory a corrupt saved blob can surface
+> [[screen-capture-exclusion-arch]]: the `ScreenCaptureExclusion` choke point behind the always-on "screen-capture exclusion" row this pane surfaces read-only
 
 The Settings window is a `NavigationSplitView` sidebar (ui-09): a `SettingsSection` enum drives a
 left list, and the selected section renders its `Form` in the detail pane. This doc covers the
@@ -340,3 +341,7 @@ live greying are verified by hand in the running app.
 *Updated: 2026-07-24*
 *Based: docs/components/settings-arch.md (new, fix-17)*
 *Prompt: Cross-link the new settings-arch component doc (per-field decode resilience behind the fields this window edits).*
+
+*Updated: 2026-07-25*
+*Based: docs/components/screen-capture-exclusion-arch.md (new, fix-22)*
+*Prompt: Cross-link the new screen-capture-exclusion-arch component doc behind the always-on "screen-capture exclusion" Permissions-pane row.*

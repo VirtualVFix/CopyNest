@@ -1,6 +1,6 @@
 # Fix 22 · Low-priority hardening grab-bag
 
-**Track:** Fix  **Order:** 52  **Status:** Planned  **Depends on:** none
+**Track:** Fix  **Order:** 52  **Status:** Done (2026-07-25; the four audit items: LIKE ESCAPE, os_log count+allowlist, watcher attribute-size gate + disable recheck, ScreenCaptureExclusion routing; review SHIP; the proposed-candidates section below stays unbuilt, owner decides)  **Depends on:** none
 
 ## Why
 

@@ -1147,3 +1147,75 @@ Files: `Sources/CopyNestCore/Security/KeychainItemEngine.swift` (`onEvent`, `rol
 Security: informational, no attached risk today (each is either unreachable with the current
 concrete client or cosmetic); recorded so a future pass doesn't rediscover them as unaddressed
 findings.
+
+### ScreenshotWatcher's disable recheck is level-triggered, and captureEnabledSinceLastUpdate starts permissive for the directURL test seam (2026-07-25)
+
+fix-22 item 3(b) closes the same race fix-15's pause recheck already closed, for a mid-flight
+capture-disable instead of a mid-flight pause: `ingest`'s single post-`awaitStableSize` recheck
+now reads `guard !isPaused, captureEnabledSinceLastUpdate else { return }`. The semantics are
+level-triggered, not edge-triggered -- the guard reads whatever the flag holds AT the recheck
+instant, not a snapshot taken when the ingest started. A disable landing mid-flight aborts the
+ingest (`testMidFlightIngestAbortsWhenCaptureDisabledDuringStableWait`); a disable immediately
+followed by a re-enable, both landing before the recheck fires, lets the SAME ingest proceed
+(`testMidFlightDisableThenReEnableIngests`) -- last-writer-wins, the same direction `isPaused`
+already behaved in. The two guards are independent: a restored enable flag does not override an
+active pause landing after it (`testMidFlightReEnableButPausedStillAborts`).
+
+The flag itself starts `true` and is written ONLY by `updateSettings`, deliberately never seeded
+from the constructor's initial `settings.screenshotAutoCaptureEnabled`. This is a test-seam
+accommodation, not a production concern: the `directURL` init exists to bypass security-scoped
+bookmarks and hand `ingest` a `settings` snapshot directly, which also bypasses the
+`start()`/`isStarted` gate that keeps production `ingest` calls from ever running against
+disabled settings in the first place. The pre-existing pause-harness fixtures construct watchers
+this way with capture off in `settings` and still expect `pumpForTesting` to ingest; seeding the
+flag from that initial value would have broken every one of those tests over a scenario
+production can't reach anyway (production never calls `ingest` on a watcher whose capture was
+never enabled).
+
+One consequence worth knowing: because the flag always starts permissive regardless of what
+`settings` the `directURL` seam was constructed with, the seam can't exercise "constructed
+already-disabled, later explicitly re-enabled via `updateSettings`, then an in-flight ingest
+proceeds" as a scenario distinct from "constructed enabled, ingest proceeds normally" -- both
+read `true` at the recheck until an explicit `updateSettings(disabled)` call first flips it
+false. `ScreenshotWatcherDisableTests`'s re-enable test therefore always disables first, then
+re-enables, to exercise the re-enable arm at all. A "never explicitly disabled, always was
+permissive" re-enable path isn't reachable through this seam, and doesn't need to be: production's
+`start()`/`isStarted` gate makes the same scenario moot there too.
+
+Files: `Sources/CopyNestCore/Capture/ScreenshotWatcher.swift` (`captureEnabledSinceLastUpdate`,
+`updateSettings`, `ingest`, the `directURL` init), `Tests/CopyNestCoreTests/ScreenshotWatcherDisableTests.swift`,
+`docs/plan/fix-22-low-priority-hardening.md`.
+
+Security: informational. The level-triggered choice is the same direction fix-15's pause recheck
+already took (a resume-then-disable-before-recheck would also abort, not ingest); recorded so a
+future reader doesn't mistake the permissive test-seam default for a production gap.
+
+### fix-22's os_log UTI allowlist is exact-match, and the internal ocr-text UTI is deliberately included (2026-07-25)
+
+`CaptureCoordinator.loggableTypes(_:)` reduces an advertised UTI list to a count plus only the
+well-known UTIs in `knownLoggableUTIs`, so a third-party/custom UTI is counted but never named in
+an os_log line. The allowlist match is EXACT, not prefix or case-insensitive:
+`testNearMissStringsAreNeverNamed` pins that a superstring (`"public.utf8-plain-text2"`), a
+prefix (`"public.pn"`), a case variant (`"PUBLIC.PNG"`), or a whitespace-padded form
+(`"public.png "`) of a known UTI is rejected. Exact match was the deliberate choice over a
+prefix/contains check: a contains-style match on, say, `"public."` would have let a crafted
+third-party UTI like `"public.png-secret-token"` ride into the log by embedding a known prefix,
+defeating the point of the allowlist.
+
+`knownLoggableUTIs` includes `PasteboardUTI.ocrText` (`"ai.copynest.ocr-text"`), CopyNest's own
+internal derivative UTI (the feature-09 OCR-recognized-text payload, never a real pasteboard type
+a user's clipboard advertises) alongside the genuine public UTIs and the nspasteboard.org marker
+constants. It is allowlisted deliberately: it is a CopyNest-controlled constant, not
+third-party-controlled, so naming it in a skip/failure log line carries the same "app decides its
+own vocabulary" property every other allowlist entry has. Nothing in the capture path advertises
+it on a pasteboard today (`ClipStore.attachOCRText` writes it directly as a second payload row),
+so its presence in the allowlist is forward cover for a future log line, not dead weight tied to
+a currently-reachable one.
+
+Files: `Sources/CopyNestCore/Capture/CaptureCoordinator.swift` (`knownLoggableUTIs`,
+`loggableTypes`), `Sources/CopyNestCore/Models/PasteboardMarkers.swift` (`PasteboardUTI.ocrText`),
+`Tests/CopyNestCoreTests/CaptureCoordinatorLogRedactionTests.swift`.
+
+Security: informational, the safer direction (exact match closes a near-miss leak class a looser
+match would have opened); recorded so the ocrText allowlist entry isn't mistaken for an oversight
+in a later audit.

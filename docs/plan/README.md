@@ -85,7 +85,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 49 | [Oversized non-image sibling policy](fix-19-capture-payload-policy.md) | Done (2026-07-24; per-sibling drop for oversized non-image reps, oversizedTextSkipped advisory, Settings text-cap picker; review SHIP) | fix-13 |
 | 50 | [Master key store hardening](fix-20-master-key-store-hardening.md) | Done (2026-07-25; committed-state-first factory, race-safe add-only creation, DP keychain + tombstone, corruptItem; review MAJOR folded empirically, re-review SHIP) | F11 |
 | 51 | [Decrypt-failure surfacing](fix-21-decrypt-failure-surfacing.md) | Done (2026-07-25; metadata-only decrypt-failure signals, unreadable row state, truthful key provenance, unmutable SE-fallback notice; review CRITICAL folded, re-review SHIP) | fix-20, F15 |
-| 52 | [Low-priority hardening grab-bag](fix-22-low-priority-hardening.md) | Planned | none |
+| 52 | [Low-priority hardening grab-bag](fix-22-low-priority-hardening.md) | Done (2026-07-25; LIKE escaping, os_log UTI allowlist, watcher size-gate-before-read + disable recheck, ScreenCaptureExclusion choke point; review SHIP; proposed candidates unbuilt, owner decides) | none |
 | 53 | [Docs status sync (post-audit)](fix-23-docs-status-sync.md) | Planned | after fix-09..fix-22 |
 
 ## Infra track (inserted)

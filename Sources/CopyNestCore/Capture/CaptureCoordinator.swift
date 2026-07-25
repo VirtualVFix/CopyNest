@@ -50,6 +50,15 @@ public protocol CryptoBoxing: Sendable {
     func mac(_ data: Data) -> Data
 }
 
+/// fix-22: what an os_log line is allowed to say about an advertised UTI list. Third-party
+/// apps control their own custom reverse-DNS UTI strings, which can embed identifying values,
+/// so the unified log (unlike the app log, which already omits types entirely) gets the COUNT
+/// plus only the well-known UTIs by name; anything else is counted but never named.
+struct LoggableTypes: Equatable, Sendable {
+    let count: Int
+    let known: [String]
+}
+
 public struct SealedPayload: Hashable, Sendable {
     public let ciphertext: Data
     public let nonce: Data
@@ -545,7 +554,8 @@ public actor CaptureCoordinator {
     /// made, so callers don't each have to wire a logger. `app` is the source display name for the
     /// metadata-only activity line (feature-16): the skip line names the app + reason, never content.
     private func noteSkip(_ reason: SkipReason, _ types: [String], app: String?) {
-        Self.log.info("skip \(reason.rawValue, privacy: .public): \(types.joined(separator: ","), privacy: .public)")
+        let loggable = Self.loggableTypes(types)
+        Self.log.info("skip \(reason.rawValue, privacy: .public): count=\(loggable.count, privacy: .public) known=\(loggable.known.joined(separator: ","), privacy: .public)")
         if let appLog {
             let line = LogMessage.skip(reason: reason, sourceAppName: app,
                                        maxImageBytes: settings.maxImageBytes,
@@ -559,7 +569,8 @@ public actor CaptureCoordinator {
     /// optional hook. Unlike a skip, a failure means a copy the user expected to keep was
     /// lost; the UI surfaces it as the req-4 notice.
     private func noteFailure(_ failure: CaptureFailure, _ types: [String]) {
-        Self.log.error("capture failed \(failure.rawValue, privacy: .public): \(types.joined(separator: ","), privacy: .public)")
+        let loggable = Self.loggableTypes(types)
+        Self.log.error("capture failed \(failure.rawValue, privacy: .public): count=\(loggable.count, privacy: .public) known=\(loggable.known.joined(separator: ","), privacy: .public)")
         onFailure?(failure, types)
     }
 
@@ -588,6 +599,28 @@ public actor CaptureCoordinator {
 
     static func isImageUTI(_ uti: String) -> Bool {
         PasteboardUTI.isImage(uti)
+    }
+
+    /// fix-22: well-known UTIs an os_log line may name. Every other UTI (any custom/third-party
+    /// reverse-DNS type) is counted but never appears in a log string. jpeg/heic/gif/generic-image
+    /// are literals, not PasteboardUTI constants, matching how ScreenshotWatcher.uti(forExtension:)
+    /// spells them -- CopyNest synthesizes these itself, and real pasteboards commonly advertise them.
+    private static let knownLoggableUTIs: Set<String> = {
+        var known: Set<String> = [
+            PasteboardUTI.utf8PlainText, PasteboardUTI.rtf, PasteboardUTI.html,
+            PasteboardUTI.png, PasteboardUTI.tiff, PasteboardUTI.fileURL, PasteboardUTI.url,
+            PasteboardUTI.ocrText,
+            "public.jpeg", "public.heic", "com.compuserve.gif", "public.image"
+        ]
+        known.formUnion(PasteboardMarker.allCases.map(\.rawValue))
+        return known
+    }()
+
+    /// Pure formatter: reduces an advertised UTI list to what os_log is allowed to say about it
+    /// (see `LoggableTypes`). `known` preserves `types`' order and may contain duplicates, since
+    /// `count` must always equal `types.count`.
+    static func loggableTypes(_ types: [String]) -> LoggableTypes {
+        LoggableTypes(count: types.count, known: types.filter { knownLoggableUTIs.contains($0) })
     }
 
     static func derivePrimaryType(current: PrimaryType, uti: String, hasText: Bool) -> PrimaryType {

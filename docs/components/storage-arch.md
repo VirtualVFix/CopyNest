@@ -42,6 +42,8 @@ covered inline where it matters and referenced by file until it gets its own doc
 - Tests/CopyNestCoreTests/DecryptFailureClassifierTests.swift
 - Tests/CopyNestCoreTests/HistoryQueryDecryptFailureTests.swift
 - Tests/CopyNestCoreTests/DecryptFailureSweepTests.swift
+- Tests/CopyNestCoreTests/HistoryQuerySearchEscapingTests.swift (fix-22)
+- docs/plan/fix-22-low-priority-hardening.md (audit item 1, done-criteria)
 - Tests/CopyNestUITests/UnreadableRowDisplayTests.swift
 - docs/plan/fix-16-dedupe-bump-correctness.md (scope + done-criteria)
 - docs/plan/fix-16-dedupe-bump-correctness-detailed.md (implementation plan, the source for the byte layout and the transaction body below)
@@ -212,7 +214,7 @@ redacted / credential-shaped label) before any ciphertext SELECT for a secret ro
 
 | Method | Returns | Notes |
 |---|---|---|
-| `recent(limit:filter:search:now:)` | `[HistoryRow]` | fix-16: ordered by `pinned DESC, last_seen_at DESC`; metadata search only (`source_app_name`/`source_bundle_id` LIKE), content search is the view model's substring match over the decrypted preview. fix-21: a preview-path decrypt failure sets `HistoryRow.unreadable`, never throws. |
+| `recent(limit:filter:search:now:)` | `[HistoryRow]` | fix-16: ordered by `pinned DESC, last_seen_at DESC`; metadata search only (`source_app_name`/`source_bundle_id` LIKE), content search is the view model's substring match over the decrypted preview. fix-21: a preview-path decrypt failure sets `HistoryRow.unreadable`, never throws. fix-22: the LIKE needle is escaped (below), so `%`/`_` in a search match literally instead of acting as SQL wildcards. |
 | `pasteRequest(for:now:)` | `PasteRequest?` | full decrypted payloads for paste; excludes the OCR-derivative UTI. fix-21: a broken row returns nil (paste stays a no-op), same as before, plus a decrypt-failure signal. |
 | `fullPreview(for:now:)` | `ItemDetail?` | pane/peek read model; masked body for a secret row, image bytes or full text otherwise. fix-21: a broken non-secret row's body degrades to `.text("")` (the detail pane's accepted residual, see below). |
 | `revealContentBypassingMask(for:now:)` | `String?` | the one sanctioned mask bypass (feature-05 reveal); single sanctioned caller, see the doc comment in the source. fix-21: same fail-soft-plus-signal contract as every other read. |
@@ -227,6 +229,39 @@ helpers (`notExpiredCondition`, `decodeLabels`, `decryptPreviewText`,
 gates cannot drift between the write and read sides. `decryptPreviewText` is the
 compat wrapper that discards the fix-21 failure signal (accepted residual, see below);
 `decryptPreviewTextTracked` is the instrumented primitive every read path actually uses.
+
+## Metadata search: LIKE needle escaping (fix-22)
+
+`recent(search:)` matches `source_app_name`/`source_bundle_id` with a SQL `LIKE
+'%needle%'`. Before fix-22 the needle went in unescaped, so a `%` or `_` typed by
+the user acted as a SQL wildcard against those two columns instead of matching
+itself literally: a search for `"100%"` silently widened to "any string containing
+100," and a bare `"%"` or `"_"` needle turned the metadata search into a dragnet
+that matched almost every row.
+
+```swift
+static func escapeLikeNeedle(_ needle: String) -> String {
+    needle
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "%", with: "\\%")
+        .replacingOccurrences(of: "_", with: "\\_")
+}
+```
+
+Both LIKE clauses now carry `ESCAPE '\'`, and the needle is run through
+`escapeLikeNeedle` before it is embedded in the `%...%` pattern. **Backslash must be
+escaped first.** Doubling the backslash after prefixing `%`/`_` with one would double
+the escaping backslashes those two steps just introduced (`"\%"` would become
+`"\\\\%"` instead of the correct `"\\\%"`, which literally matches a backslash
+followed by a percent). Pinned by
+`testEscapeLikeNeedleDoublesBackslashBeforeEscapingWildcards`.
+
+The whitespace-only-needle short circuit is unchanged and sits upstream of escaping:
+`recent()` trims the needle first, and an empty result skips the LIKE clause (and
+`escapeLikeNeedle`) entirely, so "no filter" still means "no filter," not "match
+every row via an empty pattern." Content search (the view model's substring match
+over the decrypted preview) is untouched by this fix; only the two SQL metadata
+columns were ever wildcard-exposed.
 
 ## Decrypt-failure surfacing (fix-21)
 
@@ -387,6 +422,12 @@ caller exists yet).
   ordered before any new add, so no decrypted text outlives its row.
 - **`content_hash` is still cleartext metadata at rest.** Closing that is feature-10
   (SQLCipher whole-DB encryption), not this fix.
+- **A metadata search needle can't act as a wildcard probe (fix-22).** `escapeLikeNeedle`
+  plus `ESCAPE '\'` means a `%`/`_` in a search matches itself, never "any string" or
+  "any character"; a crafted needle can no longer widen a metadata search into a
+  dragnet over `source_app_name`/`source_bundle_id`. SECURITY PIN:
+  `testBarePercentNeedleMatchesOnlyLiteralPercentRows`,
+  `testBareUnderscoreNeedleMatchesOnlyLiteralUnderscoreRows`.
 - **A decrypt failure is visible, never data loss (fix-21).** The `key_id` comparison only
   classifies a failure after it happens; it never gates whether `crypto.open` is attempted, so
   a lying metadata column can never turn a recoverable row into a silently skipped one.
@@ -417,6 +458,7 @@ caller exists yet).
 | `HistoryQueryDecryptFailureTests.swift` | fix-21 end to end through every read path: fail-soft + exactly-once signal, debounce across reloads and across a fresh instance (restart), `key_id` never gates the decrypt, the mask gate holds, `indexableEntries` skips the broken row with no ghost, `pasteRequest`/`imagePayload`/`fullPreview`/`revealContentBypassingMask` on a broken row, the stale-`key_id` anomaly's own per-item debounce |
 | `Tests/CopyNestUITests/UnreadableRowDisplayTests.swift` | `RowDisplayText.unreadable` renders the caption, not bullets, not blank |
 | `DecryptFailureSweepTests.swift` | fix-21 §6 sentinel sweep: seeds sentinel plaintext, forces every failure class plus the anomaly, asserts the sentinel/ciphertext/base64 never appear anywhere in the new signal path |
+| `HistoryQuerySearchEscapingTests.swift` | fix-22: `%`/`_` match literally in both searched columns, the backslash-first escape ordering (`escapeLikeNeedle`), a bare `%`/`_` needle matches only literal-metachar rows (not every row), a stored literal backslash stays findable, mixed backslash+wildcard sequences are matched independently, and a whitespace-only needle still skips the clause entirely |
 
 ---
 *Generated: 2026-07-24*
@@ -434,3 +476,7 @@ caller exists yet).
 *Updated: 2026-07-25*
 *Based: Sources/CopyNestCore/Security/DecryptFailure.swift, Sources/CopyNestCore/Storage/HistoryQuery.swift, Sources/CopyNestUI/Panel/HistoryPanelViewModel.swift (RowDisplayText/maskedDisplay), Sources/CopyNestUI/Panel/{HistoryRowView,QuickStripView,DetailPaneView}.swift, Sources/CopyNestUI/MenuBar/MenuBarPopoverContent.swift, Sources/CopyNestApp/AppDelegate.swift, docs/plan/fix-21-decrypt-failure-surfacing-detailed.md (sections A, B, E)*
 *Prompt: Add the "Decrypt-failure surfacing (fix-21)" section: the DecryptFailureClass taxonomy and the attemptOpen choke point, the key_id-never-gates rule and the log-only staleKeyIDMetadata anomaly, per-pass collection + per-session ledger debounce + the setFailureSink data-out seam, key_id joining every content SELECT, the HistoryRow.unreadable / RowDisplayText.unreadable row rendering (listed, never masked, never absent) and the accepted detail-pane residual, plus new security invariants and the fix-21 test-file rows.*
+
+*Updated: 2026-07-25*
+*Based: Sources/CopyNestCore/Storage/HistoryQuery.swift (escapeLikeNeedle, recent()), docs/plan/fix-22-low-priority-hardening.md (audit item 1), Tests/CopyNestCoreTests/HistoryQuerySearchEscapingTests.swift*
+*Prompt: Add the "Metadata search: LIKE needle escaping (fix-22)" section: escapeLikeNeedle and the ESCAPE '\' clause on both searched metadata columns, the backslash-first ordering rationale, and the whitespace-only-needle short circuit staying upstream of escaping. New security invariant and the fix-22 test-file row.*
