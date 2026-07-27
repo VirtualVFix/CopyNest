@@ -1,6 +1,6 @@
 # Feature 02 · Global hotkey + LaunchAgent — detailed implementation plan
 
-**Track:** Feature  **Order:** 2  **Status:** Planned  **Depends on:** none
+**Track:** Feature  **Order:** 2  **Status:** Done (2026-06-09; see the light plan + PROGRESS.md)  **Depends on:** none
 **Companion to:** [`feature-02-global-hotkey-launchagent.md`](feature-02-global-hotkey-launchagent.md)
 
 > Implementation-ready plan. No code is written here. Every change site names the

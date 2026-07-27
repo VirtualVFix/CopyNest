@@ -1,6 +1,6 @@
 # Feature 15 · Generic notice engine (actions as data): detailed implementation plan
 
-**Track:** Feature  **Order:** 32  **Status:** Planned (in progress)  **Depends on:** none (rebuilds the ui-12 / extra-04 notice core)
+**Track:** Feature  **Order:** 32  **Status:** Done (2026-06-27)  **Depends on:** none (rebuilds the ui-12 / extra-04 notice core)
 **Downstream:** feature-16 (consumes the `onLog` seam), ui-18 (consumes the slices + the action data), ui-19 (renders the logged actions + lifecycle pill)
 **Companion to:** `docs/plan/feature-15-notice-engine.md` (scope + done-criteria)
 

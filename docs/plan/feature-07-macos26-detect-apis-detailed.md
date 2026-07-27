@@ -1,6 +1,6 @@
 # Feature 07 · macOS detect APIs + accessBehavior: detailed implementation plan (SDK-revised)
 
-**Track:** Feature  **Order:** 7  **Status:** Planned  **Depends on:** none (extends the
+**Track:** Feature  **Order:** 7  **Status:** Shipped (2026-06-14; accessBehavior core; async detect deferred to feature-07b)  **Depends on:** none (extends the
 shipped capture seam: `PasteboardSnapshotting` / `SystemPasteboardSnapshot` / `PasteboardPoller`
 / `CaptureCoordinator.handle`, and the `InMemoryPasteboardSnapshot` test fake)
 **Companion to:** `docs/plan/feature-07-macos26-detect-apis.md` (scope + done-criteria)

@@ -1,6 +1,6 @@
 # Feature 11 · Secure Enclave key wrap: detailed implementation plan (probe-revised)
 
-**Track:** Feature  **Order:** 11  **Status:** Planned  **Depends on:** none (extends the shipped
+**Track:** Feature  **Order:** 11  **Status:** Done* (2026-06-14; shipped, later hardened by fix-20/fix-21)  **Depends on:** none (extends the shipped
 key seam: `MasterKeyStoring` / `KeychainMasterKeyStore`, which `CryptoBox` consumes via
 `(key: SymmetricKey, keyID: UUID)`, constructed once in `AppDelegate.bootstrap()`)
 **Companion to:** `docs/plan/feature-11-secure-enclave-key-wrap.md` (scope + done-criteria)

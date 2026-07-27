@@ -26,7 +26,7 @@ lives in [`../feature-implementation.md`](../feature-implementation.md),
 | 9 | [OCR image text (Vision)](feature-09-ocr-image-text.md) | Done | F3 |
 | 10 | [SQLCipher whole-DB encryption](feature-10-sqlcipher-db-encryption.md) | Blocked (feasibility proven; needs a GRDB-fork strategy decision — see -detailed) | none |
 | 11 | [Secure Enclave key wrap](feature-11-secure-enclave-key-wrap.md) | Done (ECIES wrap + sw fallback; permanent-SE-key verified manually in the signed .app) | none |
-| 12 | [CloudKit E2EE sync](feature-12-cloudkit-sync.md) | Stub | provisioning |
+| 12 | [CloudKit E2EE sync](feature-12-cloudkit-sync.md) | Blocked (provisioning: real DEVELOPMENT_TEAM + CloudKit container) | provisioning |
 | 13 | [iOS companion](feature-13-ios-companion.md) | Blocked (F12 + provisioning) | F12 |
 | 14 | [Move to Secure reclassify](feature-14-move-to-secure-reclassify.md) | Done (2026-06-28; in-place reclassify to credential, no re-encrypt, one-way, search-index drop; engine only, inline UI is ui-17) | none |
 | 15 | [Generic notice engine (actions as data)](feature-15-notice-engine.md) | Done (2026-06-27; engine + 4-state lifecycle + onLog seam; rendering is ui-18) | none |

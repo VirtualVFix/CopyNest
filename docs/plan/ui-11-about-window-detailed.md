@@ -1,6 +1,6 @@
 # UI 11 · Custom About + Acknowledgements: detailed implementation plan
 
-**Track:** UI  **Order:** 18  **Status:** In progress  **Depends on:** ui-08 (the `MenuBarController.Action.about` case + the popover's About row + `AppDelegate.showAbout`), ui-10 (the `showWhatsNew` window pattern + its OWN `whatsNewCloseObserver` / `restoreAccessoryPolicyWhenWhatsNewCloses`; the `Bundle.module`-on-CopyNestCore `.process` resource bundling with NO project.yml sources entry; the injectable-loader + real-bundle-canary shape from `ReleaseNotesLoader` / `ReleaseNotesTests`)
+**Track:** UI  **Order:** 18  **Status:** Done* (2026-06-14; user live pass pending)  **Depends on:** ui-08 (the `MenuBarController.Action.about` case + the popover's About row + `AppDelegate.showAbout`), ui-10 (the `showWhatsNew` window pattern + its OWN `whatsNewCloseObserver` / `restoreAccessoryPolicyWhenWhatsNewCloses`; the `Bundle.module`-on-CopyNestCore `.process` resource bundling with NO project.yml sources entry; the injectable-loader + real-bundle-canary shape from `ReleaseNotesLoader` / `ReleaseNotesTests`)
 **Companion to:** `docs/plan/ui-11-about-window.md` (scope + done-criteria)
 
 This is the implementation-ready plan against HEAD (64fc669). It names the exact files, the

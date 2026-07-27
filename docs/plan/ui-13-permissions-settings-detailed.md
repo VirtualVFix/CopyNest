@@ -1,6 +1,6 @@
 # UI 13 · Permissions settings: detailed implementation plan
 
-**Track:** UI  **Order:** 13  **Status:** Planned  **Depends on:** U1 (settings foundation), U9 (the `SettingsSection` sidebar nav it extends, shipped), U12 (the folder-access re-grant flow it surfaces, shipped), feature-16 (the `AppLog` shim it writes two lines to, shipped), plus the shipped permission seams `AccessibilityPermission`, `PasteboardAccess`, `FolderAccess`, `LoginItemController`.
+**Track:** UI  **Order:** 13  **Status:** Done* (2026-06-27; user live pass pending)  **Depends on:** U1 (settings foundation), U9 (the `SettingsSection` sidebar nav it extends, shipped), U12 (the folder-access re-grant flow it surfaces, shipped), feature-16 (the `AppLog` shim it writes two lines to, shipped), plus the shipped permission seams `AccessibilityPermission`, `PasteboardAccess`, `FolderAccess`, `LoginItemController`.
 **Companion to:** `docs/plan/ui-13-permissions-settings.md` (scope + done-criteria).
 
 This expands the ui-13 light plan into a build-ready plan against HEAD (`2d57b5a`). ui-13 is a UI

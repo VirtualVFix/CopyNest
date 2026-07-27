@@ -1,6 +1,6 @@
 # Feature 14 · Move to Secure (reclassify a clip as a secret): detailed implementation plan
 
-**Track:** Feature  **Order:** 14  **Status:** In progress  **Depends on:** none (relates feature-08 classifier)
+**Track:** Feature  **Order:** 14  **Status:** Done (2026-06-28)  **Depends on:** none (relates feature-08 classifier)
 **Downstream:** ui-17 (inline shield + ⌘. menu item + Secrets-filter follow) consumes the `moveToSecure(rowID:)` intent this plan adds
 **Companion to:** `docs/plan/feature-14-move-to-secure-reclassify.md` (scope + done-criteria)
 

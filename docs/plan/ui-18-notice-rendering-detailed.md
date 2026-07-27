@@ -1,6 +1,6 @@
 # UI 18 · Notice rendering across surfaces: detailed implementation plan
 
-**Track:** UI  **Order:** 34  **Status:** Planned (in progress)  **Depends on:** feature-15 (the action-as-data engine, the active/snoozed/closed lifecycle, the three slices + Active-only badge, the `onLog` seam, the `.opened` transition case), ui-08 (the menu-bar badge + the `NSPopover` open seam + the right-click fallback menu), ui-12 (the two-kind notice surfaces this reworks)
+**Track:** UI  **Order:** 34  **Status:** Done* (2026-06-27; live UI pass pending)  **Depends on:** feature-15 (the action-as-data engine, the active/snoozed/closed lifecycle, the three slices + Active-only badge, the `onLog` seam, the `.opened` transition case), ui-08 (the menu-bar badge + the `NSPopover` open seam + the right-click fallback menu), ui-12 (the two-kind notice surfaces this reworks)
 **Downstream:** feature-16 (records the `.opened`/action `onLog` events ui-18 now fires), ui-19 (reuses this same `notice.actions` loop, disabling the already-taken action)
 **Companion to:** `docs/plan/ui-18-notice-rendering.md` (scope + done-criteria)
 

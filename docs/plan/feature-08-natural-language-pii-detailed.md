@@ -1,6 +1,6 @@
 # Feature 08 · NaturalLanguage PII tagging: detailed implementation plan
 
-**Track:** Feature  **Order:** 8  **Status:** Planned  **Depends on:** none (extends the shipped,
+**Track:** Feature  **Order:** 8  **Status:** Done* (2026-06-14; tag-only shipped; user live pass pending)  **Depends on:** none (extends the shipped,
 pure classifier seam: `Classifier` / `ClassifierProtocol` / `ClassificationOutcome`, the
 `FormatMatcher.allMatches` → `entropyMatch` → `.none` staged pipeline, and the
 `CaptureCoordinator.handle` label→`PrimaryType`→category-TTL consumption path)

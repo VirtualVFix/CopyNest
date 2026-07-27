@@ -1,6 +1,6 @@
 # UI 17 · Inline Move to Secure + Secrets-filter follow: detailed implementation plan
 
-**Track:** UI  **Order:** 17  **Status:** In progress  **Depends on:** U3 (the inline action cluster, shipped), U7 (the row menu, shipped), feature-14 (the reclassify engine + the `moveToSecure(rowID:)` intent, shipped at HEAD `be614e0`)
+**Track:** UI  **Order:** 17  **Status:** Done* (2026-06-28; user live pass pending)  **Depends on:** U3 (the inline action cluster, shipped), U7 (the row menu, shipped), feature-14 (the reclassify engine + the `moveToSecure(rowID:)` intent, shipped at HEAD `be614e0`)
 **Companion to:** `docs/plan/ui-17-inline-move-to-secure.md` (the light plan, the source for this expansion)
 
 This expands the ui-17 light plan into a build-ready, TDD-ready plan against HEAD (`be614e0`, suite

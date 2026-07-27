@@ -1,6 +1,6 @@
 # Feature 01 · Decrypted row preview — detailed implementation plan
 
-**Track:** Feature  **Order:** 1  **Status:** Planned  **Depends on:** none
+**Track:** Feature  **Order:** 1  **Status:** Done (2026-06-09; see the light plan + PROGRESS.md)  **Depends on:** none
 **Companion to:** `docs/plan/feature-01-decrypted-row-preview.md` (scope + done-criteria)
 
 This is the implementation-ready plan. It names the exact files, functions,

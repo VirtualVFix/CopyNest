@@ -2204,32 +2204,22 @@ clearing its notice, and the ui-12 `watchedFolderAccessLost` notice has a real l
 
 No code yet; here so the ledger is self-describing. Each links to its plan file.
 
-- **feature-14 Move to Secure** (`feature-14-move-to-secure-reclassify.md`) — reclassify a
-  stored clip to `.credential` in place (mask it, recompute the credential TTL from now,
-  keep its row position). Needs `ClipStore.setPrimaryType` + a `moveToSecure(rowID:)` intent;
-  the ciphertext/HMAC must stay byte-identical (only `primary_type`/`expires_at` change).
-  Confirmed NOT implemented at HEAD (no `setPrimaryType`, no `moveToSecure`, RowMenuModel has
-  no Move-to-Secure entry). It's the engine behind the hidden ui-07 menu item and the ui-17
-  shield.
-- **ui-13 Permissions settings** (`ui-13-permissions-settings.md`) — a consolidated
-  permissions section in Settings (status + System Settings deep-links). The Accessibility
-  block in the General tab exists, but there's no `SettingsSection.permissions` / dedicated
-  pane.
-- **ui-14 Capture-animation by category** (`ui-14-capture-animation-by-category.md`) —
-  per-`PrimaryType` icon-pulse toggles under the master animation switch. Only the master
-  `captureAnimationEnabled` (ui-12) exists; `CaptureHandler` is still `() -> Void` (no
-  category), no per-category set.
-- **ui-15 Defer first-launch permission prompts** (`ui-15-defer-launch-permission-prompts.md`)
-  — start dormant and notify instead of prompting (defer the SR detector, gate clipboard
-  reads on consent). The detector still starts at launch; no preflight, no
-  `clipboardAccessNeeded`/`screenRecordingNeeded` notices. `OnboardingView` exists but is
-  unwired.
-- **ui-16 Screenshot auto-capture toggle in the popover** (`ui-16-screenshot-capture-toggle.md`)
-  — surface the existing `screenshotAutoCaptureEnabled` setting as a switch in the menu-bar
-  popover. The popover still renders only Pause · Lock · Settings.
-- **ui-17 Inline Move to Secure** (`ui-17-inline-move-to-secure.md`) — a shield button in the
-  inline cluster + Secrets-filter-follow, sharing feature-14's `moveToSecure` intent and
-  un-hiding the ui-07 menu item. Blocked on feature-14. No shield in `HistoryRowView` today.
+- **ui-19 Settings ▸ Logs section** (`ui-19-settings-logs.md`) — a `SettingsSection.logs`
+  pane rendering the shipped feature-16 `LogStore` (notices + actions + app log,
+  level/source filters, search, clear, export; metadata only). Deps (F16, U9) are done,
+  so it is unblocked.
+- **fix-23 Docs status sync** (`fix-23-docs-status-sync.md`) — post-audit docs sweep.
+  The 2026-07-25 ledger audit already corrected this file's tail sections, design.md
+  §0.5/§6.5, the stale detailed-plan Status headers, and the README feature-12 row;
+  remaining scope is a feature-implementation.md / ui-design.md consistency pass.
+- **infra-04 JSC watchdog on public API** (`infra-04-jsc-watchdog-public-api.md`) — swap
+  the private `JSContextGroupSetExecutionTimeLimit` shim (CJSCPrivate) for a public-API
+  cooperative interrupt. Dep (feature-06) is done; gates infra-05.
+- **infra-05 App Store submission prep** (`infra-05-appstore-submission-prep.md`) — blocked
+  on user inputs (team ID, icon artwork, license decision) and on infra-04.
+
+The six entries this section used to carry (feature-14, ui-13, ui-14, ui-15, ui-16,
+ui-17) shipped in June 2026; the 2026-07-25 audit moved their record to the per-plan log.
 
 ### Notice (notification) rebuild — feature-15 / feature-16 / ui-18 / ui-19
 
@@ -2243,7 +2233,9 @@ two gestures and decoupled from opening: clicking opens the popover without dism
 "Later" (`snooze`) clears the menu-bar icon badge but keeps the notice in the menu/history;
 ✕ (`dismiss`) removes it from the menu/history; both stay re-triggerable (the icon re-flags
 on the next trigger), and every action is logged. F15/F16/U18/U19 and the design docs were
-updated to match. Plans stay `todo` (not yet built).
+updated to match. Status (2026-07-25 audit): feature-15, feature-16, and ui-18 shipped
+2026-06-27 (see the per-plan log); ui-19 is the one still todo. This subsection stays as
+ui-19's spec context.
 
 - **feature-15 Generic notice engine** (`feature-15-notice-engine.md`) — moves the per-kind
   action list out of `NoticeActionButtons`' switch into `UserNotice.actions` data
@@ -2335,7 +2327,8 @@ Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
   through UserDefaults, loaded at the top of `bootstrap()` and saved on every
   `update(settings:)`. As a side effect, watched folders now survive relaunch too
   (their security-scoped bookmarks were equally in-memory-only before).
-- **The panel cannot paste anything (paste path not wired).** The paste *engine*
+- **The panel cannot paste anything (paste path not wired).** RESOLVED by infra-02
+  (see its per-plan log entry). As found: the paste *engine*
   ships (`PasteCoordinator` writes the pasteboard + `AutoPaster` synthesizes ⌘V), but
   nothing connects panel selection to it: no Return-to-paste, no paste method on the
   view model, and `pasteCoordinator` is used only for `rememberActiveApp()`. The
@@ -2354,7 +2347,8 @@ Not in `README.md`'s 24 plans, found while implementing. Flagged for the user.
   independent review, fixed alongside two other review nits (disabled the not-yet-wired
   view-settings toggles with a "coming soon" caption; tightened a stale bootstrap comment
   that predated infra-01's persistence).
-- **Menu-bar header count is stale.** The status menu shows "CopyNest · 0 items" even
+- **Menu-bar header count is stale.** RESOLVED by ui-08 (the menu/popover rework feeds
+  the live count via `updateState`). As found: the status menu shows "CopyNest · 0 items" even
   with 16 in the DB. `MenuBarController.updateState(itemCount:)` is only called from
   `togglePause` (with 0); nothing feeds it the real history count on launch or after a
   capture. Found during the live UI pass. Natural fix lands with ui-08 (menu-bar icon

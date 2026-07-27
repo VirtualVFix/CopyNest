@@ -1,6 +1,6 @@
 # UI 14 · Capture-animation by category: detailed implementation plan
 
-**Track:** UI  **Order:** 14  **Status:** Planned  **Depends on:** U1 (the `AppSettings` foundation + the `update(settings:)` choke point), U8 (the menu-bar icon states + `pulseCapture` + `ButtonPulseScheduler`, shipped), feature-16 (the `changeMessages` settings observer + the field-count tripwire, shipped), and the capture-commit hook (`CaptureCoordinator.onCapture` → `AppDelegate.handleCaptureCommitted`, shipped).
+**Track:** UI  **Order:** 14  **Status:** Done* (2026-06-28; user live pass pending)  **Depends on:** U1 (the `AppSettings` foundation + the `update(settings:)` choke point), U8 (the menu-bar icon states + `pulseCapture` + `ButtonPulseScheduler`, shipped), feature-16 (the `changeMessages` settings observer + the field-count tripwire, shipped), and the capture-commit hook (`CaptureCoordinator.onCapture` → `AppDelegate.handleCaptureCommitted`, shipped).
 **Companion to:** `docs/plan/ui-14-capture-animation-by-category.md` (scope + done-criteria).
 
 This expands the ui-14 light plan into a build-ready, test-first plan against HEAD (`feb9651`, suite

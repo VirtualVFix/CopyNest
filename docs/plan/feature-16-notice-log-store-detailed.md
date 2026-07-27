@@ -1,6 +1,6 @@
 # Feature 16 · Notice + app log store: detailed implementation plan
 
-**Track:** Feature  **Order:** 16  **Status:** Planned  **Depends on:** feature-15 (DONE: the `onLog` seam + `NoticeLogEvent` + the eight `NoticeTransition` cases all ship at HEAD), feature-03 (the GRDB `@discardableResult -> [UUID]` purge/capacity that already returns counts), feature-08 (`.personalInfo` PrimaryType, shipped)
+**Track:** Feature  **Order:** 16  **Status:** Done (2026-06-27)  **Depends on:** feature-15 (DONE: the `onLog` seam + `NoticeLogEvent` + the eight `NoticeTransition` cases all ship at HEAD), feature-03 (the GRDB `@discardableResult -> [UUID]` purge/capacity that already returns counts), feature-08 (`.personalInfo` PrimaryType, shipped)
 **Downstream:** ui-19 (Settings ▸ Logs reads `LogStore.recent`, calls `clear`/`export`), feature-10 (SQLCipher encrypts `app_log` for free since it shares the DB), feature-14 (move-to-secure will emit one `AppLog` line through the same shim when it lands)
 **Companion to:** `docs/plan/feature-16-notice-log-store.md` (scope + done-criteria)
 
