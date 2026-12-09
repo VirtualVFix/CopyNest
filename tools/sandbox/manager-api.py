@@ -54,11 +54,19 @@ async def run(args):
                         print(item.get("text", "")[-2500:])
                         break
             return
-        await call("thread/resume", {"threadId": tid, "cwd": WORK,
-                                    "approvalPolicy": "never", "sandbox": "danger-full-access"})
         prompt = Path("/opt/copynest/manager.md").read_text() if args.action == "delegate" else args.message
         if not prompt:
             raise ValueError("Provide the manager message")
+        if args.action == "send":
+            history = await call("thread/read", {"threadId": tid, "includeTurns": True})
+            turns = history["thread"].get("turns", [])
+            if turns and turns[-1]["status"] == "inProgress":
+                result = await call("turn/steer", {"threadId": tid, "expectedTurnId": turns[-1]["id"],
+                                                 "input": [{"type": "text", "text": prompt}]})
+                print(tid, result["turnId"])
+                return
+        await call("thread/resume", {"threadId": tid, "cwd": WORK,
+                                    "approvalPolicy": "never", "sandbox": "danger-full-access"})
         result = await call("turn/start", {"threadId": tid, "effort": "medium",
                                           "input": [{"type": "text", "text": prompt}]})
         print(tid, result["turn"]["id"], result["turn"]["status"])
