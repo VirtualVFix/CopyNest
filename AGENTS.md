@@ -13,7 +13,7 @@ Use Herdr for tab lifecycle, Codex thread messages for assignments, decisions an
 | Role | Model | Effort | Assignment |
 |---|---|---|---|
 | Manager | gpt-6.2-astra | high | Product decisions, dependency order, integration and final review |
-| Curator | gpt-6.2-astra | high | Evidence, phase plan, division of work, review and PR |
+| Curator | gpt-6.2-astra | medium | Evidence, phase plan, division of work, review and PR |
 | TDD writer | gpt-6.2-sol | high | Independent acceptance cases and failing regression first |
 | Implementer | gpt-6.2-sol | high | Smallest correct vertical slice |
 | Code reviewer | gpt-6.2-astra | high | Concurrency, cancellation and behavioral correctness |
