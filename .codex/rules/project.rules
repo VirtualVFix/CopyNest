@@ -1,0 +1,3 @@
+prefix_rule(pattern=["git"], decision="allow", match=["git status", "git worktree list", "git push -u origin design/scope"])
+prefix_rule(pattern=["herdr"], decision="allow", match=["herdr tab list", "herdr agent list"])
+prefix_rule(pattern=["mkdir"], decision="allow", match=["mkdir -p docs/design"])
