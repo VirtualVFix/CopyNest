@@ -1,0 +1,9 @@
+# Linux manager
+
+Use a standalone clone of the rewrite at `$COPYNEST_PROJECT/.copynest-sandbox`. The host Swift project at `$COPYNEST_PROJECT` supplies the read-only reference, including its local design findings. The clone has its own Git metadata and shares edits with the host. Keep host credentials outside both workspaces.
+
+Build from the clone with `docker build -t copynest-manager:0.2 tools/sandbox`. On the host, create a private state directory for a dedicated SSH client key, its public key, an empty file named `empty`, and the output of `python3 tools/sandbox/export-settings.py` in `config.toml`. Store a reviewed copy of compose.yaml in that directory. Set COPYNEST_STATE and COPYNEST_PROJECT before running `docker compose -f "$COPYNEST_STATE/compose.yaml" up -d`. Rebuild and recreate this service after a package change. Keep the two named volumes to retain the Linux login, thread history and SSH server identity.
+
+Pin the guest host public key from the container in a dedicated known_hosts file. Point SSH alias copynest-box at agent@127.0.0.1:24228 with that key file, dedicated identity, strict host key checking and agent forwarding disabled. Add the machine using `herdr machine add copynest-box --label copynest-box`. Inside the Linux account, sign in with `codex login --device-auth`. The login belongs to the container user. Plugin selections come from the host configuration. Cloud plugins can require separate account consent, and native macOS surfaces require a Mac.
+
+Start the manager with the brief in /opt/copynest/manager.md, from /workspace/CopyNest/.copynest-sandbox. For API-based orchestration, run a Codex app-server on an agent-owned private Unix socket, connect the Herdr terminal with the Codex remote option, and send turns through the same server. Use the container as the execution boundary for approval-free Codex. The Mac monitor owns Docker lifecycle, dependency review, native builds and owner questions.

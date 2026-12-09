@@ -1,0 +1,5 @@
+prefix_rule(pattern=["docker","container","inspect","--format","{{.State.Status}}","copynest-manager"], decision="allow", match=["docker container inspect --format '{{.State.Status}}' copynest-manager"])
+prefix_rule(pattern=["docker","logs","--tail","30","copynest-manager"], decision="allow", match=["docker logs --tail 30 copynest-manager"])
+prefix_rule(pattern=["herdr","--machine","copynest-box",["workspace","tab","pane","agent"],"list"], decision="allow", match=["herdr --machine copynest-box agent list"])
+prefix_rule(pattern=["herdr","--machine","copynest-box","agent","get","manager"], decision="allow", match=["herdr --machine copynest-box agent get manager"])
+prefix_rule(pattern=["docker","exec","--user","agent","--env","HOME=/home/agent","copynest-manager","/usr/bin/python3","/opt/copynest/manager-api.py","status"], decision="allow", match=["docker exec --user agent --env HOME=/home/agent copynest-manager /usr/bin/python3 /opt/copynest/manager-api.py status"])
