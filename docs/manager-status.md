@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Manager handoff · discovery
 
-## Decision for the host monitor to present to the owner
+## Manager’s question for the owner, relayed by the host monitor
 
 **Approve a text-only first release with manual copy-back?** The proposed journey is Enable Capture → copy text in an allowed app → Option-Command-V → search → Copy to Clipboard. A single history panel supports keyboard and VoiceOver, pin, delete and retention. The menu shows state, permission recovery, Pause and Lock. A user can complete the journey with Accessibility denied.
 
-Two additions can be selected independently. **Clipboard images** add decode limits, protected previews and cache invalidation. **Paste into Previous App** adds an optional Accessibility grant and signed focus/target checks. Recommend deferring both until the text round trip works. Also defer OCR, watched folders, PII tagging, transforms, rich previews, secondary panels, log export and launch at login. The [scope matrix](scope.md) retains the full inventory. Sync and its UI, network and cloud entitlements are excluded by owner direction.
+Two additions can be selected independently. **Clipboard images** add decode limits, protected previews and cache invalidation. **Paste into Previous App** adds an optional Accessibility grant and signed focus/target checks. Recommend deferring both until the text round trip works. Also defer OCR, watched folders, PII tagging, transforms, rich previews, secondary panels, log export and launch at login. The [scope matrix](https://github.com/VirtualVFix/CopyNest/blob/c4d2ab8ad194c889612ada7436155f041596c93f/docs/scope.md) retains the full inventory. Sync and its UI, network and cloud entitlements are excluded by owner direction.
 
 Please return the cut and any changes to these proposed defaults.
 
@@ -16,7 +16,7 @@ Please return the cut and any changes to these proposed defaults.
 
 ## Integration and verification
 
-[UX journeys](flows.md) specify enable, denial, search, restore, pause, lock and recovery. [Trust design](trust.md) assigns views, OS permissions, native security and pasteboard events to Swift. Rust owns policy, storage, search and cancellation through a versioned C interface. Select the storage implementation after checking licenses, offline packaging, crash behavior and the metadata threat model. [Verification plan](bench.md) gives the Linux probe and native acceptance cases.
+[UX journeys](https://github.com/VirtualVFix/CopyNest/blob/e4e280f16f5e130ef6ac336eb159cff20885f8a1/docs/flows.md) specify enable, denial, search, restore, pause, lock and recovery. [Trust design](https://github.com/VirtualVFix/CopyNest/blob/7bb534e78267932a73c69e256228e51742238e5e/docs/trust.md) assigns views, OS permissions, native security and pasteboard events to Swift. Rust owns policy, storage, search and cancellation through a versioned C interface. Select the storage implementation after checking licenses, offline packaging, crash behavior and the metadata threat model. [Verification plan](https://github.com/VirtualVFix/CopyNest/blob/6812d795956f9e8e00f2e7abd417349ee58dcf54/docs/bench.md) gives the Linux probe and native acceptance cases.
 
 The manager matched 230 tracked files under Sources, Tests, Package.swift and project.yml against Swift dev `52f7f1f`. The untracked reference document `docs/prompts/audit-comparison.md` supplied leads. Its signed Keychain concern remains a hypothesis. The original Swift history, pins, preferences and keys remain in their namespace. No product implementation or vendor imports occurred.
 
@@ -28,7 +28,7 @@ The manager matched 230 tracked files under Sources, Tests, Package.swift and pr
 
 ## Sessions and publication
 
-Manager thread `01a25ade-5e20-76c3-ad52-1280d823069e`, Herdr `w1:t2`, worktree sandbox root, topic `design/manager`. The existing manager session displayed Astra/medium. All four requested curators ran gpt-6.2-astra/medium on the same Codex app-server. Worktrees are relative to the sandbox.
+Manager thread `01a25ade-5e20-76c3-ad52-1280d823069e`, Herdr `w1:t2`, worktree sandbox root, topic `design/manager`. The existing manager session displayed Astra/medium. All four requested curators ran gpt-6.2-astra/medium on the same Codex app-server. Worktrees are relative to the sandbox. Before host publication, open docs/<role>.md in the corresponding local worktree. The four peer reviewers confirmed the exact tips below after fixes.
 
 | Topic branch | Thread ID | Tab | Worktree | Peer reviewer | Reviewed publication SHA |
 |---|---|---|---|---|---|
