@@ -1,0 +1,76 @@
+#!/usr/bin/python3 -I
+"""Manage the single CopyNest guest from its Mac host."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+STATE = Path.home() / ".local/share/copynest-sandbox"
+PROJECT = Path.home() / "projects/CopyNest"
+BOX = "copynest-manager"
+DOCKER = ["/opt/homebrew/bin/docker", "--context", "desktop-linux"]
+HERDR = ["/opt/homebrew/bin/herdr", "--machine", "copynest-box"]
+GUEST = [*DOCKER, "exec", "--user", "agent", "--env", "HOME=/home/agent", BOX]
+API = [*GUEST, "/usr/bin/python3", "/opt/copynest/manager-api.py"]
+
+
+def run(argv, **kwargs):
+    subprocess.run(argv, check=True, **kwargs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("status", "logs", "tabs", "agents", "manager", "start", "restart", "rebuild", "apply-image"):
+        sub.add_parser(name)
+    cmd = sub.add_parser("guest")
+    cmd.add_argument("command", nargs=argparse.REMAINDER)
+    sub.add_parser("send").add_argument("message")
+    view = sub.add_parser("read")
+    view.add_argument("pane")
+    rename = sub.add_parser("rename")
+    rename.add_argument("tab")
+    rename.add_argument("label")
+    args = parser.parse_args()
+    action = args.action
+    if action == "guest":
+        if not args.command:
+            parser.error("guest requires a Linux command")
+        run([*GUEST, *args.command])
+    elif action == "send":
+        run([*API, "send", args.message])
+    elif action == "manager":
+        run([*API, "status"])
+    elif action in ("tabs", "agents"):
+        run([*HERDR, "tab" if action == "tabs" else "agent", "list"])
+    elif action == "read":
+        if not re.fullmatch(r"w[0-9A-Za-z]+:p[0-9A-Za-z]+", args.pane):
+            parser.error("expected a remote pane ID")
+        run([*HERDR, "pane", "read", args.pane, "--source", "recent-unwrapped", "--lines", "40"])
+    elif action == "rename":
+        if not re.fullmatch(r"w[0-9A-Za-z]+:t[0-9A-Za-z]+", args.tab) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", args.label):
+            parser.error("expected a remote tab ID and short label")
+        run([*HERDR, "tab", "rename", args.tab, args.label])
+    elif action == "status":
+        run([*DOCKER, "container", "inspect", "--format", "{{.State.Status}}", BOX])
+    elif action == "logs":
+        run([*DOCKER, "logs", "--tail", "30", BOX])
+    elif action == "restart":
+        run([*DOCKER, "container", "restart", BOX])
+    elif action == "rebuild":
+        run([*DOCKER, "build", "--tag", "copynest-manager:0.2", str(STATE / "build")])
+    else:
+        env = dict(os.environ, COPYNEST_PROJECT=str(PROJECT), COPYNEST_STATE=str(STATE))
+        cmd = [*DOCKER, "compose", "-f", str(STATE / "compose.yaml"), "up", "-d"]
+        if action == "apply-image":
+            cmd.append("--force-recreate")
+        run([*cmd, "manager"], env=env)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
